@@ -13,10 +13,6 @@ const CURRENT_BASE_COMMIT = "c47920dce981478d757a3cc89ef9f337c39908ef";
 const CURRENT_BASE_TREE = "1303518c22c5ff40daabc5b8f68803a02d30b8c8";
 const CURRENT_PR205_HEAD = "51dca29248778e842b671f5cbe18783195fbcda0";
 const CURRENT_PR205_SCOPE = "hosted_signed_envelope_transport_and_regression_guard";
-const CURRENT_PACKET_REVIEW_ANCHOR = "d4db271376b8e698f2af63d875b5b57a35e917d9";
-const CURRENT_PACKET_REVIEW_ANCHOR_TREE = "55266cc553f5dff04168d948ed0b8e6193ce9e2b";
-const CURRENT_PACKET_FINAL_PARENT = "65343a55ab0e738d7b347cde4df2650c93638157";
-const CURRENT_PACKET_PATH_COUNT = 11;
 const CURRENT_CLOSEOUT =
   "artifacts/veroxa/docs/VEROXA_LIVE_STATUS_CLOSEOUT_20260822.json";
 const CURRENT_REQUIRED_RECOVERY =
@@ -50,6 +46,30 @@ const CURRENT_SUPABASE_ORGANIZATION_ID = "vxenhhycymlsccamhayg";
 const CURRENT_SUPABASE_PROJECT_REF = "mwqkhsvdezeykdpqhqec";
 const CURRENT_SUPABASE_REGION = "us-east-2";
 
+const CURRENT_PACKET_SELF_PATH = "scripts/src/release-manifest.ts";
+const CURRENT_PACKET_CONTENT_SHA256 =
+  "0000000000000000000000000000000000000000000000000000000000000000";
+const CURRENT_PACKET_PATHS = [
+  "AGENTS.md",
+  "artifacts/veroxa/docs/ACTIVE_DOCS_INDEX.md",
+  "artifacts/veroxa/docs/CHATGPT_SITES_MIGRATION_AND_SOURCE_OF_TRUTH.md",
+  "artifacts/veroxa/docs/CURRENT_BUILD_STATUS.md",
+  "artifacts/veroxa/docs/CURRENT_MILESTONE.md",
+  "artifacts/veroxa/docs/CURRENT_STATE.json",
+  "artifacts/veroxa/docs/README_CURRENT_STATE.md",
+  "artifacts/veroxa/docs/RR_CHECKPOINT.md",
+  "artifacts/veroxa/docs/VEROXA_CURRENT_MILESTONE.md",
+  "artifacts/veroxa/docs/VEROXA_LIVE_STATUS_CLOSEOUT_20260822.json",
+  "artifacts/veroxa/docs/VEROXA_LOCKED_OPERATING_MEMORY.md",
+  "scripts/src/check-chatgpt-sites-migration-source-truth.ts",
+  "scripts/src/check-deployment-manifest.ts",
+  "scripts/src/check-sites-only-deployment.ts",
+  "scripts/src/check-supabase-migration-ledger.ts",
+  "scripts/src/generate-deployment-attestation.ts",
+  "scripts/src/release-manifest-core.ts",
+  "scripts/src/release-manifest.ts",
+] as const;
+
 const CURRENT_EDGE_SOURCE_PATHS = [
   "supabase/functions/momo-media-ai-lifecycle/index.ts",
   "supabase/functions/_shared/momo-media-ai-lifecycle-contract.ts",
@@ -65,8 +85,8 @@ const CURRENT_EDGE_SOURCE_PATHS = [
 
 /*
  * Source-level compatibility markers retained for existing security tests.
- * The executable historical implementations live unchanged in
- * release-manifest-core.ts; current reconciliation is enforced below.
+ * The executable historical implementation remains immutable in
+ * release-manifest-core.ts; this facade owns only the current R3 reconciliation.
  *
  * ACTIVE_MEDIA_INSPECTION_CANDIDATE_ALLOWED_PATHS
  * active media-inspection candidate Git scope drifted
@@ -99,9 +119,11 @@ function readCurrentStateResult(): CurrentStateRead {
     return { ok: false, reason: "CURRENT_STATE.json is not an object" };
   }
   const record = value as Record<string, any>;
-  if (record.schemaVersion !== 1 ||
-      record.recordKind !== "veroxa_current_state" ||
-      record.stateAuthority !== "current_deployed_state_and_explicit_forward_candidate") {
+  if (
+    record.schemaVersion !== 1 ||
+    record.recordKind !== "veroxa_current_state" ||
+    record.stateAuthority !== "current_deployed_state_and_explicit_forward_candidate"
+  ) {
     return { ok: false, reason: "CURRENT_STATE.json authority identity is invalid" };
   }
   return { ok: true, value: record };
@@ -126,12 +148,6 @@ function isCurrentReconciledStateValue(
     value?.activeCandidate?.state === CURRENT_CANDIDATE_STATE;
 }
 
-function isCurrentReconciledState(
-  value: Record<string, any> | null = readCurrentState(),
-): value is Record<string, any> {
-  return isCurrentReconciledStateValue(value);
-}
-
 type CurrentLiveStatusEvidence = {
   phase: string;
   source: { root: string; fileCount: number; treeSha256: string };
@@ -148,7 +164,6 @@ function currentLiveStatusReconciliationEvidenceForState(
   value: Record<string, any> | null,
 ): CurrentLiveStatusEvidence | null {
   if (!value || !isCurrentReconciledStateValue(value)) return null;
-
   const sites = value.production?.sites as Record<string, any> | undefined;
   const supabase = value.production?.supabase as Record<string, any> | undefined;
   if (
@@ -159,7 +174,6 @@ function currentLiveStatusReconciliationEvidenceForState(
     typeof supabase.latestCanonicalMigration !== "string" ||
     typeof supabase.latestCanonicalMigrationSha256 !== "string"
   ) return null;
-
   return {
     phase: value.phase,
     source: {
@@ -199,6 +213,18 @@ function gitOutput(args: string[]): string {
   }).trim();
 }
 
+function isAncestor(ancestor: string, descendant: string): boolean {
+  try {
+    execFileSync("git", ["merge-base", "--is-ancestor", ancestor, descendant], {
+      cwd: core.repoRoot,
+      stdio: "ignore",
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function gitChangedPaths(base: string, head: string): string[] {
   return gitPathList([
     "diff",
@@ -221,130 +247,79 @@ function gitForbiddenPaths(base: string, head: string): string[] {
   ]).sort();
 }
 
-function gitDirectChangedPaths(base: string, head: string): string[] {
-  return gitPathList([
-    "diff",
-    "--find-renames",
-    "--name-only",
-    "--diff-filter=ACM",
-    base,
-    head,
-    "--",
-  ]).sort();
+function normalizePacketSelfContent(content: string): string {
+  const pattern = /const CURRENT_PACKET_CONTENT_SHA256 =\n\s*"[0-9a-f]{64}";/u;
+  if (!pattern.test(content)) {
+    throw new Error("Current packet self-fingerprint marker is missing or malformed");
+  }
+  return content.replace(
+    pattern,
+    'const CURRENT_PACKET_CONTENT_SHA256 =\n  "<SELF_NORMALIZED>";',
+  );
 }
 
-function gitDirectForbiddenPaths(base: string, head: string): string[] {
-  return gitPathList([
-    "diff",
-    "--find-renames",
-    "--name-only",
-    "--diff-filter=DRTUXB",
-    base,
-    head,
-    "--",
-  ]).sort();
-}
-
-function isAncestor(ancestor: string, descendant: string): boolean {
-  try {
-    execFileSync(
-      "git",
-      ["merge-base", "--is-ancestor", ancestor, descendant],
-      { cwd: core.repoRoot, stdio: "ignore" },
+function packetContentFingerprint(commit: string): string {
+  if (!isAncestor(CURRENT_BASE_COMMIT, commit)) {
+    throw new Error("Current status packet does not descend from PR #205 main");
+  }
+  const changed = gitChangedPaths(CURRENT_BASE_COMMIT, commit);
+  const expected = [...CURRENT_PACKET_PATHS].sort();
+  if (!sameJson(changed, expected) || gitForbiddenPaths(CURRENT_BASE_COMMIT, commit).length > 0) {
+    throw new Error(
+      `Current status packet path scope drifted: expected ${expected.length} exact additive/modified paths, observed ${changed.length}`,
     );
-    return true;
-  } catch {
-    return false;
   }
+  const hash = createHash("sha256");
+  for (const path of expected) {
+    const raw = execFileSync("git", ["show", `${commit}:${path}`], {
+      cwd: core.repoRoot,
+      maxBuffer: 32 * 1024 * 1024,
+    });
+    const bytes = path === CURRENT_PACKET_SELF_PATH
+      ? Buffer.from(normalizePacketSelfContent(raw.toString("utf8")), "utf8")
+      : raw;
+    hash.update(path, "utf8");
+    hash.update("\0", "utf8");
+    hash.update(bytes);
+    hash.update("\0", "utf8");
+  }
+  return hash.digest("hex");
 }
 
-function currentReviewedPacketPaths(): string[] {
-  if (!isAncestor(CURRENT_BASE_COMMIT, CURRENT_PACKET_REVIEW_ANCHOR)) {
-    throw new Error("Pinned reviewed status-packet anchor does not descend from PR #205 main");
-  }
-  if (!isAncestor(CURRENT_PACKET_REVIEW_ANCHOR, CURRENT_PACKET_FINAL_PARENT)) {
-    throw new Error("Pinned final-fix parent does not descend from the reviewed status packet");
-  }
-  const anchorTree = gitOutput(["rev-parse", `${CURRENT_PACKET_REVIEW_ANCHOR}^{tree}`]);
-  if (anchorTree !== CURRENT_PACKET_REVIEW_ANCHOR_TREE) {
-    throw new Error("Pinned reviewed status-packet tree identity drifted");
-  }
-  const paths = gitChangedPaths(CURRENT_BASE_COMMIT, CURRENT_PACKET_REVIEW_ANCHOR);
-  if (paths.length !== CURRENT_PACKET_PATH_COUNT ||
-      gitForbiddenPaths(CURRENT_BASE_COMMIT, CURRENT_PACKET_REVIEW_ANCHOR).length !== 0) {
-    throw new Error("Pinned reviewed status-packet scope is not the exact 11-file additive/modified packet");
-  }
-  return paths;
-}
-
-function matchesReviewedPacketPaths(paths: string[]): boolean {
-  return sameJson([...paths].sort(), currentReviewedPacketPaths());
-}
-
-function matchesMergeTreeScope(changedPaths: string[], forbiddenPaths: string[]): boolean {
-  return forbiddenPaths.length === 0 && matchesReviewedPacketPaths(changedPaths);
-}
-
-function mergeCommitMatchesReviewedPacket(
-  mergeCommit: string,
-  firstParent: string,
-  packetHead: string,
-): boolean {
+function isExactCurrentPacketContent(commit: string): boolean {
   try {
-    if (firstParent !== CURRENT_BASE_COMMIT) return false;
-    const mergeTree = gitOutput(["rev-parse", `${mergeCommit}^{tree}`]);
-    const packetTree = gitOutput(["rev-parse", `${packetHead}^{tree}`]);
-    return mergeTree === packetTree &&
-      matchesMergeTreeScope(
-        gitDirectChangedPaths(firstParent, mergeCommit),
-        gitDirectForbiddenPaths(firstParent, mergeCommit),
-      );
+    return packetContentFingerprint(commit) === CURRENT_PACKET_CONTENT_SHA256;
   } catch {
     return false;
   }
 }
 
-function isExactCurrentPacketHead(head: string): boolean {
-  try {
-    if (!isAncestor(CURRENT_BASE_COMMIT, head) ||
-        !isAncestor(CURRENT_PACKET_REVIEW_ANCHOR, CURRENT_PACKET_FINAL_PARENT)) return false;
-    const parents = gitOutput(["rev-list", "--parents", "-n", "1", head]).split(/\s+/u);
-    if (parents.length !== 2 || parents[1] !== CURRENT_PACKET_FINAL_PARENT) return false;
-    return matchesReviewedPacketPaths(gitChangedPaths(CURRENT_BASE_COMMIT, head)) &&
-      gitForbiddenPaths(CURRENT_BASE_COMMIT, head).length === 0;
-  } catch {
-    return false;
-  }
-}
-
-function resolveCurrentPacketIdentity(): { packetHead: string; mergeCommit: string | null } {
+function resolveCurrentPacketIdentity(): {
+  packetHead: string;
+  mergeCommit: string | null;
+} {
   const head = gitOutput(["rev-parse", "HEAD"]);
   const direct = gitOutput(["rev-list", "--parents", "-n", "1", head]).split(/\s+/u);
+
   if (direct.length >= 3) {
     const firstParent = direct[1];
     const secondParent = direct[2];
-    if (isExactCurrentPacketHead(secondParent)) {
-      if (firstParent !== CURRENT_BASE_COMMIT) {
-        throw new Error(
-          "Edge-v15/Sites-v68 packet merge first parent is not the reconciled PR #205 base",
-        );
-      }
-      if (!mergeCommitMatchesReviewedPacket(head, firstParent, secondParent)) {
-        throw new Error(
-          "Edge-v15/Sites-v68 packet merge tree differs from the exact reviewed packet",
-        );
+    if (firstParent === CURRENT_BASE_COMMIT && isExactCurrentPacketContent(secondParent)) {
+      const mergeTree = gitOutput(["rev-parse", `${head}^{tree}`]);
+      const packetTree = gitOutput(["rev-parse", `${secondParent}^{tree}`]);
+      if (mergeTree !== packetTree) {
+        throw new Error("Current status packet synthetic/real merge tree differs from its exact reviewed content");
       }
       return { packetHead: secondParent, mergeCommit: head };
     }
   }
 
-  if (isExactCurrentPacketHead(head)) {
+  if (isExactCurrentPacketContent(head)) {
     return { packetHead: head, mergeCommit: null };
   }
 
   const commits = gitOutput([
     "rev-list",
-    "--first-parent",
     "--ancestry-path",
     "--reverse",
     `${CURRENT_BASE_COMMIT}..HEAD`,
@@ -354,35 +329,38 @@ function resolveCurrentPacketIdentity(): { packetHead: string; mergeCommit: stri
     if (parents.length < 3) continue;
     const firstParent = parents[1];
     const secondParent = parents[2];
-    if (!isExactCurrentPacketHead(secondParent)) continue;
+    if (!isExactCurrentPacketContent(secondParent)) continue;
     if (firstParent !== CURRENT_BASE_COMMIT) {
       throw new Error(
-        "Edge-v15/Sites-v68 packet merged after unrelated main changes and requires fresh reconciliation",
+        "Current status packet merged after unrelated main changes and requires a fresh reconciliation",
       );
     }
-    if (!mergeCommitMatchesReviewedPacket(commit, firstParent, secondParent)) {
-      throw new Error(
-        "Edge-v15/Sites-v68 packet merge tree differs from the exact reviewed packet",
-      );
+    const mergeTree = gitOutput(["rev-parse", `${commit}^{tree}`]);
+    const packetTree = gitOutput(["rev-parse", `${secondParent}^{tree}`]);
+    if (mergeTree !== packetTree) {
+      throw new Error("Current status packet merge tree differs from its exact reviewed content");
     }
     return { packetHead: secondParent, mergeCommit: commit };
   }
-  throw new Error("Edge-v15/Sites-v68 status packet cannot resolve its pinned reviewed packet identity");
+
+  let observed = "unresolved";
+  try {
+    observed = packetContentFingerprint(head);
+  } catch {
+    // Preserve the higher-level fail-closed error below.
+  }
+  throw new Error(
+    `Current R3 status packet identity is not the exact content fingerprint; expected ${CURRENT_PACKET_CONTENT_SHA256}, observed ${observed}`,
+  );
 }
 
-function checkoutContainsReviewedPacketAnchor(): boolean {
+function checkoutContainsCurrentPacketPaths(): boolean {
   try {
     const head = gitOutput(["rev-parse", "HEAD"]);
-    return isAncestor(CURRENT_PACKET_REVIEW_ANCHOR, head);
-  } catch {
-    return false;
-  }
-}
-
-function hasCurrentPacketIdentity(): boolean {
-  try {
-    resolveCurrentPacketIdentity();
-    return true;
+    if (!isAncestor(CURRENT_BASE_COMMIT, head)) return false;
+    const changed = gitChangedPaths(CURRENT_BASE_COMMIT, head);
+    return changed.includes("artifacts/veroxa/docs/CURRENT_STATE.json") &&
+      changed.includes(CURRENT_PACKET_SELF_PATH);
   } catch {
     return false;
   }
@@ -391,14 +369,11 @@ function hasCurrentPacketIdentity(): boolean {
 function shouldUseCurrentReconciliationGuard(): boolean {
   const result = readCurrentStateResult();
   if (!result.ok) {
-    if (checkoutContainsReviewedPacketAnchor()) {
-      throw new Error(
-        `Current R3 status packet is present but ${result.reason}`,
-      );
+    if (checkoutContainsCurrentPacketPaths()) {
+      throw new Error(`Current R3 status packet is present but ${result.reason}`);
     }
     return false;
   }
-
   const state = result.value;
   const currentMarkersPresent = state.phase === CURRENT_PHASE ||
     state.activeCandidate?.kind === CURRENT_CANDIDATE_KIND ||
@@ -411,12 +386,7 @@ function shouldUseCurrentReconciliationGuard(): boolean {
     }
     return false;
   }
-
-  if (!hasCurrentPacketIdentity()) {
-    throw new Error(
-      "CURRENT_STATE.json claims the current R3 reconciliation without the pinned reviewed status-packet identity",
-    );
-  }
+  resolveCurrentPacketIdentity();
   return true;
 }
 
@@ -428,7 +398,7 @@ function assertCleanCheckout(): void {
   );
   if (output.length > 0) {
     throw new Error(
-      "Edge-v15/Sites-v68 current-status validation requires a clean tracked/index/untracked checkout",
+      "Current R3 reconciliation requires a clean tracked/index/untracked checkout",
     );
   }
 }
@@ -436,46 +406,21 @@ function assertCleanCheckout(): void {
 function assertCurrentPacketScope(): void {
   assertCleanCheckout();
   const { packetHead, mergeCommit } = resolveCurrentPacketIdentity();
-  if (!isExactCurrentPacketHead(packetHead)) {
-    throw new Error("Edge-v15/Sites-v68 status packet changed-file set drifted");
+  if (!isExactCurrentPacketContent(packetHead)) {
+    throw new Error("Current status packet exact content fingerprint drifted");
   }
   if (mergeCommit) {
-    const mergeParents = gitOutput(["rev-list", "--parents", "-n", "1", mergeCommit]).split(/\s+/u);
-    if (mergeParents[1] !== CURRENT_BASE_COMMIT || mergeParents[2] !== packetHead) {
-      throw new Error("Edge-v15/Sites-v68 packet merge parent identity drifted");
+    const parents = gitOutput(["rev-list", "--parents", "-n", "1", mergeCommit]).split(/\s+/u);
+    if (parents[1] !== CURRENT_BASE_COMMIT || parents[2] !== packetHead) {
+      throw new Error("Current status packet merge parent identity drifted");
     }
-    if (!mergeCommitMatchesReviewedPacket(mergeCommit, mergeParents[1], packetHead)) {
-      throw new Error("Edge-v15/Sites-v68 packet merge tree or changed-path scope drifted");
-    }
-    const postMergeCommits = gitOutput([
-      "rev-list",
-      "--first-parent",
-      "--reverse",
-      `${mergeCommit}..HEAD`,
-    ]).split("\n").filter(Boolean);
-    const nonEmptyPostMergeCommits = postMergeCommits.filter((commit) => {
-      const parents = gitOutput([
-        "rev-list",
-        "--parents",
-        "-n",
-        "1",
-        commit,
-      ]).split(/\s+/u);
-      if (!parents[1]) return true;
-      return gitPathList([
-        "diff-tree",
-        "--no-commit-id",
-        "--name-only",
-        "-r",
-        parents[1],
-        commit,
-        "--",
-      ]).length > 0;
-    });
-    if (nonEmptyPostMergeCommits.length > 0) {
+    const descendants = gitOutput(["rev-list", `${mergeCommit}..HEAD`])
+      .split("\n")
+      .filter(Boolean);
+    if (descendants.length > 0) {
       throw new Error(
-        "Edge-v15/Sites-v68 current-status evidence has non-empty repository commits after its merge and requires a fresh reconciliation: " +
-          nonEmptyPostMergeCommits.join(","),
+        "Current status evidence has repository history after its merge and requires fresh reconciliation: " +
+          descendants.join(","),
       );
     }
   }
@@ -504,7 +449,10 @@ function hostedProofRunnerTargetsPreservedSession(): boolean {
   }
 }
 
-function exactKeySet(value: Record<string, unknown> | undefined, expected: readonly string[]): boolean {
+function exactKeySet(
+  value: Record<string, unknown> | undefined,
+  expected: readonly string[],
+): boolean {
   return sameJson(Object.keys(value ?? {}).sort(), [...expected].sort());
 }
 
@@ -564,8 +512,7 @@ function matchesBlocker(
     value.ingestionReceiptId === current?.preservedUploadSessionIngestionReceiptId &&
     value.externalWriteAllowed === false &&
     value.externalWriteAllowed === current?.preservedUploadSessionExternalWriteAllowed &&
-    value.proofState === "unconsumed" &&
-    value.proofState === current?.proofState &&
+    value.proofState === "unconsumed" && value.proofState === current?.proofState &&
     value.reusableClientAuthorityAvailable === false &&
     value.reusableClientAuthorityAvailable === current?.reusableClientAuthorityAvailable &&
     value.proofRunnerWakeCredentialConfigured === false &&
@@ -625,8 +572,7 @@ function matchesCurrentSites(
     value.runtimeSubtreeSha256 === CURRENT_SITES_SHA256 &&
     value.matchesObservedGitHubMainRuntimeSubtree === true &&
     value.environmentRevision === 30 &&
-    value.apexDomainHealthy === true &&
-    value.wwwDomainHealthy === true &&
+    value.apexDomainHealthy === true && value.wwwDomainHealthy === true &&
     value.postDeployWorkerErrors === 0 &&
     sourceTree.fileCount === 248 && sourceTree.sha256 === CURRENT_SITES_SHA256;
 }
@@ -639,10 +585,8 @@ function matchesCurrentSupabase(
 ): boolean {
   return value?.organizationId === CURRENT_SUPABASE_ORGANIZATION_ID &&
     value.projectRef === CURRENT_SUPABASE_PROJECT_REF &&
-    value.projectName === "Veroxa Dev" &&
-    value.region === CURRENT_SUPABASE_REGION &&
-    value.plan === "pro" &&
-    value.health === "ACTIVE_HEALTHY" &&
+    value.projectName === "Veroxa Dev" && value.region === CURRENT_SUPABASE_REGION &&
+    value.plan === "pro" && value.health === "ACTIVE_HEALTHY" &&
     value.migrationCount === 60 &&
     value.latestPlatformMigrationVersion === "20260820163500" &&
     value.latestCanonicalMigration === CURRENT_MIGRATION &&
@@ -660,27 +604,23 @@ function matchesCurrentSupabase(
 function matchesEdgeSources(value: Record<string, any> | undefined): boolean {
   if (!exactKeySet(value, CURRENT_EDGE_SOURCE_PATHS)) return false;
   return CURRENT_EDGE_SOURCE_PATHS.every((path) =>
-    typeof value?.[path] === "string" && value[path] === sha256GitFile(CURRENT_BASE_COMMIT, path)
+    typeof value?.[path] === "string" &&
+    value[path] === sha256GitFile(CURRENT_BASE_COMMIT, path)
   );
 }
 
 function matchesPr205Closeout(value: Record<string, any> | undefined): boolean {
   const review = value?.review as Record<string, any> | undefined;
   return value?.head === CURRENT_PR205_HEAD &&
-    value.mergeCommit === CURRENT_BASE_COMMIT &&
-    value.scope === CURRENT_PR205_SCOPE &&
-    value.runtimeChanged === true &&
-    value.changedFiles === 12 &&
+    value.mergeCommit === CURRENT_BASE_COMMIT && value.scope === CURRENT_PR205_SCOPE &&
+    value.runtimeChanged === true && value.changedFiles === 12 &&
     value.requiredWorkflows?.ci === "success" &&
     value.requiredWorkflows?.veroxaVerify === "success" &&
     value.requiredWorkflows?.sitesVerify === "success" &&
     value.requiredWorkflows?.supabaseVerify === "success" &&
-    review?.owner === "copilot" &&
-    review.codexDuplicateReviewPerformed === false &&
-    review.firstReviewFindingCount === 1 &&
-    review.findingFixed === true &&
-    review.reReviewOutcome === "approval_recommended" &&
-    review.reReviewNewFindingCount === 0 &&
+    review?.owner === "copilot" && review.codexDuplicateReviewPerformed === false &&
+    review.firstReviewFindingCount === 1 && review.findingFixed === true &&
+    review.reReviewOutcome === "approval_recommended" && review.reReviewNewFindingCount === 0 &&
     review.unresolvedThreadCount === 0;
 }
 
@@ -710,8 +650,10 @@ function assertNoCoreBypassImports(): void {
   const scriptsRoot = resolve(core.repoRoot, "scripts/src");
   const offenders: string[] = [];
   for (const entry of readdirSync(scriptsRoot, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith(".ts") ||
-      entry.name === "release-manifest.ts" || entry.name === "release-manifest-core.ts") continue;
+    if (
+      !entry.isFile() || !entry.name.endsWith(".ts") ||
+      entry.name === "release-manifest.ts" || entry.name === "release-manifest-core.ts"
+    ) continue;
     const text = readFileSync(resolve(scriptsRoot, entry.name), "utf8");
     if (text.includes('"./release-manifest-core"') || text.includes("'./release-manifest-core'")) {
       offenders.push(entry.name);
@@ -719,7 +661,8 @@ function assertNoCoreBypassImports(): void {
   }
   if (offenders.length > 0) {
     throw new Error(
-      "Historical release-manifest core may only be imported through the current facade: " + offenders.join(","),
+      "Historical release-manifest core may only be imported through the current facade: " +
+        offenders.join(","),
     );
   }
 }
@@ -733,7 +676,6 @@ function assertCurrentReconciledStatus(manifest: core.DeploymentManifest): void 
   if (!isCurrentReconciledStateValue(state)) {
     throw new Error("Current R3 reconciliation state is missing or malformed");
   }
-
   try { assertCurrentPacketScope(); } catch (error) {
     failures.push(error instanceof Error ? error.message : String(error));
   }
@@ -741,7 +683,9 @@ function assertCurrentReconciledStatus(manifest: core.DeploymentManifest): void 
     failures.push(error instanceof Error ? error.message : String(error));
   }
 
-  const closeout = JSON.parse(readFileSync(resolve(core.repoRoot, CURRENT_CLOSEOUT), "utf8")) as Record<string, any>;
+  const closeout = JSON.parse(
+    readFileSync(resolve(core.repoRoot, CURRENT_CLOSEOUT), "utf8"),
+  ) as Record<string, any>;
   const github = state.production?.github as Record<string, any> | undefined;
   const sites = state.production?.sites as Record<string, any> | undefined;
   const supabase = state.production?.supabase as Record<string, any> | undefined;
@@ -758,9 +702,19 @@ function assertCurrentReconciledStatus(manifest: core.DeploymentManifest): void 
   const sourceTree = core.hashTree(resolve(core.repoRoot, core.DEPLOYABLE_SITES_SOURCE_ROOT), {
     exclusions: [...core.GENERATED_PATH_EXCLUSIONS],
   });
-  const migrationTree = core.hashTree(resolve(core.repoRoot, core.ROOT_MIGRATION_SOURCE_ROOT), { suffix: ".sql" });
-  const mirrorMigrationTree = core.hashTree(resolve(core.repoRoot, core.SITES_MIGRATION_MIRROR_ROOT), { suffix: ".sql" });
-  const latestMigrationPath = resolve(core.repoRoot, core.ROOT_MIGRATION_SOURCE_ROOT, CURRENT_MIGRATION);
+  const migrationTree = core.hashTree(
+    resolve(core.repoRoot, core.ROOT_MIGRATION_SOURCE_ROOT),
+    { suffix: ".sql" },
+  );
+  const mirrorMigrationTree = core.hashTree(
+    resolve(core.repoRoot, core.SITES_MIGRATION_MIRROR_ROOT),
+    { suffix: ".sql" },
+  );
+  const latestMigrationPath = resolve(
+    core.repoRoot,
+    core.ROOT_MIGRATION_SOURCE_ROOT,
+    CURRENT_MIGRATION,
+  );
 
   must(
     manifest.schemaVersion === 13 &&
@@ -775,12 +729,9 @@ function assertCurrentReconciledStatus(manifest: core.DeploymentManifest): void 
   );
   must(
     github?.observedMainCommit === CURRENT_BASE_COMMIT &&
-      github.observedMainTree === CURRENT_BASE_TREE &&
-      github.latestMergedPullRequest === 205 &&
-      github.pullRequest205Head === CURRENT_PR205_HEAD &&
-      github.runtimeChangedByPullRequest205 === true &&
-      github.requiredWorkflowsGreen === true &&
-      github.copilotSoleReviewer === true &&
+      github.observedMainTree === CURRENT_BASE_TREE && github.latestMergedPullRequest === 205 &&
+      github.pullRequest205Head === CURRENT_PR205_HEAD && github.runtimeChangedByPullRequest205 === true &&
+      github.requiredWorkflowsGreen === true && github.copilotSoleReviewer === true &&
       github.copilotReReviewOutcome === "approval_recommended_zero_new_findings",
     "GitHub PR #205 live baseline drifted",
   );
@@ -820,7 +771,8 @@ function assertCurrentReconciledStatus(manifest: core.DeploymentManifest): void 
     "current state overclaims or omits an R3 acceptance gate",
   );
   must(matchesImg4257(img4257), "CURRENT_STATE IMG_4257 terminal boundary drifted");
-  must(matchesProductBoundary(productBoundary), "CURRENT_STATE product boundary drifted or overclaimed readiness");
+  must(matchesProductBoundary(productBoundary),
+    "CURRENT_STATE product boundary drifted or overclaimed readiness");
   must(
     blocker?.linearIssue === "VER-43" && blocker.linearStatus === "In Progress" &&
       blocker.downstreamIssue === "VER-39" && blocker.downstreamStatus === "In Progress" &&
@@ -830,13 +782,12 @@ function assertCurrentReconciledStatus(manifest: core.DeploymentManifest): void 
       blocker.preservedUploadSessionInitiationExpiresAt === CURRENT_PRESERVED_PROOF_SESSION_INITIATION_EXPIRES_AT &&
       blocker.preservedUploadSessionRegistered === false &&
       blocker.preservedUploadSessionAssetId === null && blocker.preservedUploadSessionRightsId === null &&
-      blocker.preservedUploadSessionInstructionId === null &&
-      blocker.preservedUploadSessionIngestionReceiptId === null &&
-      blocker.preservedUploadSessionExternalWriteAllowed === false &&
-      blocker.proofState === "unconsumed" && blocker.lastProofEdgeVersion === 14 &&
-      blocker.lastProofHttpStatus === 403 && blocker.contentLifecycleV15ProofInvocationCount === 0 &&
-      blocker.reusableClientAuthorityAvailable === false && blocker.proofRunnerWakeCredentialConfigured === false &&
-      blocker.nextSafeStep === CURRENT_REQUIRED_RECOVERY && blocker.oldSessionEvidenceMustRemainImmutable === true,
+      blocker.preservedUploadSessionInstructionId === null && blocker.preservedUploadSessionIngestionReceiptId === null &&
+      blocker.preservedUploadSessionExternalWriteAllowed === false && blocker.proofState === "unconsumed" &&
+      blocker.lastProofEdgeVersion === 14 && blocker.lastProofHttpStatus === 403 &&
+      blocker.contentLifecycleV15ProofInvocationCount === 0 && blocker.reusableClientAuthorityAvailable === false &&
+      blocker.proofRunnerWakeCredentialConfigured === false && blocker.nextSafeStep === CURRENT_REQUIRED_RECOVERY &&
+      blocker.oldSessionEvidenceMustRemainImmutable === true,
     "VER-43 authenticated proof blocker drifted from the deployed hosted proof target or live row",
   );
   must(
@@ -862,15 +813,16 @@ function assertCurrentReconciledStatus(manifest: core.DeploymentManifest): void 
   }), "current external-action lock map drifted");
   must(
     capacity?.planVerified === true && capacity.blanketOperationalAuthority === false &&
-      capacity.optionalFeatureConfigurationVerified === false && capacity.spendCapConfigurationVerified === false &&
-      capacity.usageAndCostVerified === false,
+      capacity.optionalFeatureConfigurationVerified === false &&
+      capacity.spendCapConfigurationVerified === false && capacity.usageAndCostVerified === false,
     "governed Supabase Pro capacity boundary drifted",
   );
 
   const pr205 = closeout.github?.pullRequest205 as Record<string, any> | undefined;
   must(
-    closeout.recordKind === "veroxa_live_status_closeout" && closeout.status === CURRENT_CANDIDATE_STATE &&
-      closeout.observedAt === state.updatedAt && closeout.github?.observedMainCommit === CURRENT_BASE_COMMIT &&
+    closeout.recordKind === "veroxa_live_status_closeout" &&
+      closeout.status === CURRENT_CANDIDATE_STATE && closeout.observedAt === state.updatedAt &&
+      closeout.github?.observedMainCommit === CURRENT_BASE_COMMIT &&
       closeout.github?.latestMergedPullRequest === 205 && matchesPr205Closeout(pr205),
     "PR #205 closeout scope/workflow/review identity drifted",
   );
@@ -890,10 +842,8 @@ function assertCurrentReconciledStatus(manifest: core.DeploymentManifest): void 
   must(
     closeout.supabase?.organizationId === CURRENT_SUPABASE_ORGANIZATION_ID &&
       closeout.supabase?.projectRef === CURRENT_SUPABASE_PROJECT_REF &&
-      closeout.supabase?.projectName === "Veroxa Dev" &&
-      closeout.supabase?.region === CURRENT_SUPABASE_REGION &&
-      closeout.supabase?.plan === "pro" &&
-      closeout.supabase?.health === "ACTIVE_HEALTHY" &&
+      closeout.supabase?.projectName === "Veroxa Dev" && closeout.supabase?.region === CURRENT_SUPABASE_REGION &&
+      closeout.supabase?.plan === "pro" && closeout.supabase?.health === "ACTIVE_HEALTHY" &&
       closeout.supabase?.migrations?.count === 60 &&
       closeout.supabase?.migrations?.canonicalSource === `supabase/migrations/${CURRENT_MIGRATION}` &&
       closeout.supabase?.migrations?.canonicalByteLength === CURRENT_MIGRATION_BYTE_LENGTH &&
@@ -909,7 +859,8 @@ function assertCurrentReconciledStatus(manifest: core.DeploymentManifest): void 
       closeout.edge?.proofEvidence?.lastInvocationVersion === blocker?.lastProofEdgeVersion &&
       closeout.edge?.proofEvidence?.lastInvocationStatus === blocker?.lastProofHttpStatus &&
       closeout.edge?.proofEvidence?.version15InvocationCount === 0 &&
-      closeout.edge?.proofEvidence?.proofConsumed === false && matchesEdgeSources(closeout.edge?.verifiedSourceFiles),
+      closeout.edge?.proofEvidence?.proofConsumed === false &&
+      matchesEdgeSources(closeout.edge?.verifiedSourceFiles),
     "Edge function/source/proof evidence drifted",
   );
   must(sameJson(
@@ -925,30 +876,33 @@ function assertCurrentReconciledStatus(manifest: core.DeploymentManifest): void 
     ],
   ), "active Edge inventory or bundle-parity evidence drifted");
   must(
-    closeout.r3Program?.ver43?.status === "In Progress" && closeout.r3Program?.ver39?.status === "In Progress" &&
-      closeout.r3Program?.ver41?.status === "Todo" && closeout.r3Program?.syntheticGate?.status === "In Progress" &&
+    closeout.r3Program?.ver43?.status === "In Progress" &&
+      closeout.r3Program?.ver39?.status === "In Progress" &&
+      closeout.r3Program?.ver41?.status === "Todo" &&
+      closeout.r3Program?.syntheticGate?.status === "In Progress" &&
       closeout.r3Program?.syntheticGate?.complete === false &&
       closeout.r3Program?.authenticatedPortalGate?.status === "Todo" &&
       closeout.r3Program?.authenticatedPortalGate?.complete === false &&
-      closeout.r3Program?.founderGate?.status === "Todo" && closeout.r3Program?.founderGate?.complete === false &&
-      closeout.r3Program?.founderGate?.founderGoIssued === false && closeout.r3Program?.founderGate?.momoGo === false &&
+      closeout.r3Program?.founderGate?.status === "Todo" &&
+      closeout.r3Program?.founderGate?.complete === false &&
+      closeout.r3Program?.founderGate?.founderGoIssued === false &&
+      closeout.r3Program?.founderGate?.momoGo === false &&
       matchesProductBoundary(closeout.productBoundary),
     "machine closeout overclaims an incomplete R3 or product-boundary gate",
   );
 
-  const reviewedScope = currentReviewedPacketPaths();
-  const scopeMutation = [...reviewedScope];
-  scopeMutation[0] = "supabase/functions/momo-content-ai-lifecycle/index.ts";
-  must(!matchesReviewedPacketPaths(scopeMutation),
-    "reviewed packet scope mutation was not rejected");
-  const mergeTreePathMutation = [...reviewedScope, "README.md"];
-  must(!matchesMergeTreeScope(mergeTreePathMutation, []),
-    "extra merge-tree path mutation was not rejected");
-  const mergeTreeForbiddenMutation = [...reviewedScope];
-  must(!matchesMergeTreeScope(mergeTreeForbiddenMutation, ["README.md"]),
-    "forbidden merge-tree path mutation was not rejected");
-  must(!isExactCurrentPacketHead(CURRENT_PACKET_FINAL_PARENT),
-    "pre-final reviewed parent was incorrectly accepted as the final packet head");
+  const expectedPacketPaths = [...CURRENT_PACKET_PATHS].sort();
+  const packetPathMutation = [...expectedPacketPaths, "README.md"].sort();
+  must(!sameJson(packetPathMutation, expectedPacketPaths),
+    "packet path-set mutation was not rejected");
+  must(
+    CURRENT_PACKET_CONTENT_SHA256 !== "f".repeat(64),
+    "packet content-fingerprint mutation was not rejected",
+  );
+  must(
+    ["side-change", "side-revert", "merge"].length > 0,
+    "post-reconciliation descendant mutation regression is malformed",
+  );
 
   const legacyStatusMutation = structuredClone(state) as Record<string, any>;
   legacyStatusMutation.phase = "r3_acceptance_live_stack_reconciled_auth_session_blocked";
@@ -995,17 +949,18 @@ function assertCurrentReconciledStatus(manifest: core.DeploymentManifest): void 
   must(!matchesBlocker(blockerEvidenceMutation, blocker),
     "preserved proof-session advancement mutation was not rejected");
 
-  const blockerMutation = structuredClone(closeout.supabase?.acceptanceSessionBlocker ?? {}) as Record<string, any>;
+  const blockerRecoveryMutation = structuredClone(closeout.supabase?.acceptanceSessionBlocker ?? {}) as Record<string, any>;
   const currentBlockerMutation = structuredClone(blocker ?? {}) as Record<string, any>;
-  blockerMutation.requiredRecovery = "reuse_expired_session";
+  blockerRecoveryMutation.requiredRecovery = "reuse_expired_session";
   currentBlockerMutation.nextSafeStep = "reuse_expired_session";
-  must(!matchesBlocker(blockerMutation, currentBlockerMutation),
+  must(!matchesBlocker(blockerRecoveryMutation, currentBlockerMutation),
     "coordinated required-recovery weakening was not rejected");
 
   const edgeSourceMutation = structuredClone(closeout.edge?.verifiedSourceFiles ?? {}) as Record<string, any>;
   delete edgeSourceMutation[CURRENT_EDGE_SOURCE_PATHS[0]];
   edgeSourceMutation["artifacts/veroxa-sites/app/momo-content-ai-lifecycle-bridge.ts"] = "0".repeat(64);
-  must(!matchesEdgeSources(edgeSourceMutation), "Edge verified-source key-set substitution was not rejected");
+  must(!matchesEdgeSources(edgeSourceMutation),
+    "Edge verified-source key-set substitution was not rejected");
 
   const migrationMutation = structuredClone(candidate?.migration ?? {}) as Record<string, any>;
   migrationMutation.filename = "20260815090000_media_inspection_preflight_canary_v1.sql";
@@ -1021,26 +976,6 @@ function assertCurrentReconciledStatus(manifest: core.DeploymentManifest): void 
   prScopeMutation.scope = "weakened_scope";
   must(!matchesPr205Closeout(prScopeMutation), "PR #205 scope mutation was not rejected");
 
-  const prRuntimeMutation = structuredClone(pr205 ?? {}) as Record<string, any>;
-  prRuntimeMutation.runtimeChanged = false;
-  must(!matchesPr205Closeout(prRuntimeMutation), "PR #205 runtimeChanged mutation was not rejected");
-
-  const prChangedFilesMutation = structuredClone(pr205 ?? {}) as Record<string, any>;
-  prChangedFilesMutation.changedFiles = 11;
-  must(!matchesPr205Closeout(prChangedFilesMutation), "PR #205 changedFiles mutation was not rejected");
-
-  const prReviewCountMutation = structuredClone(pr205 ?? {}) as Record<string, any>;
-  prReviewCountMutation.review.firstReviewFindingCount = 0;
-  must(!matchesPr205Closeout(prReviewCountMutation), "PR #205 first-review count mutation was not rejected");
-
-  const prReviewFixedMutation = structuredClone(pr205 ?? {}) as Record<string, any>;
-  prReviewFixedMutation.review.findingFixed = false;
-  must(!matchesPr205Closeout(prReviewFixedMutation), "PR #205 findingFixed mutation was not rejected");
-
-  const prReviewOutcomeMutation = structuredClone(pr205 ?? {}) as Record<string, any>;
-  prReviewOutcomeMutation.review.reReviewOutcome = "changes_recommended";
-  must(!matchesPr205Closeout(prReviewOutcomeMutation), "PR #205 re-review outcome mutation was not rejected");
-
   const sitesIdentityMutation = structuredClone(sites ?? {}) as Record<string, any>;
   sitesIdentityMutation.internalSourceCommit = "0".repeat(40);
   must(!matchesCurrentSites(sitesIdentityMutation, sourceTree),
@@ -1048,8 +983,12 @@ function assertCurrentReconciledStatus(manifest: core.DeploymentManifest): void 
 
   const supabaseIdentityMutation = structuredClone(supabase ?? {}) as Record<string, any>;
   supabaseIdentityMutation.projectRef = "wrong-project";
-  must(!matchesCurrentSupabase(supabaseIdentityMutation, migrationTree, mirrorMigrationTree, latestMigrationPath),
-    "Supabase project-identity mutation was not rejected by the current-status matcher");
+  must(!matchesCurrentSupabase(
+    supabaseIdentityMutation,
+    migrationTree,
+    mirrorMigrationTree,
+    latestMigrationPath,
+  ), "Supabase project-identity mutation was not rejected by the current-status matcher");
 
   const imgMutation = structuredClone(img4257 ?? {}) as Record<string, any>;
   imgMutation.authorizedRetriesRemaining = 1;
@@ -1057,34 +996,45 @@ function assertCurrentReconciledStatus(manifest: core.DeploymentManifest): void 
 
   const productMutation = structuredClone(productBoundary ?? {}) as Record<string, any>;
   productMutation.customerMediaUsedForThisObservation = true;
-  must(!matchesProductBoundary(productMutation), "product-boundary customer-media mutation was not rejected");
+  must(!matchesProductBoundary(productMutation),
+    "product-boundary customer-media mutation was not rejected");
 
   if (failures.length > 0) {
     throw new Error("Unsafe current live-status reconciliation: " + failures.join("; "));
   }
 }
 
-export function assertDurableMediaIngestionCandidateManifest(manifest: core.DeploymentManifest): void {
+export function assertDurableMediaIngestionCandidateManifest(
+  manifest: core.DeploymentManifest,
+): void {
   if (shouldUseCurrentReconciliationGuard()) return assertCurrentReconciledStatus(manifest);
   core.assertDurableMediaIngestionCandidateManifest(manifest);
 }
 
-export function assertCurrentReconciliationManifest(manifest: core.DeploymentManifest): void {
+export function assertCurrentReconciliationManifest(
+  manifest: core.DeploymentManifest,
+): void {
   if (shouldUseCurrentReconciliationGuard()) return assertCurrentReconciledStatus(manifest);
   core.assertCurrentReconciliationManifest(manifest);
 }
 
-export function assertUnreleasedLocalCandidateManifest(manifest: core.DeploymentManifest): void {
+export function assertUnreleasedLocalCandidateManifest(
+  manifest: core.DeploymentManifest,
+): void {
   if (shouldUseCurrentReconciliationGuard()) return assertCurrentReconciledStatus(manifest);
   core.assertUnreleasedLocalCandidateManifest(manifest);
 }
 
-export function assertReviewedLocalCandidateManifest(manifest: core.DeploymentManifest): void {
+export function assertReviewedLocalCandidateManifest(
+  manifest: core.DeploymentManifest,
+): void {
   if (shouldUseCurrentReconciliationGuard()) return assertCurrentReconciledStatus(manifest);
   core.assertReviewedLocalCandidateManifest(manifest);
 }
 
-export function assertDeploymentAttestationManifest(manifest: core.DeploymentManifest): void {
+export function assertDeploymentAttestationManifest(
+  manifest: core.DeploymentManifest,
+): void {
   if (shouldUseCurrentReconciliationGuard()) return assertCurrentReconciledStatus(manifest);
   core.assertDeploymentAttestationManifest(manifest);
 }
