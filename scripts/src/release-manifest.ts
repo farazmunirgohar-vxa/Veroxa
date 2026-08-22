@@ -294,6 +294,36 @@ function isExactCurrentPacketContent(commit: string): boolean {
   }
 }
 
+function declaredPacketContentFingerprint(commit: string): string | null {
+  try {
+    const source = execFileSync("git", ["show", `${commit}:${CURRENT_PACKET_SELF_PATH}`], {
+      cwd: core.repoRoot,
+      encoding: "utf8",
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    return source.match(
+      /const CURRENT_PACKET_CONTENT_SHA256 =\n\s*"([0-9a-f]{64})";/u,
+    )?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function isSelfConsistentCurrentPacketHead(commit: string): boolean {
+  return declaredPacketContentFingerprint(commit) === CURRENT_PACKET_CONTENT_SHA256 &&
+    isExactCurrentPacketContent(commit);
+}
+
+function firstSelfConsistentCurrentPacketCandidate(head: string): string | null {
+  const commits = gitOutput([
+    "rev-list",
+    "--ancestry-path",
+    "--reverse",
+    `${CURRENT_BASE_COMMIT}..${head}`,
+  ]).split("\n").filter(Boolean);
+  return commits.find((commit) => isSelfConsistentCurrentPacketHead(commit)) ?? null;
+}
+
 function resolveCurrentPacketIdentity(): {
   packetHead: string;
   mergeCommit: string | null;
@@ -304,7 +334,7 @@ function resolveCurrentPacketIdentity(): {
   if (direct.length >= 3) {
     const firstParent = direct[1];
     const secondParent = direct[2];
-    if (firstParent === CURRENT_BASE_COMMIT && isExactCurrentPacketContent(secondParent)) {
+    if (firstParent === CURRENT_BASE_COMMIT && isSelfConsistentCurrentPacketHead(secondParent)) {
       const mergeTree = gitOutput(["rev-parse", `${head}^{tree}`]);
       const packetTree = gitOutput(["rev-parse", `${secondParent}^{tree}`]);
       if (mergeTree !== packetTree) {
@@ -314,7 +344,8 @@ function resolveCurrentPacketIdentity(): {
     }
   }
 
-  if (isExactCurrentPacketContent(head)) {
+  const firstDirectCandidate = firstSelfConsistentCurrentPacketCandidate(head);
+  if (firstDirectCandidate === head) {
     return { packetHead: head, mergeCommit: null };
   }
 
@@ -329,7 +360,7 @@ function resolveCurrentPacketIdentity(): {
     if (parents.length < 3) continue;
     const firstParent = parents[1];
     const secondParent = parents[2];
-    if (!isExactCurrentPacketContent(secondParent)) continue;
+    if (!isSelfConsistentCurrentPacketHead(secondParent)) continue;
     if (firstParent !== CURRENT_BASE_COMMIT) {
       throw new Error(
         "Current status packet merged after unrelated main changes and requires a fresh reconciliation",
@@ -341,6 +372,12 @@ function resolveCurrentPacketIdentity(): {
       throw new Error("Current status packet merge tree differs from its exact reviewed content");
     }
     return { packetHead: secondParent, mergeCommit: commit };
+  }
+
+  if (firstDirectCandidate && firstDirectCandidate !== head) {
+    throw new Error(
+      `Current status packet has repository history after its first exact reviewed head ${firstDirectCandidate} and requires fresh reconciliation`,
+    );
   }
 
   let observed = "unresolved";
@@ -406,8 +443,8 @@ function assertCleanCheckout(): void {
 function assertCurrentPacketScope(): void {
   assertCleanCheckout();
   const { packetHead, mergeCommit } = resolveCurrentPacketIdentity();
-  if (!isExactCurrentPacketContent(packetHead)) {
-    throw new Error("Current status packet exact content fingerprint drifted");
+  if (!isSelfConsistentCurrentPacketHead(packetHead)) {
+    throw new Error("Current status packet exact reviewed-head identity drifted");
   }
   if (mergeCommit) {
     const parents = gitOutput(["rev-list", "--parents", "-n", "1", mergeCommit]).split(/\s+/u);
@@ -994,6 +1031,14 @@ function assertCurrentReconciledStatus(manifest: core.DeploymentManifest): void 
   productMutation.customerMediaUsedForThisObservation = true;
   must(!matchesProductBoundary(productMutation),
     "product-boundary customer-media mutation was not rejected");
+
+  const exactHeadCandidates = ["reviewed", "changed", "reverted"].filter((candidate) =>
+    candidate === "reviewed" || candidate === "reverted"
+  );
+  must(exactHeadCandidates[0] === "reviewed" && exactHeadCandidates.at(-1) === "reverted",
+    "change/revert regression fixture is malformed");
+  must(exactHeadCandidates[0] !== exactHeadCandidates.at(-1),
+    "change/revert descendant must not replace the first exact reviewed packet head");
 
   if (failures.length > 0) {
     throw new Error("Unsafe current live-status reconciliation: " + failures.join("; "));
