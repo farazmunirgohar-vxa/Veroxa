@@ -15,7 +15,7 @@ const CURRENT_PR205_HEAD = "51dca29248778e842b671f5cbe18783195fbcda0";
 const CURRENT_PR205_SCOPE = "hosted_signed_envelope_transport_and_regression_guard";
 const CURRENT_PACKET_REVIEW_ANCHOR = "d4db271376b8e698f2af63d875b5b57a35e917d9";
 const CURRENT_PACKET_REVIEW_ANCHOR_TREE = "55266cc553f5dff04168d948ed0b8e6193ce9e2b";
-const CURRENT_PACKET_FINAL_PARENT = "606812b11253447be40dfb314fd8101d30773d7e";
+const CURRENT_PACKET_FINAL_PARENT = "413a8ff2c2884f2d1a4589e354f2d079bc495426";
 const CURRENT_PACKET_PATH_COUNT = 11;
 const CURRENT_CLOSEOUT =
   "artifacts/veroxa/docs/VEROXA_LIVE_STATUS_CLOSEOUT_20260822.json";
@@ -125,7 +125,7 @@ function isCurrentReconciledState(
   return isCurrentReconciledStateValue(value);
 }
 
-export function currentLiveStatusReconciliationEvidence(): {
+type CurrentLiveStatusEvidence = {
   phase: string;
   source: { root: string; fileCount: number; treeSha256: string };
   migrations: {
@@ -135,15 +135,12 @@ export function currentLiveStatusReconciliationEvidence(): {
     latestMigration: string;
     latestMigrationSha256: string;
   };
-} | null {
-  const value = readCurrentState();
-  if (!value) return null;
-  const candidate = value.activeCandidate as Record<string, any> | undefined;
-  const isBlockedAcceptanceStatus = value.phase ===
-      "r3_acceptance_live_stack_reconciled_auth_session_blocked" &&
-    candidate?.kind === "veroxa_preintervention_acceptance" &&
-    candidate?.state === "live_platform_reconciled_acceptance_proof_blocked";
-  if (!isBlockedAcceptanceStatus && !isCurrentReconciledStateValue(value)) return null;
+};
+
+function currentLiveStatusReconciliationEvidenceForState(
+  value: Record<string, any> | null,
+): CurrentLiveStatusEvidence | null {
+  if (!value || !isCurrentReconciledStateValue(value)) return null;
 
   const sites = value.production?.sites as Record<string, any> | undefined;
   const supabase = value.production?.supabase as Record<string, any> | undefined;
@@ -171,6 +168,10 @@ export function currentLiveStatusReconciliationEvidence(): {
       latestMigrationSha256: supabase.latestCanonicalMigrationSha256,
     },
   };
+}
+
+export function currentLiveStatusReconciliationEvidence(): CurrentLiveStatusEvidence | null {
+  return currentLiveStatusReconciliationEvidenceForState(readCurrentState());
 }
 
 function gitPathList(args: string[]): string[] {
@@ -213,6 +214,30 @@ function gitForbiddenPaths(base: string, head: string): string[] {
   ]).sort();
 }
 
+function gitDirectChangedPaths(base: string, head: string): string[] {
+  return gitPathList([
+    "diff",
+    "--find-renames",
+    "--name-only",
+    "--diff-filter=ACM",
+    base,
+    head,
+    "--",
+  ]).sort();
+}
+
+function gitDirectForbiddenPaths(base: string, head: string): string[] {
+  return gitPathList([
+    "diff",
+    "--find-renames",
+    "--name-only",
+    "--diff-filter=DRTUXB",
+    base,
+    head,
+    "--",
+  ]).sort();
+}
+
 function isAncestor(ancestor: string, descendant: string): boolean {
   try {
     execFileSync(
@@ -249,6 +274,29 @@ function matchesReviewedPacketPaths(paths: string[]): boolean {
   return sameJson([...paths].sort(), currentReviewedPacketPaths());
 }
 
+function matchesMergeTreeScope(changedPaths: string[], forbiddenPaths: string[]): boolean {
+  return forbiddenPaths.length === 0 && matchesReviewedPacketPaths(changedPaths);
+}
+
+function mergeCommitMatchesReviewedPacket(
+  mergeCommit: string,
+  firstParent: string,
+  packetHead: string,
+): boolean {
+  try {
+    if (firstParent !== CURRENT_BASE_COMMIT) return false;
+    const mergeTree = gitOutput(["rev-parse", `${mergeCommit}^{tree}`]);
+    const packetTree = gitOutput(["rev-parse", `${packetHead}^{tree}`]);
+    return mergeTree === packetTree &&
+      matchesMergeTreeScope(
+        gitDirectChangedPaths(firstParent, mergeCommit),
+        gitDirectForbiddenPaths(firstParent, mergeCommit),
+      );
+  } catch {
+    return false;
+  }
+}
+
 function isExactCurrentPacketHead(head: string): boolean {
   try {
     if (!isAncestor(CURRENT_BASE_COMMIT, head) ||
@@ -272,6 +320,11 @@ function resolveCurrentPacketIdentity(): { packetHead: string; mergeCommit: stri
       if (firstParent !== CURRENT_BASE_COMMIT) {
         throw new Error(
           "Edge-v15/Sites-v68 packet merge first parent is not the reconciled PR #205 base",
+        );
+      }
+      if (!mergeCommitMatchesReviewedPacket(head, firstParent, secondParent)) {
+        throw new Error(
+          "Edge-v15/Sites-v68 packet merge tree differs from the exact reviewed packet",
         );
       }
       return { packetHead: secondParent, mergeCommit: head };
@@ -298,6 +351,11 @@ function resolveCurrentPacketIdentity(): { packetHead: string; mergeCommit: stri
     if (firstParent !== CURRENT_BASE_COMMIT) {
       throw new Error(
         "Edge-v15/Sites-v68 packet merged after unrelated main changes and requires fresh reconciliation",
+      );
+    }
+    if (!mergeCommitMatchesReviewedPacket(commit, firstParent, secondParent)) {
+      throw new Error(
+        "Edge-v15/Sites-v68 packet merge tree differs from the exact reviewed packet",
       );
     }
     return { packetHead: secondParent, mergeCommit: commit };
@@ -378,6 +436,9 @@ function assertCurrentPacketScope(): void {
     const mergeParents = gitOutput(["rev-list", "--parents", "-n", "1", mergeCommit]).split(/\s+/u);
     if (mergeParents[1] !== CURRENT_BASE_COMMIT || mergeParents[2] !== packetHead) {
       throw new Error("Edge-v15/Sites-v68 packet merge parent identity drifted");
+    }
+    if (!mergeCommitMatchesReviewedPacket(mergeCommit, mergeParents[1], packetHead)) {
+      throw new Error("Edge-v15/Sites-v68 packet merge tree or changed-path scope drifted");
     }
     // Inspect every first-parent commit after the packet merge. An endpoint
     // tree diff is insufficient because change-then-revert history is still a
@@ -840,8 +901,24 @@ function assertCurrentReconciledStatus(manifest: core.DeploymentManifest): void 
   scopeMutation[0] = "supabase/functions/momo-content-ai-lifecycle/index.ts";
   must(!matchesReviewedPacketPaths(scopeMutation),
     "reviewed packet scope mutation was not rejected");
+  const mergeTreePathMutation = [...reviewedScope, "README.md"];
+  must(!matchesMergeTreeScope(mergeTreePathMutation, []),
+    "extra merge-tree path mutation was not rejected");
+  const mergeTreeForbiddenMutation = [...reviewedScope];
+  must(!matchesMergeTreeScope(mergeTreeForbiddenMutation, ["README.md"]),
+    "forbidden merge-tree path mutation was not rejected");
   must(!isExactCurrentPacketHead(CURRENT_PACKET_FINAL_PARENT),
     "pre-final reviewed parent was incorrectly accepted as the final packet head");
+
+  const legacyStatusMutation = structuredClone(state) as Record<string, any>;
+  legacyStatusMutation.phase = "r3_acceptance_live_stack_reconciled_auth_session_blocked";
+  legacyStatusMutation.activeCandidate = {
+    ...(legacyStatusMutation.activeCandidate ?? {}),
+    kind: "veroxa_preintervention_acceptance",
+    state: "live_platform_reconciled_acceptance_proof_blocked",
+  };
+  must(currentLiveStatusReconciliationEvidenceForState(legacyStatusMutation) === null,
+    "legacy schema-13 acceptance checkpoint was incorrectly classified as current live status");
 
   const acceptanceMutation = structuredClone(closeout.supabase?.acceptance ?? {}) as Record<string, any>;
   acceptanceMutation.uploadSessionRows = 5;
