@@ -15,12 +15,19 @@ const CURRENT_PR205_HEAD = "51dca29248778e842b671f5cbe18783195fbcda0";
 const CURRENT_PR205_SCOPE = "hosted_signed_envelope_transport_and_regression_guard";
 const CURRENT_PACKET_REVIEW_ANCHOR = "d4db271376b8e698f2af63d875b5b57a35e917d9";
 const CURRENT_PACKET_REVIEW_ANCHOR_TREE = "55266cc553f5dff04168d948ed0b8e6193ce9e2b";
-const CURRENT_PACKET_FINAL_PARENT = "413a8ff2c2884f2d1a4589e354f2d079bc495426";
+const CURRENT_PACKET_FINAL_PARENT = "65343a55ab0e738d7b347cde4df2650c93638157";
 const CURRENT_PACKET_PATH_COUNT = 11;
 const CURRENT_CLOSEOUT =
   "artifacts/veroxa/docs/VEROXA_LIVE_STATUS_CLOSEOUT_20260822.json";
 const CURRENT_REQUIRED_RECOVERY =
   "fresh_explicit_one_shot_authorization_then_one_short_lived_least_privileged_synthetic_client_proof";
+const CURRENT_PRESERVED_PROOF_SESSION_ID =
+  "b30d1aee-7188-43ea-be76-d70ac65e3a22";
+const CURRENT_PRESERVED_PROOF_SESSION_STORED_STATE = "initiated";
+const CURRENT_PRESERVED_PROOF_SESSION_INITIATION_EXPIRES_AT =
+  "2026-08-21T01:05:18.496013Z";
+const CURRENT_HOSTED_PROOF_RUNNER_PATH =
+  "artifacts/veroxa-sites/app/api/internal/veroxa/acceptance-auth-proof/core.ts";
 const CURRENT_MIGRATION =
   "20260815191500_veroxa_preintervention_acceptance_v1.sql";
 const CURRENT_MIGRATION_SHA256 =
@@ -440,9 +447,6 @@ function assertCurrentPacketScope(): void {
     if (!mergeCommitMatchesReviewedPacket(mergeCommit, mergeParents[1], packetHead)) {
       throw new Error("Edge-v15/Sites-v68 packet merge tree or changed-path scope drifted");
     }
-    // Inspect every first-parent commit after the packet merge. An endpoint
-    // tree diff is insufficient because change-then-revert history is still a
-    // non-empty post-reconciliation mutation and must fail closed.
     const postMergeCommits = gitOutput([
       "rev-list",
       "--first-parent",
@@ -483,6 +487,21 @@ function sha256GitFile(commit: string, path: string): string {
     ["show", `${commit}:${path}`],
     { cwd: core.repoRoot, maxBuffer: 32 * 1024 * 1024 },
   )).digest("hex");
+}
+
+function hostedProofRunnerTargetsPreservedSession(): boolean {
+  try {
+    const source = execFileSync(
+      "git",
+      ["show", `${CURRENT_BASE_COMMIT}:${CURRENT_HOSTED_PROOF_RUNNER_PATH}`],
+      { cwd: core.repoRoot, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 },
+    );
+    return source.includes(
+      `uploadSessionId: "${CURRENT_PRESERVED_PROOF_SESSION_ID}"`,
+    ) && !source.includes("45ad07a3-0192-452b-8a01-5d5bf8528ced");
+  } catch {
+    return false;
+  }
 }
 
 function exactKeySet(value: Record<string, unknown> | undefined, expected: readonly string[]): boolean {
@@ -527,12 +546,24 @@ function matchesBlocker(
   value: Record<string, any> | undefined,
   current: Record<string, any> | undefined,
 ): boolean {
-  return value?.sessionId === "45ad07a3-0192-452b-8a01-5d5bf8528ced" &&
+  return value?.sessionId === CURRENT_PRESERVED_PROOF_SESSION_ID &&
     value.sessionId === current?.preservedUploadSessionId &&
-    value.state === "expired" &&
+    value.state === CURRENT_PRESERVED_PROOF_SESSION_STORED_STATE &&
     value.state === current?.preservedUploadSessionState &&
+    value.timeExpiredAtObservation === true &&
+    value.timeExpiredAtObservation === current?.preservedUploadSessionTimeExpired &&
+    value.initiationExpiresAt === CURRENT_PRESERVED_PROOF_SESSION_INITIATION_EXPIRES_AT &&
+    value.initiationExpiresAt === current?.preservedUploadSessionInitiationExpiresAt &&
     value.registered === false &&
     value.registered === current?.preservedUploadSessionRegistered &&
+    value.registeredAt === null &&
+    value.assetId === null && value.assetId === current?.preservedUploadSessionAssetId &&
+    value.rightsId === null && value.rightsId === current?.preservedUploadSessionRightsId &&
+    value.instructionId === null && value.instructionId === current?.preservedUploadSessionInstructionId &&
+    value.ingestionReceiptId === null &&
+    value.ingestionReceiptId === current?.preservedUploadSessionIngestionReceiptId &&
+    value.externalWriteAllowed === false &&
+    value.externalWriteAllowed === current?.preservedUploadSessionExternalWriteAllowed &&
     value.proofState === "unconsumed" &&
     value.proofState === current?.proofState &&
     value.reusableClientAuthorityAvailable === false &&
@@ -755,6 +786,8 @@ function assertCurrentReconciledStatus(manifest: core.DeploymentManifest): void 
   );
   must(matchesCurrentSites(sites, sourceTree),
     "Sites v68 project/source identity, domain health, or deterministic source parity drifted");
+  must(hostedProofRunnerTargetsPreservedSession(),
+    "Sites v68 hosted proof runner no longer targets the canonical preserved VER-43 session");
   must(matchesCurrentSupabase(supabase, migrationTree, mirrorMigrationTree, latestMigrationPath),
     "Supabase project identity, Pro health, or exact 60-migration live ledger drifted");
   must(matchesPrivateSchema(closeout.supabase?.privateSchemaDefenseInDepth, supabase),
@@ -791,13 +824,20 @@ function assertCurrentReconciledStatus(manifest: core.DeploymentManifest): void 
   must(
     blocker?.linearIssue === "VER-43" && blocker.linearStatus === "In Progress" &&
       blocker.downstreamIssue === "VER-39" && blocker.downstreamStatus === "In Progress" &&
-      blocker.preservedUploadSessionId === "45ad07a3-0192-452b-8a01-5d5bf8528ced" &&
-      blocker.preservedUploadSessionState === "expired" && blocker.preservedUploadSessionRegistered === false &&
+      blocker.preservedUploadSessionId === CURRENT_PRESERVED_PROOF_SESSION_ID &&
+      blocker.preservedUploadSessionState === CURRENT_PRESERVED_PROOF_SESSION_STORED_STATE &&
+      blocker.preservedUploadSessionTimeExpired === true &&
+      blocker.preservedUploadSessionInitiationExpiresAt === CURRENT_PRESERVED_PROOF_SESSION_INITIATION_EXPIRES_AT &&
+      blocker.preservedUploadSessionRegistered === false &&
+      blocker.preservedUploadSessionAssetId === null && blocker.preservedUploadSessionRightsId === null &&
+      blocker.preservedUploadSessionInstructionId === null &&
+      blocker.preservedUploadSessionIngestionReceiptId === null &&
+      blocker.preservedUploadSessionExternalWriteAllowed === false &&
       blocker.proofState === "unconsumed" && blocker.lastProofEdgeVersion === 14 &&
       blocker.lastProofHttpStatus === 403 && blocker.contentLifecycleV15ProofInvocationCount === 0 &&
       blocker.reusableClientAuthorityAvailable === false && blocker.proofRunnerWakeCredentialConfigured === false &&
       blocker.nextSafeStep === CURRENT_REQUIRED_RECOVERY && blocker.oldSessionEvidenceMustRemainImmutable === true,
-    "VER-43 authenticated proof blocker drifted",
+    "VER-43 authenticated proof blocker drifted from the deployed hosted proof target or live row",
   );
   must(
     program?.ver43Status === "In Progress" && program.ver39Status === "In Progress" &&
@@ -934,6 +974,26 @@ function assertCurrentReconciledStatus(manifest: core.DeploymentManifest): void 
   externalLocksMutation.providerWritesEnabled = 1;
   must(!matchesExternalActionLocks(externalLocksMutation),
     "external provider-write lock mutation was not rejected");
+
+  const blockerIdMutation = structuredClone(closeout.supabase?.acceptanceSessionBlocker ?? {}) as Record<string, any>;
+  blockerIdMutation.sessionId = "45ad07a3-0192-452b-8a01-5d5bf8528ced";
+  must(!matchesBlocker(blockerIdMutation, blocker),
+    "preserved proof-session ID substitution was not rejected");
+
+  const blockerStateMutation = structuredClone(closeout.supabase?.acceptanceSessionBlocker ?? {}) as Record<string, any>;
+  blockerStateMutation.state = "expired";
+  must(!matchesBlocker(blockerStateMutation, blocker),
+    "preserved proof-session stored-state mutation was not rejected");
+
+  const blockerExpiryMutation = structuredClone(closeout.supabase?.acceptanceSessionBlocker ?? {}) as Record<string, any>;
+  blockerExpiryMutation.initiationExpiresAt = "2026-08-21T01:05:18Z";
+  must(!matchesBlocker(blockerExpiryMutation, blocker),
+    "preserved proof-session initiation-expiry mutation was not rejected");
+
+  const blockerEvidenceMutation = structuredClone(closeout.supabase?.acceptanceSessionBlocker ?? {}) as Record<string, any>;
+  blockerEvidenceMutation.assetId = "00000000-0000-0000-0000-000000000000";
+  must(!matchesBlocker(blockerEvidenceMutation, blocker),
+    "preserved proof-session advancement mutation was not rejected");
 
   const blockerMutation = structuredClone(closeout.supabase?.acceptanceSessionBlocker ?? {}) as Record<string, any>;
   const currentBlockerMutation = structuredClone(blocker ?? {}) as Record<string, any>;
