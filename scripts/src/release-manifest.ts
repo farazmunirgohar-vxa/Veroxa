@@ -331,6 +331,24 @@ function firstSelfConsistentCurrentPacketCandidate(head: string): string | null 
   return firstMatchingCommit(commits, isSelfConsistentCurrentPacketHead);
 }
 
+function isFirstSelfConsistentCurrentPacketCandidate(commit: string): boolean {
+  return isSelfConsistentCurrentPacketHead(commit) &&
+    firstSelfConsistentCurrentPacketCandidate(commit) === commit;
+}
+
+function currentPacketCandidateExistsInHistory(head: string): boolean {
+  try {
+    return isAncestor(CURRENT_BASE_COMMIT, head) &&
+      firstSelfConsistentCurrentPacketCandidate(head) !== null;
+  } catch {
+    return false;
+  }
+}
+
+function isMergeShapedParentRecord(parts: readonly string[]): boolean {
+  return parts.length >= 3;
+}
+
 function resolveCurrentPacketIdentity(): {
   packetHead: string;
   mergeCommit: string | null;
@@ -338,17 +356,28 @@ function resolveCurrentPacketIdentity(): {
   const head = gitOutput(["rev-parse", "HEAD"]);
   const direct = gitOutput(["rev-list", "--parents", "-n", "1", head]).split(/\s+/u);
 
-  if (direct.length >= 3) {
+  if (isMergeShapedParentRecord(direct)) {
+    if (direct.length !== 3) {
+      throw new Error("Current status packet merge must have exactly two parents");
+    }
     const firstParent = direct[1];
     const secondParent = direct[2];
-    if (firstParent === CURRENT_BASE_COMMIT && isSelfConsistentCurrentPacketHead(secondParent)) {
-      const mergeTree = gitOutput(["rev-parse", `${head}^{tree}`]);
-      const packetTree = gitOutput(["rev-parse", `${secondParent}^{tree}`]);
-      if (mergeTree !== packetTree) {
-        throw new Error("Current status packet synthetic/real merge tree differs from its exact reviewed content");
-      }
-      return { packetHead: secondParent, mergeCommit: head };
+    if (firstParent !== CURRENT_BASE_COMMIT) {
+      throw new Error(
+        "Current status packet merge is not based directly on the reconciled PR #205 main baseline",
+      );
     }
+    if (!isFirstSelfConsistentCurrentPacketCandidate(secondParent)) {
+      throw new Error(
+        "Current status packet merge second parent is not the first exact reviewed packet candidate in its ancestry",
+      );
+    }
+    const mergeTree = gitOutput(["rev-parse", `${head}^{tree}`]);
+    const packetTree = gitOutput(["rev-parse", `${secondParent}^{tree}`]);
+    if (mergeTree !== packetTree) {
+      throw new Error("Current status packet synthetic/real merge tree differs from its exact reviewed content");
+    }
+    return { packetHead: secondParent, mergeCommit: head };
   }
 
   const firstDirectCandidate = firstSelfConsistentCurrentPacketCandidate(head);
@@ -364,10 +393,18 @@ function resolveCurrentPacketIdentity(): {
   ]).split("\n").filter(Boolean);
   for (const commit of commits) {
     const parents = gitOutput(["rev-list", "--parents", "-n", "1", commit]).split(/\s+/u);
-    if (parents.length < 3) continue;
+    if (!isMergeShapedParentRecord(parents)) continue;
+    if (parents.length !== 3) {
+      throw new Error("Current status packet merge must have exactly two parents");
+    }
     const firstParent = parents[1];
     const secondParent = parents[2];
     if (!isSelfConsistentCurrentPacketHead(secondParent)) continue;
+    if (!isFirstSelfConsistentCurrentPacketCandidate(secondParent)) {
+      throw new Error(
+        "Current status packet merge second parent contains post-review packet history and requires fresh reconciliation",
+      );
+    }
     if (firstParent !== CURRENT_BASE_COMMIT) {
       throw new Error(
         "Current status packet merged after unrelated main changes and requires a fresh reconciliation",
@@ -410,10 +447,28 @@ function checkoutContainsCurrentPacketPaths(): boolean {
   }
 }
 
+function checkoutDescendsFromCurrentPacketCandidate(): boolean {
+  try {
+    return currentPacketCandidateExistsInHistory(gitOutput(["rev-parse", "HEAD"]));
+  } catch {
+    return false;
+  }
+}
+
+function mustRejectNonCurrentStateAfterCurrentPacket(
+  currentMarkersPresent: boolean,
+  packetPathsPresent: boolean,
+  packetHistoryPresent: boolean,
+): boolean {
+  return currentMarkersPresent || packetPathsPresent || packetHistoryPresent;
+}
+
 function shouldUseCurrentReconciliationGuard(): boolean {
   const result = readCurrentStateResult();
+  const packetPathsPresent = checkoutContainsCurrentPacketPaths();
+  const packetHistoryPresent = checkoutDescendsFromCurrentPacketCandidate();
   if (!result.ok) {
-    if (checkoutContainsCurrentPacketPaths()) {
+    if (packetPathsPresent || packetHistoryPresent) {
       throw new Error(`Current R3 status packet is present but ${result.reason}`);
     }
     return false;
@@ -423,9 +478,15 @@ function shouldUseCurrentReconciliationGuard(): boolean {
     state.activeCandidate?.kind === CURRENT_CANDIDATE_KIND ||
     state.activeCandidate?.state === CURRENT_CANDIDATE_STATE;
   if (!isCurrentReconciledStateValue(state)) {
-    if (currentMarkersPresent) {
+    if (mustRejectNonCurrentStateAfterCurrentPacket(
+      currentMarkersPresent,
+      packetPathsPresent,
+      packetHistoryPresent,
+    )) {
       throw new Error(
-        "CURRENT_STATE.json partially claims the current R3 reconciliation but its exact release identity is invalid",
+        packetHistoryPresent
+          ? "Current R3 status packet exists in repository history, so CURRENT_STATE.json cannot be demoted to a legacy snapshot without fresh reconciliation"
+          : "CURRENT_STATE.json partially claims or accompanies the current R3 reconciliation but its exact release identity is invalid",
       );
     }
     return false;
@@ -457,6 +518,9 @@ function assertCurrentPacketScope(): void {
     const parents = gitOutput(["rev-list", "--parents", "-n", "1", mergeCommit]).split(/\s+/u);
     if (parents[1] !== CURRENT_BASE_COMMIT || parents[2] !== packetHead) {
       throw new Error("Current status packet merge parent identity drifted");
+    }
+    if (!isFirstSelfConsistentCurrentPacketCandidate(packetHead)) {
+      throw new Error("Current status packet merge second parent is not the first exact reviewed packet candidate");
     }
     const descendants = gitOutput(["rev-list", `${mergeCommit}..HEAD`])
       .split("\n")
@@ -953,6 +1017,10 @@ function assertCurrentReconciledStatus(manifest: core.DeploymentManifest): void 
   };
   must(currentLiveStatusReconciliationEvidenceForState(legacyStatusMutation) === null,
     "legacy schema-13 acceptance checkpoint was incorrectly classified as current live status");
+  must(mustRejectNonCurrentStateAfterCurrentPacket(false, false, true),
+    "legacy-state demotion after a current packet history was not fail-closed");
+  must(isMergeShapedParentRecord(["merge", "base", "packet"]),
+    "merge-shaped HEAD regression no longer detects a two-parent merge");
 
   const acceptanceMutation = structuredClone(closeout.supabase?.acceptance ?? {}) as Record<string, any>;
   acceptanceMutation.uploadSessionRows = 5;
@@ -1046,6 +1114,13 @@ function assertCurrentReconciledStatus(manifest: core.DeploymentManifest): void 
       (candidate) => candidate === "reviewed" || candidate === "reverted",
     ) === "reviewed",
     "change/revert descendant replaced the first exact reviewed packet head",
+  );
+  must(
+    firstMatchingCommit(
+      simulatedPacketHistory,
+      (candidate) => candidate === "reviewed" || candidate === "reverted",
+    ) !== "reverted",
+    "merge-side change/revert descendant was incorrectly accepted as the reviewed packet parent",
   );
 
   if (failures.length > 0) {
