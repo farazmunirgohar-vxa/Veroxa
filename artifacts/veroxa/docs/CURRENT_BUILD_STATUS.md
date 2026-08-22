@@ -10,6 +10,7 @@ Read `CURRENT_STATE.json`, then `CURRENT_MILESTONE.md`, then `VEROXA_LIVE_STATUS
 - **Runtime:** Sites v68 and content lifecycle Edge v15 are the reconciled production observations. Supabase Pro is `ACTIVE_HEALTHY` with 60 applied migrations.
 - **R3 sequence:** VER-43 → VER-39 → VER-26 → VER-27 → VER-28. The authenticated proof remains unperformed and requires its exact fresh one-shot authorization before execution.
 - **Proof target:** preserved synthetic session `b30d1aee-7188-43ea-be76-d70ac65e3a22` is stored as `initiated` but is time-expired, unregistered, unadvanced, immutable, and external-write-disabled.
+- **Readiness evidence:** the legacy preconnection tracker remains at `artifacts/veroxa-sites/app/momo-readiness-tracker.json`; it remains fail-closed historical evidence and cannot override the current R3 gate sequence or founder-GO boundary.
 - **Media safety:** IMG_4257 remains terminal, immutable, read-only, non-Ready, with zero retries. Never retry, reprocess, resubmit, move, replace, delete, re-upload, or transition it to Ready.
 - **External safety:** publishing, provider writes, review replies, messaging, website/listing/menu writes, advertising, external scheduling, customer contact, account connection, pricing changes, and repository-visibility changes remain fail-closed.
 - **Founder boundary:** `ready_for_team_review` is internal evidence only. There is no Momo or founder GO.
