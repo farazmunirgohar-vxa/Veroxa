@@ -48,7 +48,7 @@ const CURRENT_SUPABASE_REGION = "us-east-2";
 
 const CURRENT_PACKET_SELF_PATH = "scripts/src/release-manifest.ts";
 const CURRENT_PACKET_CONTENT_SHA256 =
-  "8d7ff2b0e268440e56926720d40431dcd206aab2669291ab2fe3dedcc23639fa";
+  "0000000000000000000000000000000000000000000000000000000000000000";
 const CURRENT_PACKET_PATHS = [
   "AGENTS.md",
   "artifacts/veroxa/docs/ACTIVE_DOCS_INDEX.md",
@@ -314,6 +314,13 @@ function isSelfConsistentCurrentPacketHead(commit: string): boolean {
     isExactCurrentPacketContent(commit);
 }
 
+function firstMatchingCommit(
+  commits: readonly string[],
+  predicate: (commit: string) => boolean,
+): string | null {
+  return commits.find(predicate) ?? null;
+}
+
 function firstSelfConsistentCurrentPacketCandidate(head: string): string | null {
   const commits = gitOutput([
     "rev-list",
@@ -321,7 +328,7 @@ function firstSelfConsistentCurrentPacketCandidate(head: string): string | null 
     "--reverse",
     `${CURRENT_BASE_COMMIT}..${head}`,
   ]).split("\n").filter(Boolean);
-  return commits.find((commit) => isSelfConsistentCurrentPacketHead(commit)) ?? null;
+  return firstMatchingCommit(commits, isSelfConsistentCurrentPacketHead);
 }
 
 function resolveCurrentPacketIdentity(): {
@@ -1032,13 +1039,14 @@ function assertCurrentReconciledStatus(manifest: core.DeploymentManifest): void 
   must(!matchesProductBoundary(productMutation),
     "product-boundary customer-media mutation was not rejected");
 
-  const exactHeadCandidates = ["reviewed", "changed", "reverted"].filter((candidate) =>
-    candidate === "reviewed" || candidate === "reverted"
+  const simulatedPacketHistory = ["reviewed", "changed", "reverted"] as const;
+  must(
+    firstMatchingCommit(
+      simulatedPacketHistory,
+      (candidate) => candidate === "reviewed" || candidate === "reverted",
+    ) === "reviewed",
+    "change/revert descendant replaced the first exact reviewed packet head",
   );
-  must(exactHeadCandidates[0] === "reviewed" && exactHeadCandidates.at(-1) === "reverted",
-    "change/revert regression fixture is malformed");
-  must(exactHeadCandidates[0] !== exactHeadCandidates.at(-1),
-    "change/revert descendant must not replace the first exact reviewed packet head");
 
   if (failures.length > 0) {
     throw new Error("Unsafe current live-status reconciliation: " + failures.join("; "));
