@@ -105,9 +105,16 @@
     "linearStatus": "In Progress",
     "downstreamIssue": "VER-39",
     "downstreamStatus": "In Progress",
-    "preservedUploadSessionId": "45ad07a3-0192-452b-8a01-5d5bf8528ced",
-    "preservedUploadSessionState": "expired",
+    "preservedUploadSessionId": "b30d1aee-7188-43ea-be76-d70ac65e3a22",
+    "preservedUploadSessionState": "initiated",
+    "preservedUploadSessionTimeExpired": true,
+    "preservedUploadSessionInitiationExpiresAt": "2026-08-21T01:05:18.496013Z",
     "preservedUploadSessionRegistered": false,
+    "preservedUploadSessionAssetId": null,
+    "preservedUploadSessionRightsId": null,
+    "preservedUploadSessionInstructionId": null,
+    "preservedUploadSessionIngestionReceiptId": null,
+    "preservedUploadSessionExternalWriteAllowed": false,
     "proofState": "unconsumed",
     "lastProofEdgeVersion": 14,
     "lastProofHttpStatus": 403,
@@ -181,8 +188,9 @@
     "artifacts/veroxa/docs/VEROXA_DEPLOYMENT_MANIFEST.json",
     "GitHub PR #205 merge c47920dce981478d757a3cc89ef9f337c39908ef",
     "Sites v68 deployment appgdep_6a894fe379108191a767de502d56d5bd",
+    "Sites v68 acceptance-auth-proof target b30d1aee-7188-43ea-be76-d70ac65e3a22",
     "Supabase content lifecycle Edge v15",
     "Supabase live ledger at 60 migrations",
-    "Linear VER-43 checkpoint b9dd9de5-2736-4576-8308-faf364be9af4"
+    "Linear VER-43 preserved-session authority"
   ]
 }
