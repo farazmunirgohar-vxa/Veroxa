@@ -142,9 +142,17 @@ writeJson(output, {
   repository: manifest.canonicalRepository,
   ref: process.env.GITHUB_REF || null,
   githubSha,
-  manifestPath: repositoryRelative(deploymentManifestPath),
-  manifestSha256: sha256File(deploymentManifestPath),
-  manifestSchemaVersion: manifest.schemaVersion,
+  currentStatePath: currentLiveStatus ? repositoryRelative(currentStatePath) : null,
+  currentStateSha256: currentLiveStatus ? sha256File(currentStatePath) : null,
+  manifestPath: currentLiveStatus ? null : repositoryRelative(deploymentManifestPath),
+  manifestSha256: currentLiveStatus ? null : sha256File(deploymentManifestPath),
+  manifestSchemaVersion: currentLiveStatus ? null : manifest.schemaVersion,
+  historicalManifestPath:
+    currentLiveStatus ? repositoryRelative(deploymentManifestPath) : null,
+  historicalManifestSha256:
+    currentLiveStatus ? sha256File(deploymentManifestPath) : null,
+  historicalManifestSchemaVersion:
+    currentLiveStatus ? manifest.schemaVersion : null,
   releaseState: currentLiveStatus ? currentLiveStatus.phase : manifest.releaseState,
   historicalManifestReleaseState: currentLiveStatus ? manifest.releaseState : null,
   sitesProjectId: currentLiveStatus
