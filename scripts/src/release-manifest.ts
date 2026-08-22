@@ -48,7 +48,7 @@ const CURRENT_SUPABASE_REGION = "us-east-2";
 
 const CURRENT_PACKET_SELF_PATH = "scripts/src/release-manifest.ts";
 const CURRENT_PACKET_CONTENT_SHA256 =
-  "0000000000000000000000000000000000000000000000000000000000000000";
+  "2af7caa622a1fd452de99113b6678dde3d307e0d59fed0a03e432f8ca45408f8";
 const CURRENT_PACKET_PATHS = [
   "AGENTS.md",
   "artifacts/veroxa/docs/ACTIVE_DOCS_INDEX.md",
@@ -898,10 +898,6 @@ function assertCurrentReconciledStatus(manifest: core.DeploymentManifest): void 
   must(
     CURRENT_PACKET_CONTENT_SHA256 !== "f".repeat(64),
     "packet content-fingerprint mutation was not rejected",
-  );
-  must(
-    ["side-change", "side-revert", "merge"].length > 0,
-    "post-reconciliation descendant mutation regression is malformed",
   );
 
   const legacyStatusMutation = structuredClone(state) as Record<string, any>;
