@@ -77,7 +77,8 @@ if (reconciledLiveStatus) {
     "Current Milestone — R3 Authenticated Acceptance Proof",
     "NOT READY",
     "appgdep_6a894fe379108191a767de502d56d5bd",
-    "45ad07a3-0192-452b-8a01-5d5bf8528ced",
+    "b30d1aee-7188-43ea-be76-d70ac65e3a22",
+    "time-expired initiated session",
     "momoGo=false",
     "VEROXA_LIVE_STATUS_CLOSEOUT_20260822.json",
   ]) must(milestone.includes(marker),
@@ -98,6 +99,9 @@ if (reconciledLiveStatus) {
   const closeout = JSON.parse(read(
     "artifacts/veroxa/docs/VEROXA_LIVE_STATUS_CLOSEOUT_20260822.json",
   )) as Record<string, any>;
+  const closeoutBlocker = closeout.supabase?.acceptanceSessionBlocker as
+    | Record<string, any>
+    | undefined;
   must(
     closeout.recordKind === "veroxa_live_status_closeout" &&
       closeout.status === "release_converged_authenticated_proof_pending" &&
@@ -129,7 +133,20 @@ if (reconciledLiveStatus) {
       closeout.supabase?.acceptance?.assetRows === 0 &&
       closeout.supabase?.acceptance?.packageRows === 0 &&
       closeout.supabase?.acceptance?.providerConnectionRows === 0 &&
-      closeout.supabase?.acceptanceSessionBlocker?.requiredRecovery ===
+      closeoutBlocker?.sessionId ===
+        "b30d1aee-7188-43ea-be76-d70ac65e3a22" &&
+      closeoutBlocker.state === "initiated" &&
+      closeoutBlocker.timeExpiredAtObservation === true &&
+      closeoutBlocker.initiationExpiresAt ===
+        "2026-08-21T01:05:18.496013Z" &&
+      closeoutBlocker.registered === false &&
+      closeoutBlocker.registeredAt === null &&
+      closeoutBlocker.assetId === null &&
+      closeoutBlocker.rightsId === null &&
+      closeoutBlocker.instructionId === null &&
+      closeoutBlocker.ingestionReceiptId === null &&
+      closeoutBlocker.externalWriteAllowed === false &&
+      closeoutBlocker.requiredRecovery ===
         "fresh_explicit_one_shot_authorization_then_one_short_lived_least_privileged_synthetic_client_proof" &&
       closeout.supabase?.privateSchemaDefenseInDepth?.tableCount === 26 &&
       closeout.supabase?.privateSchemaDefenseInDepth?.tablesWithoutRls === 6 &&
@@ -179,6 +196,26 @@ if (reconciledLiveStatus) {
       closeout.supabase?.privateSchemaDefenseInDepth?.publicAnonAuthenticatedSchemaGrantCount === 0 &&
       currentState.production?.edge?.contentLifecycleVersion === 15 &&
       currentState.production?.edge?.contentLifecycleV15ProofInvocationCount === 0 &&
+      currentState.acceptanceBlocker?.preservedUploadSessionId ===
+        closeoutBlocker?.sessionId &&
+      currentState.acceptanceBlocker?.preservedUploadSessionState ===
+        closeoutBlocker?.state &&
+      currentState.acceptanceBlocker?.preservedUploadSessionTimeExpired ===
+        closeoutBlocker?.timeExpiredAtObservation &&
+      currentState.acceptanceBlocker?.preservedUploadSessionInitiationExpiresAt ===
+        closeoutBlocker?.initiationExpiresAt &&
+      currentState.acceptanceBlocker?.preservedUploadSessionRegistered ===
+        closeoutBlocker?.registered &&
+      currentState.acceptanceBlocker?.preservedUploadSessionAssetId ===
+        closeoutBlocker?.assetId &&
+      currentState.acceptanceBlocker?.preservedUploadSessionRightsId ===
+        closeoutBlocker?.rightsId &&
+      currentState.acceptanceBlocker?.preservedUploadSessionInstructionId ===
+        closeoutBlocker?.instructionId &&
+      currentState.acceptanceBlocker?.preservedUploadSessionIngestionReceiptId ===
+        closeoutBlocker?.ingestionReceiptId &&
+      currentState.acceptanceBlocker?.preservedUploadSessionExternalWriteAllowed ===
+        closeoutBlocker?.externalWriteAllowed &&
       currentState.acceptanceBlocker?.lastProofEdgeVersion ===
         closeout.edge?.proofEvidence?.lastInvocationVersion &&
       currentState.acceptanceBlocker?.lastProofHttpStatus ===
@@ -197,11 +234,10 @@ if (reconciledLiveStatus) {
     process.exit(1);
   }
   console.log(
-    "PASS: current Veroxa status, Sites/Supabase/Edge parity, incomplete R3 gates, and governed Supabase Pro capacity are aligned.",
+    "PASS: current Veroxa status, Sites/Supabase/Edge parity, exact hosted proof-session identity, incomplete R3 gates, and governed Supabase Pro capacity are aligned.",
   );
   process.exit(0);
 }
-
 
 if (activeForwardCandidate) {
   const authorityDocs = [
