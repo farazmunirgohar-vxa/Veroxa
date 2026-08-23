@@ -10,7 +10,7 @@
     "check-approved-team-identity-provisioning": "node --import tsx ./src/check-approved-team-identity-provisioning.ts",
     "check-audit-intake-adapter-contracts": "node --import tsx ./src/check-audit-intake-adapter-contracts.ts",
     "check-backend-sop-readiness": "node --import tsx ./src/check-backend-sop-readiness.ts",
-    "check-chatgpt-sites-migration-source-truth": "node --import tsx ./src/check-chatgpt-sites-migration-source-truth.ts",
+    "check-chatgpt-sites-migration-source-truth": "node --import tsx ./src/check-chatgpt-sites-migration-source-truth-dispatch.ts",
     "check-deployment-manifest": "node --import tsx ./src/check-deployment-manifest.ts",
     "check-docs-model-alignment": "node --import tsx ./src/check-docs-model-alignment.ts",
     "check-momo-house-readiness-tracking": "node --import tsx ./src/check-momo-house-readiness-tracking.ts",
