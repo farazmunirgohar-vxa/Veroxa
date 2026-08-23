@@ -32,7 +32,7 @@ as $$
         select 1
         from auth.refresh_tokens token
         where token.session_id = session_record.id
-          and not token.revoked
+          and token.revoked is not true
       ) as renewable
     from auth.sessions session_record
     join target on target.id = session_record.user_id
@@ -47,7 +47,7 @@ as $$
       (
         select pg_catalog.count(*)::integer
         from auth.refresh_tokens token
-        where not token.revoked
+        where token.revoked is not true
           and (
             token.user_id = (select target.id::text from target)
             or exists (
