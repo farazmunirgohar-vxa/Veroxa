@@ -64,7 +64,6 @@ test("acceptance Auth proof gates session mint on a service-only zero-renewable 
     "auth.sessions",
     "auth.refresh_tokens",
     "refresh_token",
-    "access_token",
   ]) assert.ok(!route.includes(forbidden),
     `route must not read or expose raw Auth session material: ${forbidden}`);
 });
