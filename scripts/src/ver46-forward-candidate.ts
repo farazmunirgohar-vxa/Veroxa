@@ -22,6 +22,7 @@ const VER46_REQUIRED_PATHS = [
   "scripts/src/generate-ver46-deployment-attestation.ts",
   "scripts/src/ver46-forward-candidate.ts",
   `supabase/migrations/${VER46_MIGRATION}`,
+  "supabase/tests/acceptance_auth_session_preflight_v1.sql",
 ] as const;
 
 function gitOutput(args: string[]): string {
