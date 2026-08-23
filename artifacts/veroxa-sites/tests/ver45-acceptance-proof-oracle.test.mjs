@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const [route, proofCore, migration, edgeLifecycle] = await Promise.all([
+const [route, proofCore, migration, edgeLifecycle, bridge] = await Promise.all([
   readFile(new URL(
     "../app/api/media/finalize/route.ts",
     import.meta.url,
@@ -19,6 +19,10 @@ const [route, proofCore, migration, edgeLifecycle] = await Promise.all([
     "../supabase/functions/momo-content-ai-lifecycle/index.ts",
     import.meta.url,
   ), "utf8"),
+  readFile(new URL(
+    "../app/momo-content-ai-lifecycle-bridge.ts",
+    import.meta.url,
+  ), "utf8"),
 ]);
 
 test("the synthetic acceptance proof preserves 503 only for the exact expired-session RPC signal", () => {
@@ -31,7 +35,9 @@ test("the synthetic acceptance proof preserves 503 only for the exact expired-se
     'diagnostic.bridgeCode === "momo_content_ai_lifecycle_bridge_rejected"',
     "diagnostic.upstreamStatus === 410",
     "diagnostic.upstreamAuthError === null",
+    'diagnostic.upstreamProofRejection === "media_upload_session_expired"',
     '"x-veroxa-acceptance-proof-expired-session-rpc"',
+    '"x-veroxa-acceptance-proof-upstream-rejection"',
     'expiredSessionRpc ? "observed" : "not_observed"',
     "response.status === 503 && !expiredSessionRpc",
     "? 502",
@@ -74,7 +80,24 @@ test("Edge emits the distinct 410 signal only for the exact fixed synthetic targ
   assert.match(exactSlice, /ACCEPTANCE_PROOF_REJECTION_HEADER/u);
 });
 
-test("generic 503 and generic lifecycle 409 remain insufficient for acceptance", () => {
+test("the bridge preserves only the allowlisted 410 expiry header and otherwise returns no proof signal", () => {
+  for (const marker of [
+    'const ACCEPTANCE_PROOF_REJECTION_HEADER =',
+    '"x-veroxa-acceptance-proof-rejection"',
+    "response.status === 410",
+    '"media_upload_session_expired"',
+    "allowlistedAcceptanceProofRejection(response)",
+    "upstreamAcceptanceProofRejection",
+  ]) assert.ok(bridge.includes(marker), `missing bridge proof marker: ${marker}`);
+  assert.match(bridge,
+    /return response\.status === 410 &&[\s\S]*?response\.headers\.get\(ACCEPTANCE_PROOF_REJECTION_HEADER\)[\s\S]*?===\s*"media_upload_session_expired"[\s\S]*?\? "media_upload_session_expired"\s*:\s*null/u,
+  );
+  assert.match(bridge,
+    /upstreamAcceptanceProofRejection\s*=\s*allowlistedAcceptanceProofRejection\(response\)/u,
+  );
+});
+
+test("generic 503, generic lifecycle 409, and headerless 410 remain insufficient for acceptance", () => {
   assert.match(proofCore, /response\.status !== 503/u);
   assert.match(proofCore, /"media_verification_unavailable"/u);
   assert.match(route,
@@ -83,6 +106,10 @@ test("generic 503 and generic lifecycle 409 remain insufficient for acceptance",
   assert.doesNotMatch(route,
     /diagnostic\.upstreamStatus === 409/u,
     "a generic lifecycle 409 must never qualify as the expired-session oracle",
+  );
+  assert.match(route,
+    /diagnostic\.upstreamStatus === 410[\s\S]*?diagnostic\.upstreamProofRejection === "media_upload_session_expired"/u,
+    "status 410 alone must remain insufficient without the exact Edge rejection header",
   );
   assert.doesNotMatch(proofCore,
     /bridge_access_required|team_access_required/u,
@@ -131,5 +158,8 @@ test("proof diagnostics remain bounded and never expose credential material", ()
   }
   assert.doesNotMatch(edgeLifecycle,
     /ACCEPTANCE_PROOF_REJECTION_HEADER[^\n]*authorization|ACCEPTANCE_PROOF_REJECTION_HEADER[^\n]*signature/u,
+  );
+  assert.doesNotMatch(bridge,
+    /upstreamAcceptanceProofRejection[^\n]*(accessToken|signature|bridgePrivateKey|payload)/u,
   );
 });
