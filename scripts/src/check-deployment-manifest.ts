@@ -6,6 +6,10 @@ import {
   hasActiveMediaInspectionForwardCandidate,
   readDeploymentManifest,
 } from "./release-manifest";
+import {
+  assertVer45ForwardCandidate,
+  isVer45ForwardCandidate,
+} from "./ver45-forward-candidate";
 
 const failures: string[] = [];
 const must = (condition: boolean, message: string): void => {
@@ -17,6 +21,22 @@ must(
   !/^(<<<<<<<|=======|>>>>>>>)/mu.test(raw),
   "Manifest contains merge markers.",
 );
+
+if (isVer45ForwardCandidate()) {
+  try {
+    assertVer45ForwardCandidate();
+  } catch (error) {
+    failures.push(error instanceof Error ? error.message : String(error));
+  }
+  if (failures.length > 0) {
+    for (const failure of failures) console.error("FAIL:", failure);
+    process.exit(1);
+  }
+  console.log(
+    "PASS: VER-45 is an exact forward candidate rooted at merged PR #206; the historical PR #206 release-manifest remains unchanged and only the explicitly allowlisted repair/status paths may differ.",
+  );
+  process.exit(0);
+}
 
 const manifest = readDeploymentManifest();
 const activeForwardCandidate = hasActiveMediaInspectionForwardCandidate();

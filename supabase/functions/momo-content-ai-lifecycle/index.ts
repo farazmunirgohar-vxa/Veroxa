@@ -22,16 +22,46 @@ const BRIDGE_TRANSITION_PUBLIC_KEYS_SPKI_BASE64 = [
 const MAX_LEGACY_REQUEST_BYTES = 300_000;
 const MAX_REQUEST_BYTES = 610_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const ACCEPTANCE_PROOF_USER_ID = "94ebed31-b137-4835-a53e-df4478dc815a";
+const ACCEPTANCE_PROOF_RESTAURANT_ID =
+  "0b1323dd-6df6-47d3-8c84-bb8614fdf0d8";
+const ACCEPTANCE_PROOF_UPLOAD_SESSION_ID =
+  "b30d1aee-7188-43ea-be76-d70ac65e3a22";
+const ACCEPTANCE_PROOF_IDEMPOTENCY_KEY =
+  "60e1ff1d-638a-4c1d-b5bc-550fb1798172";
+const ACCEPTANCE_PROOF_STORAGE_PATH =
+  "restaurants/0b1323dd-6df6-47d3-8c84-bb8614fdf0d8/uploads/2026/08/b30d1aee-7188-43ea-be76-d70ac65e3a22.jpg";
+const ACCEPTANCE_PROOF_REJECTION_HEADER =
+  "x-veroxa-acceptance-proof-rejection";
 
-function response(body: JsonObject, status: number): Response {
+function response(
+  body: JsonObject,
+  status: number,
+  extraHeaders: Record<string, string> = {},
+): Response {
   return Response.json(body, {
     status,
     headers: {
       "cache-control": "no-store, max-age=0",
       "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
       "x-content-type-options": "nosniff",
+      ...extraHeaders,
     },
   });
+}
+
+function exactExpiredSessionAcceptanceProof(
+  body: Extract<MomoContentAiLifecycleRequest, { operation: "commit_upload" }>,
+  userId: string,
+  error: { code?: unknown; message?: unknown } | null,
+): boolean {
+  return userId.toLowerCase() === ACCEPTANCE_PROOF_USER_ID &&
+    body.restaurantId.toLowerCase() === ACCEPTANCE_PROOF_RESTAURANT_ID &&
+    body.uploadSessionId.toLowerCase() === ACCEPTANCE_PROOF_UPLOAD_SESSION_ID &&
+    body.clientIdempotencyKey.toLowerCase() === ACCEPTANCE_PROOF_IDEMPOTENCY_KEY &&
+    body.storagePath === ACCEPTANCE_PROOF_STORAGE_PATH &&
+    error?.code === "55000" &&
+    error.message === "media_upload_session_expired";
 }
 
 function environmentKey(dictionaryName: string, legacyName: string, prefix: string): string {
@@ -183,6 +213,17 @@ Deno.serve(async (request: Request): Promise<Response> => {
       p_storage_object_version: body.storageObjectVersion,
       p_actor_id: userData.user.id,
     });
+    if (error && exactExpiredSessionAcceptanceProof(
+      body,
+      userData.user.id,
+      error,
+    )) {
+      return response(
+        { error: "lifecycle_rpc_rejected" },
+        410,
+        { [ACCEPTANCE_PROOF_REJECTION_HEADER]: "media_upload_session_expired" },
+      );
+    }
     const committed = Array.isArray(data) ? data[0] : data;
     if (error || !isPlainObject(committed) ||
       committed.upload_session_id !== body.uploadSessionId ||

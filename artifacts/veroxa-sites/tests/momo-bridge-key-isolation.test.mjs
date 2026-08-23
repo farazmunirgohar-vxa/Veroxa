@@ -142,3 +142,36 @@ test("transition verification accepts either key and rejects a third or ambiguit
     async () => false,
   ), false, "a third configured verifier key must fail closed");
 });
+
+test("transition telemetry is bounded, stage-useful, and never logs key material", async () => {
+  const originalInfo = console.info;
+  const observations = [];
+  console.info = (...args) => observations.push(args);
+  try {
+    const keys = ["synthetic-current-public-key", "synthetic-previous-public-key"];
+    const accepted = await verifyExactBridgePublicKeyTransition(
+      keys,
+      async (key) => {
+        if (key === keys[0]) throw new Error("synthetic verifier failure");
+        return false;
+      },
+    );
+    assert.equal(accepted, false);
+    assert.equal(observations.length, 1);
+    assert.equal(observations[0][0], "veroxa_bridge_key_transition");
+    const payload = JSON.parse(observations[0][1]);
+    assert.deepEqual(payload, {
+      event: "veroxa_bridge_key_transition",
+      configuredKeyCount: 2,
+      distinctKeys: true,
+      verifiedCount: 0,
+      threwCount: 1,
+      accepted: false,
+    });
+    const serialized = JSON.stringify(observations);
+    for (const key of keys) assert.ok(!serialized.includes(key));
+    assert.ok(!serialized.includes("synthetic verifier failure"));
+  } finally {
+    console.info = originalInfo;
+  }
+});
