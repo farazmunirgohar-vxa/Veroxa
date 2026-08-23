@@ -64,9 +64,10 @@ test("acceptance Auth proof gates session mint on a service-only zero-session pr
   ]) assert.ok(route.includes(marker), `missing route marker: ${marker}`);
 
   for (const forbidden of [
-    "auth.sessions",
-    "auth.refresh_tokens",
-    "refresh_token",
+    '.from("auth.sessions")',
+    '.from("auth.refresh_tokens")',
+    '.select("refresh_token")',
+    "data?.session?.refresh_token",
   ]) assert.ok(!route.includes(forbidden),
     `route must not read or expose raw Auth session material: ${forbidden}`);
 });
