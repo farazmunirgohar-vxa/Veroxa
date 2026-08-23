@@ -21,6 +21,7 @@ const VER45_ALLOWED_PATHS = [
   "artifacts/veroxa/docs/CURRENT_STATE.json",
   "artifacts/veroxa/docs/VEROXA_LIVE_STATUS_CLOSEOUT_20260823.json",
   "scripts/package.json",
+  "scripts/src/check-chatgpt-sites-migration-source-truth-dispatch.ts",
   "scripts/src/check-deployment-manifest.ts",
   "scripts/src/check-rr-release-checkpoint-dispatch.ts",
   "scripts/src/generate-deployment-attestation-dispatch.ts",
