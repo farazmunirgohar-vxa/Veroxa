@@ -48,7 +48,7 @@ const CURRENT_SUPABASE_REGION = "us-east-2";
 
 const CURRENT_PACKET_SELF_PATH = "scripts/src/release-manifest.ts";
 const CURRENT_PACKET_CONTENT_SHA256 =
-  "229fb6dbf1305c5285e6836f22f955e71fad01a1f23a7d94caff84fb492784ca";
+  "cf64eb705f5ad4faa903fb9c6037e36841521b8b3a1f8dedb351db131fcc9e48";
 const CURRENT_PACKET_PATHS = [
   "AGENTS.md",
   "artifacts/veroxa/docs/ACTIVE_DOCS_INDEX.md",
