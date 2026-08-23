@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+const [route, proofCore, migration] = await Promise.all([
+  readFile(new URL(
+    "../app/api/media/finalize/route.ts",
+    import.meta.url,
+  ), "utf8"),
+  readFile(new URL(
+    "../app/api/internal/veroxa/acceptance-auth-proof/core.ts",
+    import.meta.url,
+  ), "utf8"),
+  readFile(new URL(
+    "../supabase/migrations/20260815191500_veroxa_preintervention_acceptance_v1.sql",
+    import.meta.url,
+  ), "utf8"),
+]);
+
+test("the synthetic acceptance proof can preserve 503 only for a commit-stage lifecycle RPC rejection", () => {
+  for (const marker of [
+    'const ACCEPTANCE_PROOF_PURPOSE = "internal-acceptance-auth-proof-v1"',
+    'const ACCEPTANCE_PROOF_USER_ID = "94ebed31-b137-4835-a53e-df4478dc815a"',
+    '"0b1323dd-6df6-47d3-8c84-bb8614fdf0d8"',
+    'diagnostic?.operationStage === "commit_bridge"',
+    'diagnostic.bridgeStage === "response_status"',
+    'diagnostic.bridgeCode === "momo_content_ai_lifecycle_bridge_rejected"',
+    "diagnostic.upstreamStatus === 409",
+    "diagnostic.upstreamAuthError === null",
+    '"x-veroxa-acceptance-proof-expired-session-rpc"',
+    'expiredSessionRpc ? "observed" : "not_observed"',
+    "response.status === 503 && !expiredSessionRpc",
+    "? 502",
+  ]) assert.ok(route.includes(marker), `missing proof-oracle marker: ${marker}`);
+
+  assert.match(route,
+    /request\.headers\.get\("x-veroxa-server-purpose"\) === ACCEPTANCE_PROOF_PURPOSE[\s\S]*?context\.userId\.toLowerCase\(\) === ACCEPTANCE_PROOF_USER_ID[\s\S]*?context\.access\.restaurantId\?\.toLowerCase\(\) === ACCEPTANCE_PROOF_RESTAURANT_ID/u,
+  );
+  assert.match(route,
+    /return diagnosticAuthorized\s*\? withAcceptanceProofBridgeDiagnostic\(response, diagnostic\)\s*:\s*response/u,
+  );
+});
+
+test("generic 503 remains insufficient unless the exact route-side oracle has preserved it", () => {
+  assert.match(proofCore, /response\.status !== 503/u);
+  assert.match(proofCore, /"media_verification_unavailable"/u);
+  assert.match(route,
+    /const status = response\.status === 503 && !expiredSessionRpc\s*\? 502\s*:\s*response\.status/u,
+  );
+  assert.doesNotMatch(proofCore,
+    /bridge_access_required|team_access_required/u,
+    "the proof runner must not special-case a known auth failure and accidentally accept another generic 503",
+  );
+});
+
+test("the fixed v2 commit checks expiry before creator, Storage, and hash evidence", () => {
+  const start = migration.indexOf(
+    "create or replace function public.veroxa_commit_media_upload_v2(",
+  );
+  assert.ok(start >= 0);
+  const body = migration.slice(start);
+  const alias = body.indexOf("media_upload_owner_attestation_invalid");
+  const expiry = body.indexOf("media_upload_session_expired");
+  const creator = body.indexOf("media_upload_session_creator_required");
+  const storage = body.indexOf("media_upload_storage_object_mismatch");
+  const hash = body.indexOf("media_upload_expected_sha256_mismatch");
+  for (const [name, index] of [
+    ["alias", alias],
+    ["expiry", expiry],
+    ["creator", creator],
+    ["storage", storage],
+    ["hash", hash],
+  ]) assert.ok(index >= 0, `missing ${name} commit gate`);
+  assert.ok(alias < expiry);
+  assert.ok(expiry < creator);
+  assert.ok(expiry < storage);
+  assert.ok(expiry < hash);
+});
+
+test("proof diagnostics remain bounded and never expose credential material", () => {
+  for (const forbidden of [
+    "accessToken",
+    "signature",
+    "bridgePrivateKey",
+    "bridgePublicKey",
+    "payload",
+  ]) {
+    const diagnosticType = route.slice(
+      route.indexOf("type AcceptanceProofBridgeDiagnostic"),
+      route.indexOf("function captureAcceptanceProofBridgeFailure"),
+    );
+    assert.ok(!diagnosticType.includes(forbidden),
+      `diagnostic shape leaks ${forbidden}`);
+  }
+});
