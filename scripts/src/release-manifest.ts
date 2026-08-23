@@ -368,8 +368,14 @@ function resolveCurrentPacketIdentity(): {
       );
     }
     if (!isFirstSelfConsistentCurrentPacketCandidate(secondParent)) {
+      let observed = "unresolved";
+      try {
+        observed = packetContentFingerprint(secondParent);
+      } catch {
+        // Preserve fail-closed identity diagnostics below.
+      }
       throw new Error(
-        "Current status packet merge second parent is not the first exact reviewed packet candidate in its ancestry",
+        `Current status packet merge second parent is not the first exact reviewed packet candidate in its ancestry; observed fingerprint ${observed}`,
       );
     }
     const mergeTree = gitOutput(["rev-parse", `${head}^{tree}`]);
