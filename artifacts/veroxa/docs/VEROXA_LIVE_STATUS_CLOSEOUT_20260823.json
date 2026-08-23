@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "recordKind": "veroxa_live_status_closeout",
-  "observedAt": "2026-08-23T04:06:27.367732Z",
+  "observedAt": "2026-08-23T04:34:40Z",
   "scope": "post_consumed_synthetic_client_proof_safe_failure_and_ver45_repair_candidate",
   "verdict": "NOT READY — SAFE PROOF FAILURE ISOLATED; VER-45 REPAIR IN REVIEW",
   "github": {
@@ -11,6 +11,7 @@
     "repairPullRequest": 207,
     "repairState": "draft",
     "repairBaseCommit": "afcbbeacb9fd95acad30fad2a374e5860978710c",
+    "repairCandidateContainsRuntimeChanges": true,
     "historicalReleaseManifestPreserved": true
   },
   "productionBaseline": {
@@ -77,10 +78,14 @@
       "secret_free_hosted_bridge_transition_telemetry",
       "exact_pr206_rooted_forward_candidate_guard",
       "synthetic_identity_only_bridge_failure_diagnostics",
-      "generic_503_fail_closed_rewrite_unless_commit_stage_rpc_409",
+      "generic_503_fail_closed_rewrite_unless_exact_expired_session_oracle",
+      "exact_synthetic_target_sqlstate_55000_media_upload_session_expired_maps_to_edge_410",
+      "edge_410_requires_allowlisted_x_veroxa_acceptance_proof_rejection_header",
+      "sites_preserves_503_only_when_bridge_carries_exact_media_upload_session_expired_rejection",
       "proof_oracle_regression_binding_expiry_before_later_commit_checks",
       "ver45_specific_ci_attestation_without_rewriting_historical_pr206_manifest"
     ],
+    "expectedContentLifecycleVersionAfterDeployment": 16,
     "freshLiveProofExecuted": false,
     "productionDeploymentExecuted": false,
     "proofAuthorizationRequiredNow": false
@@ -99,9 +104,9 @@
     "complete_independent_gpt_5_6_sol_final_delta_review",
     "merge_exact_reviewed_ver45_head_only_after_all_gates_green",
     "deploy_exact_reviewed_repair_with_no_proof",
-    "verify_runtime_source_and_diagnostic_parity",
+    "verify_edge_v16_sites_runtime_source_and_diagnostic_parity",
     "obtain_fresh_explicit_one_shot_founder_authorization",
     "execute_one_short_lived_least_privileged_synthetic_client_reproof",
-    "require_commit_stage_rpc_rejection_plus_revocation_plus_zero_advancement"
+    "require_exact_edge_410_media_upload_session_expired_header_plus_sites_observed_oracle_plus_revocation_plus_zero_advancement"
   ]
 }
