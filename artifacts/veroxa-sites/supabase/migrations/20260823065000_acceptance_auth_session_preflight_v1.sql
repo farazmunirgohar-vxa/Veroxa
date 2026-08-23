@@ -47,9 +47,15 @@ as $$
       (
         select pg_catalog.count(*)::integer
         from auth.refresh_tokens token
-        join session_state session_record
-          on session_record.id = token.session_id
         where not token.revoked
+          and (
+            token.user_id = (select target.id::text from target)
+            or exists (
+              select 1
+              from session_state session_record
+              where session_record.id = token.session_id
+            )
+          )
       ) as unrevoked_refresh_token_count
   )
   select
