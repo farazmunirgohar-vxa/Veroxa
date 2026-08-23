@@ -48,7 +48,7 @@ const CURRENT_SUPABASE_REGION = "us-east-2";
 
 const CURRENT_PACKET_SELF_PATH = "scripts/src/release-manifest.ts";
 const CURRENT_PACKET_CONTENT_SHA256 =
-  "58b594c24afe4c582491bfe148f86ba1de7c6a47d6b70efb3ba765d69d90f016";
+  "229fb6dbf1305c5285e6836f22f955e71fad01a1f23a7d94caff84fb492784ca";
 const CURRENT_PACKET_PATHS = [
   "AGENTS.md",
   "artifacts/veroxa/docs/ACTIVE_DOCS_INDEX.md",
@@ -273,8 +273,8 @@ function packetContentFingerprint(commit: string): string {
   for (const path of expected) {
     const raw = execFileSync("git", ["show", `${commit}:${path}`], {
       cwd: core.repoRoot,
-      maxBuffer: 32 * 1024 * 1024,
-    });
+      maxBuffer: 32 * 1024 * 1024 },
+    );
     const bytes = path === CURRENT_PACKET_SELF_PATH
       ? Buffer.from(normalizePacketSelfContent(raw.toString("utf8")), "utf8")
       : raw;
@@ -299,8 +299,8 @@ function declaredPacketContentFingerprint(commit: string): string | null {
     const source = execFileSync("git", ["show", `${commit}:${CURRENT_PACKET_SELF_PATH}`], {
       cwd: core.repoRoot,
       encoding: "utf8",
-      maxBuffer: 4 * 1024 * 1024,
-    });
+      maxBuffer: 4 * 1024 * 1024 },
+    );
     return source.match(
       /const CURRENT_PACKET_CONTENT_SHA256 =\n\s*"([0-9a-f]{64})";/u,
     )?.[1] ?? null;
