@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   assertReviewedLocalCandidateManifest,
+  currentLiveStatusReconciliationEvidence,
   hasActiveMediaInspectionForwardCandidate,
   readDeploymentManifest,
   repoRoot,
@@ -40,6 +41,26 @@ if (existsSync(sentinelPath)) {
         JSON.stringify(["$schema", "git"]),
     "vercel.json is not the exact inert shutdown sentinel.",
   );
+}
+
+const currentLiveStatus = currentLiveStatusReconciliationEvidence();
+if (currentLiveStatus) {
+  must(
+    currentLiveStatus.phase === "r3_release_converged_authenticated_proof_pending" &&
+      currentLiveStatus.source.root === "artifacts/veroxa-sites" &&
+      currentLiveStatus.source.fileCount === 248 &&
+      currentLiveStatus.source.treeSha256 ===
+        "926e3a10e081e9b5f8924783add85cb022afc75549272352e9e416b53e3b1504",
+    "Current Sites-only checkpoint does not match the exact reconciled Sites v68 source.",
+  );
+  if (failures.length > 0) {
+    for (const failure of failures) console.error("FAIL:", failure);
+    process.exit(1);
+  }
+  console.log(
+    "PASS: Sites remains the sole web target; the reconciled current source is live as v68, no additional deployment is authorized, and IMG_4257 remains terminal and locked.",
+  );
+  process.exit(0);
 }
 
 if (manifest.schemaVersion === 13) {
@@ -94,17 +115,13 @@ if (manifest.schemaVersion === 13) {
   console.log(
     activeForwardCandidate
       ? "PASS: Sites remains the sole web target; the active private-media forward candidate has no deployment or additional IMG_4257 retry claim."
-      : "PASS: Sites remains the sole web target; exact diagnostic source is live as v56 and all further deployment and retry activity is held.",
+      : "PASS: schema-13 historical Sites v56 evidence remains internally consistent and all further deployment and retry activity is held.",
   );
   process.exit(0);
 }
 
-// Schema-11 and older releases retain their historical exact-hash closure
-// guard in the commit that recorded those production observations. This
-// forward source is intentionally schema-13-only so new Edge bytes cannot be
-// certified against superseded deployed hashes.
 failures.push(
-  "Current Sites-only deployment guard accepts only schema-13 closeout evidence.",
+  "Current Sites-only deployment guard accepts only the reconciled current status or schema-13 historical closeout evidence.",
 );
 for (const failure of failures) console.error("FAIL:", failure);
 process.exitCode = 1;

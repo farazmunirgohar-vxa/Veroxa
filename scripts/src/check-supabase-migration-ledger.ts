@@ -5,6 +5,7 @@ import {
   REPAIR_MIGRATION_EVIDENCE,
   activeMediaInspectionPreflightMigrationIsApplied,
   assertReviewedLocalCandidateManifest,
+  currentLiveStatusReconciliationEvidence,
   hasActiveMediaInspectionForwardCandidate,
   hashTree,
   readDeploymentManifest,
@@ -28,12 +29,20 @@ const rootTree = hashTree(rootDir, { suffix: ".sql" });
 const mirrorTree = hashTree(mirrorDir, { suffix: ".sql" });
 const manifest = readDeploymentManifest();
 const activeForwardCandidate = hasActiveMediaInspectionForwardCandidate();
+const currentLiveStatus = currentLiveStatusReconciliationEvidence();
 const preflightMigrationApplied =
   activeMediaInspectionPreflightMigrationIsApplied();
-const pending = activeForwardCandidate && !preflightMigrationApplied
+const pending = currentLiveStatus
+  ? []
+  : activeForwardCandidate && !preflightMigrationApplied
   ? [MEDIA_INSPECTION_PREFLIGHT_MIGRATION]
   : manifest.releaseCandidate.pendingMigrations ?? [];
 const liveTree = hashTree(rootDir, { exclusions: pending, suffix: ".sql" });
+const validatedLatestMigration = rootTree.files.at(-1) ?? null;
+const isValidatedCurrentLatestMigration = (latestMigration: unknown): latestMigration is string =>
+  typeof latestMigration === "string" &&
+  latestMigration === validatedLatestMigration &&
+  rootNames.includes(latestMigration);
 
 try {
   assertReviewedLocalCandidateManifest(manifest);
@@ -47,8 +56,24 @@ must(
     JSON.stringify(rootTree.files) === JSON.stringify(mirrorTree.files),
   "Root/Sites migration trees are not exact mirrors.",
 );
+// Regression: repository-controlled status data must never select a filesystem
+// path. Only the already-enumerated latest migration may be hashed below.
 must(
-  (activeForwardCandidate || (
+  !isValidatedCurrentLatestMigration("../../../../etc/passwd") &&
+    !isValidatedCurrentLatestMigration("../migrations/escape.sql"),
+  "Migration-ledger traversal regression failed.",
+);
+must(
+  currentLiveStatus
+    ? rootTree.fileCount === currentLiveStatus.migrations.fileCount &&
+      rootTree.sha256 === currentLiveStatus.migrations.treeSha256 &&
+      isValidatedCurrentLatestMigration(
+        currentLiveStatus.migrations.latestMigration,
+      ) &&
+      validatedLatestMigration !== null &&
+      sha256File(resolve(rootDir, validatedLatestMigration)) ===
+        currentLiveStatus.migrations.latestMigrationSha256
+    : (activeForwardCandidate || (
     rootTree.fileCount === manifest.migrations.fileCount &&
     rootTree.sha256 === manifest.migrations.treeSha256 &&
     manifest.releaseCandidate.candidateMigrationsMatchLiveLedger ===
@@ -84,7 +109,9 @@ if (failures.length > 0) {
   process.exitCode = 1;
 } else {
   console.log(
-    activeForwardCandidate
+    currentLiveStatus
+      ? `PASS: exact mirrored source matches the reconciled ${rootTree.fileCount}-migration live-status ledger.`
+      : activeForwardCandidate
       ? `PASS: exact mirrored ${rootTree.fileCount}-migration source preserves the guarded CURRENT_STATE live-ledger and pending-migration split.`
       : `PASS: exact mirrored source matches the reconciled ${rootTree.fileCount}-migration ledger.`,
   );

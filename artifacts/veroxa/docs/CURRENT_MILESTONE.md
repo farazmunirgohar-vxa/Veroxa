@@ -1,98 +1,48 @@
-# Current Milestone — R3 Acceptance Proof
+# Current Milestone — R3 Authenticated Acceptance Proof
 
-This is the controlling written R3 authority. Read
-`CURRENT_STATE.json`, then
-`VEROXA_LIVE_STATUS_CLOSEOUT_20260821.json`. Exact current connected-platform
-evidence outranks this written snapshot; the ordered Linear program comes next;
-exact reviewed source and historical records follow.
+This is the controlling written R3 authority. Read `CURRENT_STATE.json`, then `VEROXA_LIVE_STATUS_CLOSEOUT_20260822.json`. Exact current connected-platform evidence outranks this written snapshot; the ordered Linear program comes next; exact reviewed source and historical records follow.
 
 ## Current verdict
 
-**NOT READY — R3 acceptance gates remain open. No Momo or founder GO is
-claimed.**
+**NOT READY — R3 authenticated acceptance gates remain open. No Momo or founder GO is claimed.**
 
-The platform release path is reconciled. The next blocked outcome is one clean,
-new, internal-only synthetic upload through `ready_for_team_review`, followed by
-authenticated portal proof, a separate Team decision, and the founder gate:
+The reviewed production release is converged at PR #205 / Sites v68 / content lifecycle v15 / Supabase Pro with 60 applied migrations. The next blocked outcome requires one fresh, explicitly authorized, short-lived, least-privileged synthetic Client authentication session to prove authentication succeeds against content lifecycle v15. A separate rejection request must then reference the preserved time-expired initiated session without mutating it, registering it, or reusing any authority from it; immutable initiation-expiry and state enforcement must reject that request.
 
-`verified authority → fresh authenticated session → synthetic proof → replay/failure proof → authenticated portals → separate Team decision → founder gate`
+The proof must create no new acceptance/output rows, preserve the current aggregate upload-session snapshot at four total sessions (one stored as initiated and three stored as expired), and keep registered-session, asset, package, provider-connection, publish-queue, and publish-attempt counts at zero. The named blocker session is separately identity-bound and immutable by `CURRENT_STATE.json` and the machine closeout.
+
+The remaining ordered program is:
+
+`VER-43 authentication proof → VER-39 bridge proof → VER-26 synthetic acceptance → VER-27 authenticated portals and Team decision → VER-28 founder gate`
+
+VER-41 remains Todo and re-scoped behind VER-43 and VER-39.
 
 ## Verified live checkpoint
 
-- **GitHub:** at the read-only reconciliation checkpoint, `main` was PR #202
-  merge `ccbe2ecffd3df8aa24c9b2994efbab35d01e8f56`, tree
-  `0904bd1ddaeb8fc8d981f064a31b20133dae64eb`. PR #202 changed workflow
-  governance, not runtime source. A later status-only merge can advance GitHub
-  lineage without changing this independently observed runtime checkpoint.
-- **Sites:** v66 deployment `appgdep_6a87ee29daf88191bd2813485deefb88`
-  succeeded. Its 245-file runtime subtree is
-  `85f50c41751f38a49bd6ce3eadfb9bf1f90065615b84b2d6c8707ca7e23d89a7`
-  and exactly matches `artifacts/veroxa-sites` at the observed GitHub main.
-  `veroxasystems.com` and `www.veroxasystems.com` report active provider and SSL
-  status. The Sites internal source commit is not a GitHub commit.
-- **Supabase:** project `mwqkhsvdezeykdpqhqec` is `ACTIVE_HEALTHY` on plan
-  `pro` with 60 applied migrations. The latest ledger row maps to canonical
-  `20260815191500_veroxa_preintervention_acceptance_v1.sql`, 76,641 bytes at
-  `fe047343b1bab6a5da5222ab78acbd2c87fa7cd0713cd317dbf51dc64404950e`.
-- **Edge:** all five active function bundles matched the corresponding current
-  main source files during read-only retrieval. This includes
-  `momo-content-ai-webhook-lifecycle` v6; the other observed versions are media
-  v4, content v14, dispatch v4, and inert legacy purge v11. Bundle parity is
-  release evidence, not workflow success or GO.
-- **Locks:** both runtime-control rows have provider writes, review replies,
-  website writes, and external scheduling disabled. The internal acceptance
-  scope has `external_write_allowed=false`.
-- **Linear:** VER-40 is Done. VER-41 is Todo and carries the active session
-  recovery step. VER-26 is In Progress; VER-27 and VER-28 are Todo.
+- **GitHub:** production baseline is PR #205 merge `c47920dce981478d757a3cc89ef9f337c39908ef`; all four exact-head workflows passed and Copilot was the sole assigned code reviewer.
+- **Edge:** `momo-content-ai-lifecycle` v15 is ACTIVE with intentional in-handler authentication (`verify_jwt=false`). No v15 proof invocation has occurred.
+- **Sites:** v68 deployment `appgdep_6a894fe379108191a767de502d56d5bd` succeeded and its 248-file runtime subtree matches the PR #205 production source. The deployed acceptance-auth-proof runner targets `b30d1aee-7188-43ea-be76-d70ac65e3a22`.
+- **Supabase:** project `mwqkhsvdezeykdpqhqec` is `ACTIVE_HEALTHY` on Supabase Pro with 60 applied migrations. External provider, review, website, scheduling, publishing, and acceptance external-write controls remain disabled.
+- **Acceptance snapshot:** four sessions total, one stored `initiated`, three stored `expired`, zero registered sessions, zero acceptance assets, zero Ready packages, zero connected providers, zero publish-queue rows, and zero publish attempts.
 
-## Active blocker
+## Active blocker and authority boundary
 
-The preserved synthetic JPEG remains 640×480, 40,266 bytes, SHA-256
-`251703648bda54c7e5f5ee79939f66b1de304882a54bae814986adc4ecc8cbc2`.
-Its former upload session `45ad07a3-0192-452b-8a01-5d5bf8528ced` is expired and
-unregistered. The contract correctly fails closed.
+The preserved synthetic session `b30d1aee-7188-43ea-be76-d70ac65e3a22` is still stored as `initiated`, but its immutable initiation deadline `2026-08-21T01:05:18.496013Z` has passed. It remains unregistered with no asset, rights, instruction, or ingestion-receipt identity and with `external_write_allowed=false`. This is the exact target hard-coded by the deployed Sites v68 acceptance-auth-proof runner and preserved by Linear VER-43; do not substitute one of the three rows whose stored state is `expired`.
 
-Do not rewrite, register, or delete the old session. The next safe proof step is
-a fresh Client-authenticated, database-authorized begin-upload session for the
-same internal tenant, actor, and exact synthetic bytes. That runtime action is
-not authorized by this documentation packet.
+The proof remains unconsumed. Connected reads expose no reusable Client bearer/refresh authority and no normally configured proof-runner wake credential. The prior v14 request returned 403; no request has reached v15.
+
+Do not rewrite, register, expire manually, delete, or otherwise mutate the preserved session. A fresh, explicit one-shot authorization is required before creating one short-lived, least-privileged synthetic Client session or sending the one no-new-media proof. Broad project authority does not substitute for that exact authorization. Revoke the temporary session immediately after the proof.
 
 ## Incomplete gates
 
-- VER-26 synthetic success, duplicate replay, controlled failure, and tenant or
-  role proof are incomplete.
-- VER-27 Restaurant and Team authenticated portal proof and the separate Team
-  decision are incomplete.
-- VER-28 pre-intervention/founder gate is incomplete. `momoGo=false`.
+- VER-43 and VER-39 remain In Progress until exact authenticated rejection and bridge evidence exists.
+- VER-26 synthetic success, integrity, isolation, replay/deduplication, concurrency, retry/dead-letter, controlled failure, lineage, cost, and zero-external-action evidence remain incomplete.
+- VER-27 authenticated Client/Team portal proof and the separate Team decision remain incomplete.
+- VER-28 is founder-only and incomplete. `momoGo=false`; automation and agents must not impersonate this decision.
 
-## Locked boundary
+## Locked no-action boundary
 
-- `ready_for_team_review` is internal evidence, not approval, scheduling,
-  publication, provider authority, or founder GO.
-- Publishing, provider writes, review replies, messaging, website/listing/menu
-  writes, advertising, external scheduling, customer contact, account
-  connection, and repository-visibility changes remain fail-closed.
-- IMG_4257 remains terminal, immutable, read-only, non-Ready, and has zero
-  retries. Never retry, reprocess, resubmit, move, replace, delete, re-upload,
-  or use it as a fixture.
-- Supabase Pro is governed capacity. Optional feature, backup, Spend Cap,
-  usage, and cost configuration remain unverified unless read directly; no
-  add-on or expanded capacity is implied by this milestone.
-- Copilot exclusively reviews an assigned PR diff. Codex owns implementation,
-  tests, objective fixes, connected-platform evidence, and separately
-  authorized release execution; Codex does not duplicate Copilot's review.
+PR #206 is a status/release-tool reconciliation packet only. **It authorizes no production migration, no Sites or Edge deployment, no provider call, no external write, no authentication proof, no synthetic-session creation, no Momo activation, and no media action.** Runtime convergence is evidence, not permission for another production action.
 
-## Evidence and history
+IMG_4257 is terminal, immutable, read-only, non-Ready, and has zero retries. Never retry, reprocess, resubmit, move, replace, delete, re-upload, use it as a fixture, or transition it to Ready.
 
-- `VEROXA_LIVE_STATUS_CLOSEOUT_20260821.json` is the machine-readable current
-  observation.
-- `SUPABASE_PRO_CAPACITY_AND_WORKFLOW_DIRECTION.md` is the current Pro-capacity
-  governance authority.
-- `VEROXA_DEPLOYMENT_MANIFEST.json` remains immutable schema-13 PR #185 / Sites
-  v56 historical incident evidence. It is preserved, not rewritten into a
-  current deployment claim.
-
-If evidence is missing or conflicting, preserve the locks and identify the
-smallest safe next gate. This milestone authorizes no production migration,
-Sites or Edge deploy, customer/media action, provider call, external write, or
-Momo activation.
+`ready_for_team_review` is internal evidence, not approval, scheduling, publication, provider authority, or founder GO. Publishing, provider writes, review replies, messaging, website/listing/menu writes, advertising, external scheduling, customer contact, account connection, pricing changes, and repository-visibility changes remain fail-closed.
