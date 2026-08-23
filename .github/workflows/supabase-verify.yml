@@ -72,24 +72,30 @@ jobs:
           preflight_version="20260815090000"
           acceptance_migration="20260815191500_veroxa_preintervention_acceptance_v1.sql"
           acceptance_version="20260815191500"
+          auth_preflight_migration="20260823065000_acceptance_auth_session_preflight_v1.sql"
+          auth_preflight_version="20260823065000"
           test "$candidate_migration_count" -gt 1
           test "$(printf '%s\n' "$expected_versions" | uniq | wc -l)" \
             -eq "$candidate_migration_count"
           test -f "supabase/migrations/$repair_migration"
           test -f "supabase/migrations/$preflight_migration"
           test -f "supabase/migrations/$acceptance_migration"
-          test "$(printf '%s\n' "$expected_versions" | tail -n 1)" = "$acceptance_version"
+          test -f "supabase/migrations/$auth_preflight_migration"
+          test "$(printf '%s\n' "$expected_versions" | tail -n 1)" = "$auth_preflight_version"
           test "$(printf '%s\n' "$expected_versions" | tail -n 2 | head -n 1)" \
-            = "$preflight_version"
+            = "$acceptance_version"
           test "$(printf '%s\n' "$expected_versions" | tail -n 3 | head -n 1)" \
-            = "$repair_version"
+            = "$preflight_version"
           test "$(printf '%s\n' "$expected_versions" | tail -n 4 | head -n 1)" \
+            = "$repair_version"
+          test "$(printf '%s\n' "$expected_versions" | tail -n 5 | head -n 1)" \
             = "$predecessor_version"
           pre_repair_expected_versions="$(
             printf '%s\n' "$expected_versions" \
               | sed "/^${repair_version}\$/d" \
               | sed "/^${preflight_version}\$/d" \
-              | sed "/^${acceptance_version}\$/d"
+              | sed "/^${acceptance_version}\$/d" \
+              | sed "/^${auth_preflight_version}\$/d"
           )"
           pending_migration_count="$((candidate_migration_count - 1))"
           pending_dir="$(mktemp -d)"
@@ -225,6 +231,7 @@ jobs:
           mv "supabase/migrations/$repair_migration" "$pending_dir/"
           mv "supabase/migrations/$preflight_migration" "$pending_dir/"
           mv "supabase/migrations/$acceptance_migration" "$pending_dir/"
+          mv "supabase/migrations/$auth_preflight_migration" "$pending_dir/"
 
           # Applying the predecessor chain is allowed only in this
           # disposable local database. Production must stage 20260808001210,
@@ -367,6 +374,8 @@ jobs:
               '30000000-0000-4000-8000-000000000162';
             fixture_storage_path constant text :=
               'restaurants/6386d7e3-7966-4498-a13e-8736590bd505/uploads/2026/08/40000000-0000-4000-8000-000000000162.jpg';
+            acceptance_client_id constant uuid :=
+              '94ebed31-b137-4835-a53e-df4478dc815a';
           begin
             if (select count(*) from supabase_migrations.schema_migrations) <>
                current_setting('veroxa.ci_candidate_migration_count')::integer then
@@ -574,6 +583,53 @@ jobs:
             if (select count(*) from public.veroxa_restaurants) <> 1 then
               raise exception 'ci_fixture_cleanup_scope_ambiguous';
             end if;
+
+            if not pg_catalog.has_function_privilege(
+              'service_role',
+              'public.veroxa_acceptance_auth_session_preflight_v1()',
+              'execute'
+            ) or pg_catalog.has_function_privilege(
+              'anon',
+              'public.veroxa_acceptance_auth_session_preflight_v1()',
+              'execute'
+            ) or pg_catalog.has_function_privilege(
+              'authenticated',
+              'public.veroxa_acceptance_auth_session_preflight_v1()',
+              'execute'
+            ) then
+              raise exception 'ci_acceptance_auth_session_preflight_grants_invalid';
+            end if;
+            if exists (
+              select 1
+              from public.veroxa_acceptance_auth_session_preflight_v1() preflight
+              where preflight.user_exists or preflight.safe_to_mint
+            ) then
+              raise exception 'ci_acceptance_auth_session_preflight_missing_identity_must_fail_closed';
+            end if;
+            insert into auth.users (
+              id, instance_id, aud, role, email, email_confirmed_at,
+              raw_app_meta_data, raw_user_meta_data, created_at, updated_at
+            ) values (
+              acceptance_client_id,
+              '00000000-0000-0000-0000-000000000000',
+              'authenticated', 'authenticated',
+              'veroxa-acceptance-client1-4f70e4cce0ffb98e@example.invalid', now(),
+              '{"provider":"email","providers":["email"]}'::jsonb,
+              '{}'::jsonb, now(), now()
+            );
+            if not exists (
+              select 1
+              from public.veroxa_acceptance_auth_session_preflight_v1() preflight
+              where preflight.user_id = acceptance_client_id
+                and preflight.user_exists
+                and preflight.session_count = 0
+                and preflight.renewable_session_count = 0
+                and preflight.unrevoked_refresh_token_count = 0
+                and preflight.safe_to_mint
+            ) then
+              raise exception 'ci_acceptance_auth_session_preflight_zero_session_invalid';
+            end if;
+            delete from auth.users where id = acceptance_client_id;
           end
           $assert_complete_chain$;
 
@@ -622,6 +678,11 @@ jobs:
                    '10000000-0000-4000-8000-000000000160'::uuid,
                    '10000000-0000-4000-8000-000000000161'::uuid
                  )
+               )
+               or exists (
+                 select 1
+                 from auth.users auth_user
+                 where auth_user.id = '94ebed31-b137-4835-a53e-df4478dc815a'::uuid
                )
                or (select count(*) from supabase_migrations.schema_migrations) <>
                   current_setting('veroxa.ci_candidate_migration_count')::integer then
