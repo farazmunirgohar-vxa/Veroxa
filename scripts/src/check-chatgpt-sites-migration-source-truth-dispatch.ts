@@ -23,14 +23,49 @@ if (!isVer45ForwardCandidate()) {
     if (!condition) failures.push(message);
   };
 
-  must(current.phase === "r3_hosted_bridge_repair_in_review",
-    "CURRENT_STATE must identify the VER-45 hosted bridge repair phase");
-  must(current.production?.github?.observedMainCommit ===
-    "afcbbeacb9fd95acad30fad2a374e5860978710c",
-    "CURRENT_STATE must preserve merged PR #206 as production main");
-  must(current.production?.github?.repairPullRequest === 207 &&
-    current.production?.github?.repairPullRequestDraft === true,
-    "CURRENT_STATE must identify draft PR #207 without claiming merge");
+  const inReview = current.phase === "r3_hosted_bridge_repair_in_review";
+  const mergedDeploymentPending =
+    current.phase === "r3_hosted_bridge_repair_merged_deployment_pending";
+  must(inReview || mergedDeploymentPending,
+    "CURRENT_STATE must identify an allowed VER-45 hosted bridge repair phase");
+
+  if (inReview) {
+    must(current.production?.github?.observedMainCommit ===
+      "afcbbeacb9fd95acad30fad2a374e5860978710c",
+      "CURRENT_STATE must preserve merged PR #206 as production main while VER-45 is in review");
+    must(current.production?.github?.repairPullRequest === 207 &&
+      current.production?.github?.repairPullRequestDraft === true,
+      "CURRENT_STATE must identify draft PR #207 without claiming merge");
+  }
+
+  if (mergedDeploymentPending) {
+    must(current.production?.github?.observedMainCommit ===
+        "07ceebd328e3452f9a3a299bf15c7a686e99256a" &&
+      current.production?.github?.latestMergedPullRequest === 207 &&
+      current.production?.github?.repairPullRequest === 207 &&
+      current.production?.github?.repairPullRequestDraft === false &&
+      current.production?.github?.repairPullRequestMerged === true &&
+      current.production?.github?.repairReviewedHead ===
+        "5ce50323bbedf191af3722bb24dc94a1ccc8edf6" &&
+      current.production?.github?.repairMergeCommit ===
+        "07ceebd328e3452f9a3a299bf15c7a686e99256a" &&
+      current.production?.github?.repairMergeTreeMatchesReviewedHead === true &&
+      current.production?.github?.requiredWorkflowsGreenForRepair === true &&
+      current.production?.github?.independentFinalDeltaReviewPassed === true &&
+      current.production?.github?.unresolvedReviewThreads === 0,
+      "CURRENT_STATE must bind the exact reviewed PR #207 merge and completed pre-deploy gates");
+    must(current.activeCandidate?.state === "repair_merged_deployment_pending" &&
+      current.activeCandidate?.requiredGates?.repairSourceMerged === true &&
+      current.activeCandidate?.requiredGates?.repairExactRuntimeDeployed === false &&
+      current.activeCandidate?.requiredGates?.repairRuntimeParityProven === false,
+      "CURRENT_STATE must distinguish merged repair source from undeployed production runtime");
+    must(current.production?.sites?.matchesObservedGitHubMainRuntimeSubtree === false &&
+      current.production?.edge?.allActiveFunctionBundleSourcesMatchObservedGitHubMain === false &&
+      current.production?.edge?.contentLifecycleVersion === 15 &&
+      current.production?.edge?.repairCandidateDeployed === false,
+      "CURRENT_STATE must fail closed on Sites/Edge parity until the reviewed repair is deployed");
+  }
+
   must(current.acceptanceBlocker?.proofState === "consumed_safe_failure" &&
     current.acceptanceBlocker?.lastProofHttpStatus === 403 &&
     current.acceptanceBlocker?.lastProofIntendedExpiredSessionRpcRejectionProven === false,
@@ -65,6 +100,15 @@ if (!isVer45ForwardCandidate()) {
     closeout.ver45Repair?.productionDeploymentExecuted === false &&
     closeout.ver45Repair?.proofAuthorizationRequiredNow === false,
     "VER-45 closeout must not claim deployment, a second proof, or current proof authorization");
+  if (mergedDeploymentPending) {
+    must(closeout.ver45Repair?.status === "merged_deployment_pending" &&
+      closeout.ver45Repair?.reviewedHead ===
+        "5ce50323bbedf191af3722bb24dc94a1ccc8edf6" &&
+      closeout.ver45Repair?.mergeCommit ===
+        "07ceebd328e3452f9a3a299bf15c7a686e99256a" &&
+      closeout.ver45Repair?.mergeTreeMatchesReviewedHead === true,
+      "VER-45 closeout must bind the exact reviewed merge before deployment");
+  }
 
   for (const path of [
     "AGENTS.md",
@@ -85,6 +129,6 @@ if (!isVer45ForwardCandidate()) {
     process.exit(1);
   }
   console.log(
-    "PASS: exact PR #206-rooted VER-45 candidate reconciles the consumed safe-failure proof without demoting historical source-truth documents or claiming deployment, a second proof, or Momo GO.",
+    "PASS: VER-45 source truth preserves the consumed safe-failure proof, exact reviewed merge state, deployment boundary, external locks, and no Momo GO claim.",
   );
 }
