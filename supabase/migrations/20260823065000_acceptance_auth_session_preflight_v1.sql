@@ -1,7 +1,8 @@
 -- VER-46: fail closed before minting a new synthetic acceptance Client session
--- whenever the fixed fictional acceptance identity still has a renewable
--- Supabase Auth session. This function is service-only, returns counts only,
--- and exposes no refresh-token, access-token, IP, user-agent, or session IDs.
+-- whenever the fixed fictional acceptance identity still has any pre-existing
+-- Supabase Auth session or renewable refresh authority. This function is
+-- service-only, returns counts only, and exposes no refresh-token, access-token,
+-- IP, user-agent, or session IDs.
 
 create or replace function public.veroxa_acceptance_auth_session_preflight_v1()
 returns table (
@@ -58,6 +59,7 @@ as $$
     counts.renewable_session_count,
     counts.unrevoked_refresh_token_count,
     exists (select 1 from target)
+      and counts.session_count = 0
       and counts.renewable_session_count = 0
       and counts.unrevoked_refresh_token_count = 0 as safe_to_mint
   from counts;
@@ -69,4 +71,4 @@ grant execute on function public.veroxa_acceptance_auth_session_preflight_v1()
   to service_role;
 
 comment on function public.veroxa_acceptance_auth_session_preflight_v1() is
-  'VER-46 service-only fixed synthetic acceptance Auth preflight. Returns bounded counts only and permits minting only when no renewable pre-existing session remains.';
+  'VER-46 service-only fixed synthetic acceptance Auth preflight. Returns bounded counts only and permits minting only when no pre-existing session or renewable refresh authority remains.';
