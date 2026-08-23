@@ -38,6 +38,11 @@ const pending = currentLiveStatus
   ? [MEDIA_INSPECTION_PREFLIGHT_MIGRATION]
   : manifest.releaseCandidate.pendingMigrations ?? [];
 const liveTree = hashTree(rootDir, { exclusions: pending, suffix: ".sql" });
+const validatedLatestMigration = rootTree.files.at(-1) ?? null;
+const isValidatedCurrentLatestMigration = (latestMigration: unknown): latestMigration is string =>
+  typeof latestMigration === "string" &&
+  latestMigration === validatedLatestMigration &&
+  rootNames.includes(latestMigration);
 
 try {
   assertReviewedLocalCandidateManifest(manifest);
@@ -51,15 +56,23 @@ must(
     JSON.stringify(rootTree.files) === JSON.stringify(mirrorTree.files),
   "Root/Sites migration trees are not exact mirrors.",
 );
+// Regression: repository-controlled status data must never select a filesystem
+// path. Only the already-enumerated latest migration may be hashed below.
+must(
+  !isValidatedCurrentLatestMigration("../../../../etc/passwd") &&
+    !isValidatedCurrentLatestMigration("../migrations/escape.sql"),
+  "Migration-ledger traversal regression failed.",
+);
 must(
   currentLiveStatus
     ? rootTree.fileCount === currentLiveStatus.migrations.fileCount &&
       rootTree.sha256 === currentLiveStatus.migrations.treeSha256 &&
-      rootTree.files.at(-1) === currentLiveStatus.migrations.latestMigration &&
-      sha256File(resolve(
-        rootDir,
+      isValidatedCurrentLatestMigration(
         currentLiveStatus.migrations.latestMigration,
-      )) === currentLiveStatus.migrations.latestMigrationSha256
+      ) &&
+      validatedLatestMigration !== null &&
+      sha256File(resolve(rootDir, validatedLatestMigration)) ===
+        currentLiveStatus.migrations.latestMigrationSha256
     : (activeForwardCandidate || (
     rootTree.fileCount === manifest.migrations.fileCount &&
     rootTree.sha256 === manifest.migrations.treeSha256 &&
