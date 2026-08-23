@@ -5,8 +5,72 @@ import {
   assertVer45ForwardCandidate,
   isVer45ForwardCandidate,
 } from "./ver45-forward-candidate";
+import {
+  assertVer46ForwardCandidate,
+  isVer46ForwardCandidate,
+  ver46ForwardCandidateMigration,
+} from "./ver46-forward-candidate";
 
-if (!isVer45ForwardCandidate()) {
+if (isVer46ForwardCandidate()) {
+  assertVer46ForwardCandidate();
+  const failures: string[] = [];
+  const must = (condition: boolean, message: string): void => {
+    if (!condition) failures.push(message);
+  };
+  const rootDir = resolve(repoRoot, "supabase/migrations");
+  const mirrorDir = resolve(repoRoot, "artifacts/veroxa-sites/supabase/migrations");
+  const names = (directory: string): string[] =>
+    readdirSync(directory)
+      .filter((name) => name.endsWith(".sql") && !name.startsWith("TEMP_"))
+      .sort();
+  const rootNames = names(rootDir);
+  const mirrorNames = names(mirrorDir);
+  const rootTree = hashTree(rootDir, { suffix: ".sql" });
+  const mirrorTree = hashTree(mirrorDir, { suffix: ".sql" });
+  const current = JSON.parse(
+    readFileSync(resolve(repoRoot, "artifacts/veroxa/docs/CURRENT_STATE.json"), "utf8"),
+  ) as Record<string, any>;
+
+  must(
+    rootTree.fileCount === mirrorTree.fileCount &&
+      rootTree.sha256 === mirrorTree.sha256 &&
+      JSON.stringify(rootNames) === JSON.stringify(mirrorNames) &&
+      JSON.stringify(rootTree.files) === JSON.stringify(mirrorTree.files),
+    "VER-46 requires root/Sites migration trees to remain exact mirrors.",
+  );
+  must(
+    rootTree.fileCount === 61 &&
+      rootNames.at(-1) === ver46ForwardCandidateMigration &&
+      mirrorNames.at(-1) === ver46ForwardCandidateMigration,
+    "VER-46 must add exactly one mirrored pending Auth-preflight migration after the observed 60-migration production ledger.",
+  );
+  must(
+    current.production?.supabase?.migrationCount === 60 &&
+      current.production?.supabase?.migrationTreeSha256 ===
+        "4c91224d731322539bdea70c3c4e802960b0fa4bc154faef19896a5a23794875" &&
+      current.production?.supabase?.latestCanonicalMigration ===
+        "20260815191500_veroxa_preintervention_acceptance_v1.sql",
+    "VER-46 must preserve the exact observed 60-migration production ledger and must not claim the pending migration is applied.",
+  );
+  must(
+    current.productBoundary?.runtimeOrPlatformMutationPerformedAfterConsumedProof === false &&
+      current.productBoundary?.secondAuthenticationProofPerformed === false &&
+      current.activeCandidate?.freshProofAuthorizationAvailable === false,
+    "VER-46 must preserve the no-deployment/no-second-proof boundary.",
+  );
+  const externalLock = current.externalActionLock as Record<string, unknown> | undefined;
+  must(
+    externalLock !== undefined && Object.values(externalLock).every((value) => value === false),
+    "VER-46 requires every external-action lock to remain closed.",
+  );
+  if (failures.length > 0) {
+    for (const failure of failures) console.error("FAIL:", failure);
+    process.exit(1);
+  }
+  console.log(
+    "PASS: VER-46 has exactly one mirrored pending Auth-preflight migration; production remains the exact observed 60-migration ledger with no apply, deployment, proof, or external-action claim.",
+  );
+} else if (!isVer45ForwardCandidate()) {
   await import("./check-supabase-migration-ledger");
 } else {
   assertVer45ForwardCandidate();
