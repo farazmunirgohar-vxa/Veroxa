@@ -3,7 +3,11 @@ import { isMomoContentUuid } from "../../../momo-content-ai-contract";
 import {
   getMomoContentAiLifecycleBridgeConfig,
   invokeMomoContentAiLifecycleBridge,
+  MomoContentAiLifecycleBridgeError,
   momoContentAiLifecycleBridgeFailure,
+  type MomoContentAiLifecycleBridgeErrorCode,
+  type MomoContentAiLifecycleBridgeStage,
+  type MomoContentAiLifecycleUpstreamAuthErrorCode,
 } from "../../../momo-content-ai-lifecycle-bridge";
 import {
   createVeroxaPrivateMediaStorageImageDecoder,
@@ -20,6 +24,64 @@ import { createMomoMediaFinalizeHandler } from "./core";
 
 export const runtime = "edge";
 
+const ACCEPTANCE_PROOF_PURPOSE = "internal-acceptance-auth-proof-v1";
+const ACCEPTANCE_PROOF_USER_ID = "94ebed31-b137-4835-a53e-df4478dc815a";
+const ACCEPTANCE_PROOF_RESTAURANT_ID =
+  "0b1323dd-6df6-47d3-8c84-bb8614fdf0d8";
+
+type AcceptanceProofBridgeDiagnostic = {
+  operationStage?: "commit_bridge" | "finalize_bridge";
+  bridgeStage?: MomoContentAiLifecycleBridgeStage;
+  bridgeCode?: MomoContentAiLifecycleBridgeErrorCode;
+  upstreamStatus?: number | null;
+  upstreamAuthError?: MomoContentAiLifecycleUpstreamAuthErrorCode | null;
+};
+
+function captureAcceptanceProofBridgeFailure(
+  diagnostic: AcceptanceProofBridgeDiagnostic | undefined,
+  operationStage: "commit_bridge" | "finalize_bridge",
+  error: unknown,
+): void {
+  if (!diagnostic || !(error instanceof MomoContentAiLifecycleBridgeError)) {
+    return;
+  }
+  diagnostic.operationStage = operationStage;
+  diagnostic.bridgeStage = error.stage;
+  diagnostic.bridgeCode = error.code;
+  diagnostic.upstreamStatus = error.httpStatus;
+  diagnostic.upstreamAuthError = error.upstreamAuthError;
+}
+
+function withAcceptanceProofBridgeDiagnostic(
+  response: Response,
+  diagnostic: AcceptanceProofBridgeDiagnostic | undefined,
+): Response {
+  if (!diagnostic?.operationStage || !diagnostic.bridgeStage ||
+    !diagnostic.bridgeCode) return response;
+  const headers = new Headers(response.headers);
+  headers.set(
+    "x-veroxa-acceptance-proof-operation-stage",
+    diagnostic.operationStage,
+  );
+  headers.set("x-veroxa-acceptance-proof-bridge-stage", diagnostic.bridgeStage);
+  headers.set("x-veroxa-acceptance-proof-bridge-code", diagnostic.bridgeCode);
+  headers.set(
+    "x-veroxa-acceptance-proof-upstream-status",
+    diagnostic.upstreamStatus === null || diagnostic.upstreamStatus === undefined
+      ? "none"
+      : String(diagnostic.upstreamStatus),
+  );
+  headers.set(
+    "x-veroxa-acceptance-proof-upstream-auth-error",
+    diagnostic.upstreamAuthError ?? "none",
+  );
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 function dependencies(
   client: SupabaseClient,
   actor: {
@@ -28,6 +90,7 @@ function dependencies(
     userId: string;
   },
   serverVerifiedAccessToken?: string,
+  acceptanceProofDiagnostic?: AcceptanceProofBridgeDiagnostic,
 ) {
   const bridge = () => getMomoContentAiLifecycleBridgeConfig();
   const bridgeOptions = (correlationId: string) =>
@@ -71,12 +134,21 @@ function dependencies(
           correlationId: context.correlationId,
         });
       }
-      return invokeMomoContentAiLifecycleBridge<unknown>(
-        client,
-        bridgeConfig,
-        { operation: "commit_upload", ...input },
-        bridgeOptions(context.correlationId),
-      );
+      try {
+        return await invokeMomoContentAiLifecycleBridge<unknown>(
+          client,
+          bridgeConfig,
+          { operation: "commit_upload", ...input },
+          bridgeOptions(context.correlationId),
+        );
+      } catch (error) {
+        captureAcceptanceProofBridgeFailure(
+          acceptanceProofDiagnostic,
+          "commit_bridge",
+          error,
+        );
+        throw error;
+      }
     },
     async finalize(
       input: Record<string, unknown>,
@@ -90,12 +162,21 @@ function dependencies(
           correlationId: context.correlationId,
         });
       }
-      return invokeMomoContentAiLifecycleBridge<unknown>(
-        client,
-        bridgeConfig,
-        { operation: "finalize_upload", ...input },
-        bridgeOptions(context.correlationId),
-      );
+      try {
+        return await invokeMomoContentAiLifecycleBridge<unknown>(
+          client,
+          bridgeConfig,
+          { operation: "finalize_upload", ...input },
+          bridgeOptions(context.correlationId),
+        );
+      } catch (error) {
+        captureAcceptanceProofBridgeFailure(
+          acceptanceProofDiagnostic,
+          "finalize_bridge",
+          error,
+        );
+        throw error;
+      }
     },
     async recordFailure(
       input: {
@@ -164,9 +245,24 @@ export async function POST(request: Request): Promise<Response> {
     })(request);
   }
   const context = resolved.context;
-  return createMomoMediaFinalizeHandler(dependencies(context.client, {
-    role: context.access.role,
-    restaurantId: context.access.restaurantId,
-    userId: context.userId,
-  }, resolved.serverVerifiedAccessToken))(request);
+  const diagnosticAuthorized =
+    request.headers.get("x-veroxa-server-purpose") === ACCEPTANCE_PROOF_PURPOSE &&
+    context.userId.toLowerCase() === ACCEPTANCE_PROOF_USER_ID &&
+    context.access.restaurantId?.toLowerCase() === ACCEPTANCE_PROOF_RESTAURANT_ID;
+  const diagnostic = diagnosticAuthorized
+    ? {} satisfies AcceptanceProofBridgeDiagnostic
+    : undefined;
+  const response = await createMomoMediaFinalizeHandler(dependencies(
+    context.client,
+    {
+      role: context.access.role,
+      restaurantId: context.access.restaurantId,
+      userId: context.userId,
+    },
+    resolved.serverVerifiedAccessToken,
+    diagnostic,
+  ))(request);
+  return diagnosticAuthorized
+    ? withAcceptanceProofBridgeDiagnostic(response, diagnostic)
+    : response;
 }
