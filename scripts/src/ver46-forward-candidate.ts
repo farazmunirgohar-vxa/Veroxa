@@ -9,6 +9,7 @@ const VER46_MIGRATION =
   "20260823065000_acceptance_auth_session_preflight_v1.sql";
 
 const VER46_REQUIRED_PATHS = [
+  ".github/workflows/supabase-verify.yml",
   "artifacts/veroxa-sites/app/api/internal/veroxa/acceptance-auth-proof/route.ts",
   `artifacts/veroxa-sites/supabase/migrations/${VER46_MIGRATION}`,
   "artifacts/veroxa-sites/tests/veroxa-acceptance-auth-session-preflight.test.mjs",
