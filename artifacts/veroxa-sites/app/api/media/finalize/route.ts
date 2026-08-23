@@ -52,31 +52,51 @@ function captureAcceptanceProofBridgeFailure(
   diagnostic.upstreamAuthError = error.upstreamAuthError;
 }
 
+function acceptanceProofReachedExpiredSessionRpc(
+  diagnostic: AcceptanceProofBridgeDiagnostic | undefined,
+): boolean {
+  return diagnostic?.operationStage === "commit_bridge" &&
+    diagnostic.bridgeStage === "response_status" &&
+    diagnostic.bridgeCode === "momo_content_ai_lifecycle_bridge_rejected" &&
+    diagnostic.upstreamStatus === 409 &&
+    diagnostic.upstreamAuthError === null;
+}
+
 function withAcceptanceProofBridgeDiagnostic(
   response: Response,
   diagnostic: AcceptanceProofBridgeDiagnostic | undefined,
 ): Response {
-  if (!diagnostic?.operationStage || !diagnostic.bridgeStage ||
-    !diagnostic.bridgeCode) return response;
+  const expiredSessionRpc = acceptanceProofReachedExpiredSessionRpc(diagnostic);
   const headers = new Headers(response.headers);
   headers.set(
-    "x-veroxa-acceptance-proof-operation-stage",
-    diagnostic.operationStage,
+    "x-veroxa-acceptance-proof-expired-session-rpc",
+    expiredSessionRpc ? "observed" : "not_observed",
   );
-  headers.set("x-veroxa-acceptance-proof-bridge-stage", diagnostic.bridgeStage);
-  headers.set("x-veroxa-acceptance-proof-bridge-code", diagnostic.bridgeCode);
-  headers.set(
-    "x-veroxa-acceptance-proof-upstream-status",
-    diagnostic.upstreamStatus === null || diagnostic.upstreamStatus === undefined
-      ? "none"
-      : String(diagnostic.upstreamStatus),
-  );
-  headers.set(
-    "x-veroxa-acceptance-proof-upstream-auth-error",
-    diagnostic.upstreamAuthError ?? "none",
-  );
+  if (diagnostic?.operationStage && diagnostic.bridgeStage &&
+    diagnostic.bridgeCode) {
+    headers.set(
+      "x-veroxa-acceptance-proof-operation-stage",
+      diagnostic.operationStage,
+    );
+    headers.set("x-veroxa-acceptance-proof-bridge-stage", diagnostic.bridgeStage);
+    headers.set("x-veroxa-acceptance-proof-bridge-code", diagnostic.bridgeCode);
+    headers.set(
+      "x-veroxa-acceptance-proof-upstream-status",
+      diagnostic.upstreamStatus === null ||
+          diagnostic.upstreamStatus === undefined
+        ? "none"
+        : String(diagnostic.upstreamStatus),
+    );
+    headers.set(
+      "x-veroxa-acceptance-proof-upstream-auth-error",
+      diagnostic.upstreamAuthError ?? "none",
+    );
+  }
+  const status = response.status === 503 && !expiredSessionRpc
+    ? 502
+    : response.status;
   return new Response(response.body, {
-    status: response.status,
+    status,
     statusText: response.statusText,
     headers,
   });
