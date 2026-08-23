@@ -20,7 +20,7 @@
     "check-release-workflow-policy": "node --import tsx ./src/check-release-workflow-policy.ts",
     "check-restaurant-audit-center-v1": "node --import tsx ./src/check-restaurant-audit-center-v1.ts",
     "check-retired-source-removed": "node --import tsx ./src/check-retired-source-removed.ts",
-    "check-rr-release-checkpoint": "node --import tsx ./src/check-rr-release-checkpoint.ts",
+    "check-rr-release-checkpoint": "node --import tsx ./src/check-rr-release-checkpoint-dispatch.ts",
     "check-sites-momo-operating-contract": "node --import tsx ./src/check-sites-momo-operating-contract.ts",
     "check-sites-only-deployment": "node --import tsx ./src/check-sites-only-deployment.ts",
     "check-supabase-migration-ledger": "node --import tsx ./src/check-supabase-migration-ledger.ts",
