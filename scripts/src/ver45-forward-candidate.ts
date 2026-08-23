@@ -22,6 +22,7 @@ const VER45_ALLOWED_PATHS = [
   "artifacts/veroxa/docs/VEROXA_LIVE_STATUS_CLOSEOUT_20260823.json",
   "scripts/package.json",
   "scripts/src/check-deployment-manifest.ts",
+  "scripts/src/check-rr-release-checkpoint-dispatch.ts",
   "scripts/src/generate-deployment-attestation-dispatch.ts",
   "scripts/src/generate-ver45-deployment-attestation.ts",
   "scripts/src/ver45-forward-candidate.ts",
