@@ -1,0 +1,146 @@
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { repoRoot, sha256File } from "./release-manifest";
+import {
+  assertVer45ForwardCandidate,
+  isVer45ForwardCandidate,
+} from "./ver45-forward-candidate";
+
+if (!isVer45ForwardCandidate()) {
+  await import("./check-sites-only-deployment");
+} else {
+  assertVer45ForwardCandidate();
+  const failures: string[] = [];
+  const must = (condition: boolean, message: string): void => {
+    if (!condition) failures.push(message);
+  };
+  const read = (relativePath: string): string =>
+    readFileSync(resolve(repoRoot, relativePath), "utf8");
+
+  for (const retiredPath of ["api/audit-requests.ts", "api/pilot-access.ts"]) {
+    must(
+      !existsSync(resolve(repoRoot, retiredPath)),
+      `Retired Vercel artifact exists: ${retiredPath}`,
+    );
+  }
+  const sentinelPath = resolve(repoRoot, "vercel.json");
+  must(existsSync(sentinelPath), "Vercel shutdown sentinel is missing.");
+  if (existsSync(sentinelPath)) {
+    const sentinel = JSON.parse(readFileSync(sentinelPath, "utf8")) as {
+      $schema?: string;
+      git?: { deploymentEnabled?: boolean };
+    };
+    must(
+      sentinel.$schema === "https://openapi.vercel.sh/vercel.json" &&
+        sentinel.git?.deploymentEnabled === false &&
+        JSON.stringify(Object.keys(sentinel).sort()) ===
+          JSON.stringify(["$schema", "git"]),
+      "vercel.json is not the exact inert shutdown sentinel.",
+    );
+  }
+
+  const current = JSON.parse(
+    read("artifacts/veroxa/docs/CURRENT_STATE.json"),
+  ) as Record<string, any>;
+  const closeout = JSON.parse(
+    read("artifacts/veroxa/docs/VEROXA_LIVE_STATUS_CLOSEOUT_20260823.json"),
+  ) as Record<string, any>;
+
+  must(
+    current.phase === "r3_hosted_bridge_repair_in_review",
+    "CURRENT_STATE must identify the VER-45 hosted bridge repair phase.",
+  );
+  must(
+    current.production?.github?.observedMainCommit ===
+        "afcbbeacb9fd95acad30fad2a374e5860978710c" &&
+      current.production?.github?.repairPullRequest === 207 &&
+      current.production?.github?.repairPullRequestDraft === true &&
+      current.production?.github?.runtimeChangedByPullRequest207 === false &&
+      current.production?.github?.requiredWorkflowsGreenForRepair === false,
+    "VER-45 Sites-only guard must preserve PR #206 as production main and PR #207 as an undeployed draft repair.",
+  );
+  must(
+    current.production?.sites?.version === 68 &&
+      current.production?.sites?.deploymentStatus === "succeeded" &&
+      current.production?.sites?.runtimeSubtreeFileCount === 248 &&
+      current.production?.sites?.runtimeSubtreeSha256 ===
+        "926e3a10e081e9b5f8924783add85cb022afc75549272352e9e416b53e3b1504" &&
+      current.production?.sites?.matchesObservedGitHubMainRuntimeSubtree === true,
+    "VER-45 Sites-only guard must preserve the exact deployed Sites v68 production checkpoint.",
+  );
+  must(
+    current.production?.edge?.contentLifecycleVersion === 15 &&
+      current.production?.edge?.contentLifecycleV15ProofInvocationCount === 1 &&
+      current.production?.edge?.lastObservedProofStatus === 403 &&
+      current.production?.edge?.repairCandidateDeployed === false,
+    "VER-45 Sites-only guard must preserve the consumed v15 safe-failure and deny a repair deployment claim.",
+  );
+  must(
+    current.acceptanceBlocker?.proofState === "consumed_safe_failure" &&
+      current.acceptanceBlocker?.lastProofIntendedExpiredSessionRpcRejectionProven === false &&
+      current.acceptanceBlocker?.lastProofTemporarySessionRevoked === true &&
+      current.acceptanceBlocker?.reusableClientAuthorityAvailable === false &&
+      current.activeCandidate?.freshProofAuthorizationAvailable === false,
+    "VER-45 Sites-only guard must preserve the consumed proof boundary and forbid authority reuse.",
+  );
+  must(
+    current.productBoundary?.runtimeOrPlatformMutationPerformedAfterConsumedProof === false &&
+      current.productBoundary?.secondAuthenticationProofPerformed === false &&
+      current.productBoundary?.realMomoMediaTouched === false &&
+      current.img4257?.authorizedRetriesRemaining === 0,
+    "VER-45 Sites-only guard must preserve no deployment, no second proof, no Momo media, and zero IMG_4257 retries.",
+  );
+
+  const externalLock = current.externalActionLock as
+    | Record<string, unknown>
+    | undefined;
+  must(
+    externalLock !== undefined &&
+      Object.values(externalLock).every((value) => value === false),
+    "VER-45 Sites-only guard requires every external-action lock to remain closed.",
+  );
+  must(
+    closeout.ver45Repair?.pullRequest === 207 &&
+      closeout.ver45Repair?.productionDeploymentExecuted === false &&
+      closeout.ver45Repair?.freshLiveProofExecuted === false &&
+      closeout.ver45Repair?.proofAuthorizationRequiredNow === false,
+    "VER-45 closeout must not claim deployment, another live proof, or current proof authorization.",
+  );
+  must(
+    closeout.preservedAcceptanceState?.uploadSessionRows === 4 &&
+      closeout.preservedAcceptanceState?.registeredSessionRows === 0 &&
+      closeout.preservedAcceptanceState?.assetRows === 0 &&
+      closeout.preservedAcceptanceState?.readyPackageRows === 0 &&
+      closeout.preservedAcceptanceState?.connectedProviderRows === 0 &&
+      closeout.preservedAcceptanceState?.publishQueueRows === 0 &&
+      closeout.preservedAcceptanceState?.publishAttemptRows === 0,
+    "VER-45 Sites-only guard requires exact zero-advancement acceptance evidence.",
+  );
+
+  for (const rootPath of [
+    "supabase/functions/_shared/bridge-public-key-transition.ts",
+    "supabase/functions/_shared/momo-content-ai-lifecycle-contract.ts",
+    "supabase/functions/momo-content-ai-dispatch-lifecycle/index.ts",
+    "supabase/functions/momo-content-ai-lifecycle/index.ts",
+    "supabase/functions/momo-content-ai-webhook-lifecycle/index.ts",
+    "supabase/functions/momo-media-ai-lifecycle/index.ts",
+    "supabase/config.toml",
+  ]) {
+    const sitesPath = `artifacts/veroxa-sites/${rootPath}`;
+    must(
+      existsSync(resolve(repoRoot, rootPath)) &&
+        existsSync(resolve(repoRoot, sitesPath)) &&
+        sha256File(resolve(repoRoot, rootPath)) ===
+          sha256File(resolve(repoRoot, sitesPath)),
+      `VER-45 Edge root/Sites closure drifted: ${rootPath}`,
+    );
+  }
+
+  if (failures.length > 0) {
+    for (const failure of failures) console.error("FAIL:", failure);
+    process.exit(1);
+  }
+  console.log(
+    "PASS: Sites remains the sole web target; exact Sites v68 production state is preserved while the PR #206-rooted VER-45 repair stays undeployed, no second proof is authorized, all external-action locks remain closed, and IMG_4257 remains terminal.",
+  );
+}
