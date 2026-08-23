@@ -93,6 +93,19 @@ function publicClient(
     : null;
 }
 
+function exactZeroRenewableSessionPreflight(value: unknown): boolean {
+  const row = Array.isArray(value) ? value[0] : value;
+  if (typeof row !== "object" || row === null || Array.isArray(row)) return false;
+  const record = row as Record<string, unknown>;
+  return record.user_id === acceptanceAuthProofTarget.userId &&
+    record.user_exists === true &&
+    Number(record.renewable_session_count) === 0 &&
+    Number(record.unrevoked_refresh_token_count) === 0 &&
+    Number.isSafeInteger(Number(record.session_count)) &&
+    Number(record.session_count) >= 0 &&
+    record.safe_to_mint === true;
+}
+
 function createRequestHandler(): (request: Request) => Promise<Response> {
   const config = configuration();
   const admin = adminClient(config);
@@ -120,6 +133,11 @@ function createRequestHandler(): (request: Request) => Promise<Response> {
         return userRecord(data?.user ?? null);
       },
       async generateMagicLinkTokenHash() {
+        const { data: preflight, error: preflightError } = await requireAdmin()
+          .rpc("veroxa_acceptance_auth_session_preflight_v1");
+        if (preflightError || !exactZeroRenewableSessionPreflight(preflight)) {
+          throw new Error("acceptance_preexisting_session_rejected");
+        }
         const { data, error } = await requireAdmin().auth.admin.generateLink({
           type: "magiclink",
           email: acceptanceAuthProofTarget.email,
