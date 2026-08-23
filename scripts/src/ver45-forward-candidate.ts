@@ -32,7 +32,11 @@ function gitOutput(args: string[]): string {
 }
 
 function gitPathList(args: string[]): string[] {
-  const output = execFileSync("git", [...args, "-z"], {
+  const separator = args.indexOf("--");
+  const commandArgs = separator < 0
+    ? [...args, "-z"]
+    : [...args.slice(0, separator), "-z", ...args.slice(separator)];
+  const output = execFileSync("git", commandArgs, {
     cwd: REPO_ROOT,
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
