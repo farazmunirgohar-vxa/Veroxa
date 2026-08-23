@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+
+import {
+  invokeMomoContentAiLifecycleBridge,
+  MomoContentAiLifecycleBridgeError,
+} from "../app/momo-content-ai-lifecycle-bridge.ts";
 
 const [route, proofCore, migration, edgeLifecycle, bridge] = await Promise.all([
   readFile(new URL(
@@ -24,6 +30,45 @@ const [route, proofCore, migration, edgeLifecycle, bridge] = await Promise.all([
     import.meta.url,
   ), "utf8"),
 ]);
+
+function executableBridgeHarness() {
+  const pair = generateKeyPairSync("ed25519");
+  const privateKey = pair.privateKey.export({
+    type: "pkcs8",
+    format: "der",
+  }).toString("base64");
+  const publicKey = pair.publicKey.export({
+    type: "spki",
+    format: "der",
+  }).toString("base64");
+  return {
+    config: {
+      endpoint: "https://example.supabase.co/functions/v1/momo-content-ai-lifecycle",
+      publishableKey: "sb_publishable_test_key",
+      bridgePrivateKey: privateKey,
+      bridgePublicKey: publicKey,
+    },
+    client: {
+      auth: {
+        async getSession() {
+          return {
+            data: {
+              session: {
+                access_token:
+                  "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI5NGViZWQzMS1iMTM3LTQ4MzUtYTUzZS1kZjQ0NzhkYzgxNWEifQ.signature",
+                expires_at: Math.floor(Date.now() / 1_000) + 3_600,
+              },
+            },
+            error: null,
+          };
+        },
+        async refreshSession() {
+          throw new Error("refresh_not_expected");
+        },
+      },
+    },
+  };
+}
 
 test("the synthetic acceptance proof preserves 503 only for the exact expired-session RPC signal", () => {
   for (const marker of [
@@ -95,6 +140,92 @@ test("the bridge preserves only the allowlisted 410 expiry header and otherwise 
   assert.match(bridge,
     /upstreamAcceptanceProofRejection\s*=\s*allowlistedAcceptanceProofRejection\(response\)/u,
   );
+});
+
+test("the executable bridge carries the exact 410 expiry signal into a sanitized error", async () => {
+  const { client, config } = executableBridgeHarness();
+  const events = [];
+  await assert.rejects(
+    invokeMomoContentAiLifecycleBridge(
+      client,
+      config,
+      { operation: "commit_upload", marker: "proof-oracle" },
+      {
+        correlationId: "11111111-1111-4111-8111-111111111111",
+        telemetry: (event) => events.push(event),
+        fetchImplementation: async () => new Response(
+          JSON.stringify({ error: "lifecycle_rpc_rejected" }),
+          {
+            status: 410,
+            headers: {
+              "content-type": "application/json",
+              "x-veroxa-acceptance-proof-rejection":
+                "media_upload_session_expired",
+            },
+          },
+        ),
+      },
+    ),
+    (error) => error instanceof MomoContentAiLifecycleBridgeError &&
+      error.stage === "response_status" &&
+      error.httpStatus === 410 &&
+      error.upstreamAuthError === null &&
+      error.upstreamAcceptanceProofRejection ===
+        "media_upload_session_expired",
+  );
+  assert.equal(events.length, 1);
+  assert.equal(
+    events[0].upstreamAcceptanceProofRejection,
+    "media_upload_session_expired",
+  );
+  assert.doesNotMatch(JSON.stringify(events), /eyJhbGci|signature|private|proof-oracle/u);
+});
+
+test("headerless, wrong-code, and wrong-status responses cannot carry the expiry proof signal", async () => {
+  const cases = [
+    new Response(JSON.stringify({ error: "lifecycle_rpc_rejected" }), {
+      status: 410,
+      headers: { "content-type": "application/json" },
+    }),
+    new Response(JSON.stringify({ error: "lifecycle_rpc_rejected" }), {
+      status: 410,
+      headers: {
+        "content-type": "application/json",
+        "x-veroxa-acceptance-proof-rejection": "different_rejection",
+      },
+    }),
+    new Response(JSON.stringify({ error: "lifecycle_rpc_rejected" }), {
+      status: 409,
+      headers: {
+        "content-type": "application/json",
+        "x-veroxa-acceptance-proof-rejection":
+          "media_upload_session_expired",
+      },
+    }),
+  ];
+  for (const response of cases) {
+    const { client, config } = executableBridgeHarness();
+    const events = [];
+    await assert.rejects(
+      invokeMomoContentAiLifecycleBridge(
+        client,
+        config,
+        { operation: "commit_upload", marker: "negative-oracle" },
+        {
+          correlationId: "22222222-2222-4222-8222-222222222222",
+          telemetry: (event) => events.push(event),
+          fetchImplementation: async () => response,
+        },
+      ),
+      (error) => error instanceof MomoContentAiLifecycleBridgeError &&
+        error.upstreamAcceptanceProofRejection === null,
+    );
+    assert.equal(events.length, 1);
+    assert.equal(
+      Object.hasOwn(events[0], "upstreamAcceptanceProofRejection"),
+      false,
+    );
+  }
 });
 
 test("generic 503, generic lifecycle 409, and headerless 410 remain insufficient for acceptance", () => {
