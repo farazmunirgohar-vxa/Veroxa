@@ -5,8 +5,35 @@ import {
   assertVer45ForwardCandidate,
   isVer45ForwardCandidate,
 } from "./ver45-forward-candidate";
+import {
+  assertVer46ForwardCandidate,
+  isVer46ForwardCandidate,
+} from "./ver46-forward-candidate";
 
-if (!isVer45ForwardCandidate()) {
+if (isVer46ForwardCandidate()) {
+  assertVer46ForwardCandidate();
+  const current = JSON.parse(
+    readFileSync(resolve(repoRoot, "artifacts/veroxa/docs/CURRENT_STATE.json"), "utf8"),
+  ) as Record<string, any>;
+  if (
+    current.production?.sites?.version !== 68 ||
+    current.production?.edge?.contentLifecycleVersion !== 15 ||
+    current.production?.edge?.repairCandidateDeployed !== false ||
+    current.productBoundary?.runtimeOrPlatformMutationPerformedAfterConsumedProof !== false ||
+    current.productBoundary?.secondAuthenticationProofPerformed !== false ||
+    current.activeCandidate?.freshProofAuthorizationAvailable !== false ||
+    current.img4257?.authorizedRetriesRemaining !== 0 ||
+    !current.externalActionLock ||
+    !Object.values(current.externalActionLock).every((value) => value === false)
+  ) {
+    throw new Error(
+      "VER-46 must preserve Sites v68, Edge v15, undeployed VER-45 repair, consumed proof authority, external locks, and terminal IMG_4257 policy",
+    );
+  }
+  console.log(
+    "PASS: VER-46 is code/migration preparation only; Sites v68 and Edge v15 remain the frozen production checkpoint with no deployment, second proof, or external action claim.",
+  );
+} else if (!isVer45ForwardCandidate()) {
   await import("./check-sites-only-deployment");
 } else {
   assertVer45ForwardCandidate();
