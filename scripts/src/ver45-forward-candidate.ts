@@ -17,6 +17,7 @@ const VER45_ALLOWED_PATHS = [
   "artifacts/veroxa-sites/app/api/media/finalize/route.ts",
   "artifacts/veroxa-sites/tests/momo-media-finalize-route.test.mjs",
   "artifacts/veroxa-sites/tests/veroxa-acceptance-auth-proof.test.mjs",
+  "artifacts/veroxa-sites/tests/ver45-acceptance-proof-oracle.test.mjs",
   "artifacts/veroxa/docs/CURRENT_STATE.json",
   "artifacts/veroxa/docs/VEROXA_LIVE_STATUS_CLOSEOUT_20260823.json",
   "scripts/src/check-deployment-manifest.ts",
