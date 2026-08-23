@@ -25,7 +25,7 @@
     "check-sites-only-deployment": "node --import tsx ./src/check-sites-only-deployment.ts",
     "check-supabase-migration-ledger": "node --import tsx ./src/check-supabase-migration-ledger.ts",
     "check-veroxa-os-current-strategy": "node --import tsx ./src/check-veroxa-os-current-strategy.ts",
-    "generate-deployment-attestation": "node --import tsx ./src/generate-deployment-attestation.ts",
+    "generate-deployment-attestation": "node --import tsx ./src/generate-deployment-attestation-dispatch.ts",
     "provision-approved-momo-client-identity": "node --import tsx ./src/provision-approved-momo-client-identity.ts",
     "provision-approved-team-identity": "node --import tsx ./src/provision-approved-team-identity.ts",
     "record-local-release-review": "node --import tsx ./src/record-local-release-review.ts",
