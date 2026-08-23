@@ -14,6 +14,8 @@ const UPSTREAM_AUTH_ERROR_CODES = new Set([
 ] as const);
 const UPSTREAM_AUTH_ERROR_CONTENT_TYPE =
   /^application\/json(?:\s*;\s*charset\s*=\s*(?:"utf-8"|utf-8))?$/iu;
+const ACCEPTANCE_PROOF_REJECTION_HEADER =
+  "x-veroxa-acceptance-proof-rejection";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const PREFLIGHT_MESSAGE = new TextEncoder().encode(
   "veroxa:momo-content-ai-lifecycle:key-pair-preflight:v1",
@@ -53,6 +55,9 @@ export type MomoContentAiLifecycleUpstreamAuthErrorCode =
   | "bridge_access_required"
   | "team_access_required";
 
+export type MomoContentAiLifecycleAcceptanceProofRejection =
+  "media_upload_session_expired";
+
 export type MomoContentAiLifecycleBridgeTelemetry = {
   event: "momo_content_ai_lifecycle_bridge_failure";
   correlationId: string;
@@ -61,6 +66,8 @@ export type MomoContentAiLifecycleBridgeTelemetry = {
   retryable: boolean;
   httpStatus: number | null;
   upstreamAuthError: MomoContentAiLifecycleUpstreamAuthErrorCode | null;
+  upstreamAcceptanceProofRejection:
+    MomoContentAiLifecycleAcceptanceProofRejection | null;
 };
 
 export class MomoContentAiLifecycleBridgeError extends Error {
@@ -71,6 +78,8 @@ export class MomoContentAiLifecycleBridgeError extends Error {
   readonly httpStatus: number | null;
   readonly upstreamAuthError:
     MomoContentAiLifecycleUpstreamAuthErrorCode | null;
+  readonly upstreamAcceptanceProofRejection:
+    MomoContentAiLifecycleAcceptanceProofRejection | null;
 
   constructor(input: Omit<MomoContentAiLifecycleBridgeTelemetry, "event">) {
     super(input.code);
@@ -81,6 +90,8 @@ export class MomoContentAiLifecycleBridgeError extends Error {
     this.retryable = input.retryable;
     this.httpStatus = input.httpStatus;
     this.upstreamAuthError = input.upstreamAuthError;
+    this.upstreamAcceptanceProofRejection =
+      input.upstreamAcceptanceProofRejection;
   }
 }
 
@@ -179,6 +190,16 @@ function allowlistedUpstreamAuthError(
     : null;
 }
 
+function allowlistedAcceptanceProofRejection(
+  response: Response,
+): MomoContentAiLifecycleAcceptanceProofRejection | null {
+  return response.status === 410 &&
+      response.headers.get(ACCEPTANCE_PROOF_REJECTION_HEADER)?.trim() ===
+        "media_upload_session_expired"
+    ? "media_upload_session_expired"
+    : null;
+}
+
 export function momoContentAiLifecycleBridgeFailure(input: {
   stage: MomoContentAiLifecycleBridgeStage;
   code: MomoContentAiLifecycleBridgeErrorCode;
@@ -186,6 +207,8 @@ export function momoContentAiLifecycleBridgeFailure(input: {
   retryable?: boolean;
   httpStatus?: number | null;
   upstreamAuthError?: MomoContentAiLifecycleUpstreamAuthErrorCode | null;
+  upstreamAcceptanceProofRejection?:
+    MomoContentAiLifecycleAcceptanceProofRejection | null;
   telemetry?: BridgeTelemetrySink;
 }): MomoContentAiLifecycleBridgeError {
   const event: MomoContentAiLifecycleBridgeTelemetry = {
@@ -196,6 +219,8 @@ export function momoContentAiLifecycleBridgeFailure(input: {
     retryable: input.retryable === true,
     httpStatus: input.httpStatus ?? null,
     upstreamAuthError: input.upstreamAuthError ?? null,
+    upstreamAcceptanceProofRejection:
+      input.upstreamAcceptanceProofRejection ?? null,
   };
   (input.telemetry ?? defaultTelemetry)(event);
   return new MomoContentAiLifecycleBridgeError(event);
@@ -427,6 +452,8 @@ export async function invokeMomoContentAiLifecycleBridge<T>(
   }
   if (!response.ok) {
     const boundedAuthErrorText = await boundedUpstreamAuthErrorText(response);
+    const upstreamAcceptanceProofRejection =
+      allowlistedAcceptanceProofRejection(response);
     await response.body?.cancel().catch(() => undefined);
     throw momoContentAiLifecycleBridgeFailure({
       stage: "response_status",
@@ -438,6 +465,7 @@ export async function invokeMomoContentAiLifecycleBridge<T>(
       upstreamAuthError: boundedAuthErrorText === null
         ? null
         : allowlistedUpstreamAuthError(response, boundedAuthErrorText),
+      upstreamAcceptanceProofRejection,
       telemetry,
     });
   }
