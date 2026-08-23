@@ -65,7 +65,7 @@ function acceptanceProofReachedExpiredSessionRpc(
   return diagnostic?.operationStage === "commit_bridge" &&
     diagnostic.bridgeStage === "response_status" &&
     diagnostic.bridgeCode === "momo_content_ai_lifecycle_bridge_rejected" &&
-    diagnostic.upstreamStatus === 409 &&
+    diagnostic.upstreamStatus === 410 &&
     diagnostic.upstreamAuthError === null;
 }
 
