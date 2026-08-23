@@ -5,21 +5,11 @@ const REPO_ROOT = resolve(import.meta.dirname, "../..");
 const VER45_BASE_COMMIT = "afcbbeacb9fd95acad30fad2a374e5860978710c";
 
 const VER45_REQUIRED_PATHS = [
+  "artifacts/veroxa-sites/app/api/media/finalize/route.ts",
   "artifacts/veroxa-sites/app/momo-content-ai-lifecycle-bridge.ts",
   "artifacts/veroxa-sites/supabase/functions/_shared/bridge-public-key-transition.ts",
   "artifacts/veroxa-sites/supabase/functions/momo-content-ai-lifecycle/index.ts",
   "artifacts/veroxa-sites/tests/momo-bridge-key-isolation.test.mjs",
-  "supabase/functions/_shared/bridge-public-key-transition.ts",
-  "supabase/functions/momo-content-ai-lifecycle/index.ts",
-] as const;
-
-const VER45_ALLOWED_PATHS = [
-  ...VER45_REQUIRED_PATHS,
-  "artifacts/veroxa-sites/app/api/internal/veroxa/acceptance-auth-proof/core.ts",
-  "artifacts/veroxa-sites/app/api/media/finalize/core.ts",
-  "artifacts/veroxa-sites/app/api/media/finalize/route.ts",
-  "artifacts/veroxa-sites/tests/momo-media-finalize-route.test.mjs",
-  "artifacts/veroxa-sites/tests/veroxa-acceptance-auth-proof.test.mjs",
   "artifacts/veroxa-sites/tests/ver45-acceptance-proof-oracle.test.mjs",
   "artifacts/veroxa/docs/CURRENT_STATE.json",
   "artifacts/veroxa/docs/VEROXA_LIVE_STATUS_CLOSEOUT_20260823.json",
@@ -32,6 +22,16 @@ const VER45_ALLOWED_PATHS = [
   "scripts/src/generate-deployment-attestation-dispatch.ts",
   "scripts/src/generate-ver45-deployment-attestation.ts",
   "scripts/src/ver45-forward-candidate.ts",
+  "supabase/functions/_shared/bridge-public-key-transition.ts",
+  "supabase/functions/momo-content-ai-lifecycle/index.ts",
+] as const;
+
+const VER45_ALLOWED_PATHS = [
+  ...VER45_REQUIRED_PATHS,
+  "artifacts/veroxa-sites/app/api/internal/veroxa/acceptance-auth-proof/core.ts",
+  "artifacts/veroxa-sites/app/api/media/finalize/core.ts",
+  "artifacts/veroxa-sites/tests/momo-media-finalize-route.test.mjs",
+  "artifacts/veroxa-sites/tests/veroxa-acceptance-auth-proof.test.mjs",
 ] as const;
 
 function gitOutput(args: string[]): string {
@@ -138,7 +138,7 @@ export function assertVer45ForwardCandidate(): void {
   }
   if (missingRequired.length > 0) {
     throw new Error(
-      `VER-45 forward candidate is missing required bridge-observability/proof-oracle paths: ${missingRequired.join(",")}`,
+      `VER-45 forward candidate is missing required bridge-repair, proof-oracle, status, or release-guard paths: ${missingRequired.join(",")}`,
     );
   }
   const releaseManifestChanged = changed.includes("scripts/src/release-manifest.ts");
