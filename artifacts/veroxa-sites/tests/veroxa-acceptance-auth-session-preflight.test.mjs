@@ -5,7 +5,7 @@ import test from "node:test";
 const migrationName =
   "20260823065000_acceptance_auth_session_preflight_v1.sql";
 
-test("acceptance Auth proof gates session mint on a service-only zero-renewable preflight", async () => {
+test("acceptance Auth proof gates session mint on a service-only zero-session preflight", async () => {
   const [route, rootMigration, sitesMigration] = await Promise.all([
     readFile(new URL(
       "../app/api/internal/veroxa/acceptance-auth-proof/route.ts",
@@ -34,6 +34,7 @@ test("acceptance Auth proof gates session mint on a service-only zero-renewable 
     "veroxa-acceptance-client1-4f70e4cce0ffb98e@example.invalid",
     "renewable_session_count",
     "unrevoked_refresh_token_count",
+    "and counts.session_count = 0",
     "safe_to_mint",
     "grant execute on function public.veroxa_acceptance_auth_session_preflight_v1()",
     "to service_role",
