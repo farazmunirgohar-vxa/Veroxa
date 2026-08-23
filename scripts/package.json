@@ -22,7 +22,7 @@
     "check-retired-source-removed": "node --import tsx ./src/check-retired-source-removed.ts",
     "check-rr-release-checkpoint": "node --import tsx ./src/check-rr-release-checkpoint-dispatch.ts",
     "check-sites-momo-operating-contract": "node --import tsx ./src/check-sites-momo-operating-contract.ts",
-    "check-sites-only-deployment": "node --import tsx ./src/check-sites-only-deployment.ts",
+    "check-sites-only-deployment": "node --import tsx ./src/check-sites-only-deployment-dispatch.ts",
     "check-supabase-migration-ledger": "node --import tsx ./src/check-supabase-migration-ledger.ts",
     "check-veroxa-os-current-strategy": "node --import tsx ./src/check-veroxa-os-current-strategy.ts",
     "generate-deployment-attestation": "node --import tsx ./src/generate-deployment-attestation-dispatch.ts",
