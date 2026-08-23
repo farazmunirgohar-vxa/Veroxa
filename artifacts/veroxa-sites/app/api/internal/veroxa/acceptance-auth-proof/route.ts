@@ -99,10 +99,11 @@ function exactZeroRenewableSessionPreflight(value: unknown): boolean {
   const record = row as Record<string, unknown>;
   return record.user_id === acceptanceAuthProofTarget.userId &&
     record.user_exists === true &&
-    Number(record.renewable_session_count) === 0 &&
-    Number(record.unrevoked_refresh_token_count) === 0 &&
-    Number.isSafeInteger(Number(record.session_count)) &&
-    Number(record.session_count) >= 0 &&
+    record.renewable_session_count === 0 &&
+    record.unrevoked_refresh_token_count === 0 &&
+    typeof record.session_count === "number" &&
+    Number.isSafeInteger(record.session_count) &&
+    record.session_count >= 0 &&
     record.safe_to_mint === true;
 }
 
@@ -199,7 +200,7 @@ function createRequestHandler(): (request: Request) => Promise<Response> {
             status: String(row.status ?? ""),
             restaurantName: String(restaurant?.name ?? ""),
             restaurantStatus: String(restaurant?.status ?? ""),
-          } satisfies AcceptanceAuthProofMembership;
+          } satisfies AcceptanceAuthProofMembership));
         });
       },
       async finalize(input) {
