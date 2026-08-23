@@ -560,6 +560,7 @@ type RequestsPanelProps = {
 function RequestsPanel({ role, restaurantName, restaurantId, notify, onNavigate }: RequestsPanelProps) {
   const [requests, setRequests] = useState<MomoClientRequest[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selectedIdRef = useRef<string | null>(null);
   const [listState, setListState] = useState<"loading" | "ready" | "error">("loading");
   const [thread, setThread] = useState<MomoRequestMessage[]>([]);
   const [threadState, setThreadState] = useState<"idle" | "loading" | "ready" | "error">("idle");
@@ -586,24 +587,44 @@ function RequestsPanel({ role, restaurantName, restaurantId, notify, onNavigate 
   const [workKey, setWorkKey] = useState(() => newMomoRequestIdempotencyKey("work"));
   const [lastLinkedWorkId, setLastLinkedWorkId] = useState<string | null>(null);
 
+  const selectRequestRecord = useCallback((requestId: string | null) => {
+    if (selectedIdRef.current === requestId) return;
+    selectedIdRef.current = requestId;
+    threadLoadSequence.current += 1;
+    setSelectedId(requestId);
+    setThread([]);
+    setThreadRequestId(null);
+    setThreadState(requestId ? "loading" : "idle");
+    setMessageBody("");
+    setMessageKey(newMomoRequestIdempotencyKey("message"));
+    setTransitionNotes("");
+    setTransitionAttempt(null);
+    setWorkType("onboarding");
+    setWorkTitle("");
+    setWorkDescription("");
+    setWorkPriority(3);
+    setWorkDueAt("");
+    setWorkKey(newMomoRequestIdempotencyKey("work"));
+    setLastLinkedWorkId(null);
+  }, []);
+
   const reloadRequests = useCallback(async (preferredId?: string) => {
     setListState("loading");
     try {
       const next = await loadMomoClientRequests({ restaurantId, limit: 25 });
       setRequests(next);
-      setSelectedId((current) => {
-        const preferred = preferredId && next.some((request) => request.id === preferredId) ? preferredId : null;
-        const retained = current && next.some((request) => request.id === current) ? current : null;
-        return preferred || retained || next[0]?.id || null;
-      });
+      const current = selectedIdRef.current;
+      const preferred = preferredId && next.some((request) => request.id === preferredId) ? preferredId : null;
+      const retained = current && next.some((request) => request.id === current) ? current : null;
+      selectRequestRecord(preferred || retained || next[0]?.id || null);
       setListState("ready");
     } catch (error) {
       setRequests([]);
-      setSelectedId(null);
+      selectRequestRecord(null);
       setListState("error");
       notify(requestErrorMessage(error instanceof Error ? error.message : ""));
     }
-  }, [notify, restaurantId]);
+  }, [notify, restaurantId, selectRequestRecord]);
 
   const reloadThread = useCallback(async (requestId: string) => {
     const sequence = ++threadLoadSequence.current;
@@ -744,6 +765,7 @@ function RequestsPanel({ role, restaurantName, restaurantId, notify, onNavigate 
   const submitMessage = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!selected || requestClosed || !messageValid) return;
+    if (visibleThreadState !== "ready") return;
     const result = await performRequestAction(
       () => appendMomoRequestMessage({ requestId: selected.id, body: messageBody, idempotencyKey: messageKey }),
       "Message added to the private request thread.",
@@ -757,6 +779,7 @@ function RequestsPanel({ role, restaurantName, restaurantId, notify, onNavigate 
 
   const transitionRequest = async (targetStatus: "acknowledged" | "in_progress" | "completed" | "cancelled") => {
     if (role !== "team" || !selected || !transitionValid) return;
+    if (visibleThreadState !== "ready") return;
     const signature = `${selected.id}:${targetStatus}:${transitionNotes.trim()}`;
     const idempotencyKey = transitionAttempt?.signature === signature
       ? transitionAttempt.key
@@ -776,6 +799,7 @@ function RequestsPanel({ role, restaurantName, restaurantId, notify, onNavigate 
   const submitLinkedWork = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (role !== "team" || !selected || !workFormValid || !["acknowledged", "in_progress"].includes(selected.status)) return;
+    if (visibleThreadState !== "ready") return;
     const result = await performRequestAction(
       () => createMomoClientRequestWork({ requestId: selected.id, workType, title: workTitle, description: workDescription, priority: workPriority, idempotencyKey: workKey, dueAt: workDueAt || undefined }),
       "Request-linked work queued through the private Team contract.",
@@ -836,7 +860,7 @@ function RequestsPanel({ role, restaurantName, restaurantId, notify, onNavigate 
         {listState === "loading" && requests.length === 0 ? <EmptyState title="Loading private requests…" detail="No fixture or cached request is shown." />
           : listState === "error" ? <EmptyState title="Requests are unavailable." detail="No request is being inferred. Reload when database access is restored." />
             : requests.length === 0 ? <EmptyState title="No request records exist." detail={role === "team" ? `No ${restaurantName} Client request has been persisted. Team work will not be invented to make this queue look active.` : "Your signed Client identity has not created a request. The manual pilot remains safely empty."} />
-              : <div className="momo-request-list">{requests.map((request) => <button type="button" key={request.id} className={selectedId === request.id ? "active" : ""} onClick={() => { threadLoadSequence.current += 1; setThread([]); setThreadRequestId(null); setThreadState("loading"); setSelectedId(request.id); setWorkKey(newMomoRequestIdempotencyKey("work")); setLastLinkedWorkId(null); }} aria-pressed={selectedId === request.id}><span><strong>{request.title}</strong><small>{request.createdByRole === "team" ? "From Team" : `From ${restaurantName}`} · {request.requestCategory ? momoRequestReasonLabels[request.requestCategory] : labelStatus(request.requestType)} · {formatDate(request.createdAt)}</small></span><span><StatusBadge status={request.status} />{request.priority === "urgent" && <em>Urgent</em>}</span></button>)}</div>}
+              : <div className="momo-request-list">{requests.map((request) => <button type="button" key={request.id} className={selectedId === request.id ? "active" : ""} onClick={() => selectRequestRecord(request.id)} aria-pressed={selectedId === request.id}><span><strong>{request.title}</strong><small>{request.createdByRole === "team" ? "From Team" : `From ${restaurantName}`} · {request.requestCategory ? momoRequestReasonLabels[request.requestCategory] : labelStatus(request.requestType)} · {formatDate(request.createdAt)}</small></span><span><StatusBadge status={request.status} />{request.priority === "urgent" && <em>Urgent</em>}</span></button>)}</div>}
         <button type="button" className="momo-request-refresh" disabled={listState === "loading" || actionBusy} onClick={() => void reloadRequests(selectedId || undefined)}>Refresh verified records</button>
       </article>
 
@@ -845,23 +869,25 @@ function RequestsPanel({ role, restaurantName, restaurantId, notify, onNavigate 
           <div className="momo-request-detail-head"><div><p className="eyebrow">{selected.requestCategory ? momoRequestReasonLabels[selected.requestCategory] : labelStatus(selected.requestType)} · {labelStatus(selected.priority)} priority</p><h2>{selected.title}</h2><p>{selected.details}</p>{(selected.context?.affectedPlatform || selected.context?.suggestedCorrection) && <div className="momo-request-reference"><small>{selected.context.affectedPlatform ? `Affected surface: ${selected.context.affectedPlatform}` : ""}{selected.context.affectedPlatform && selected.context.suggestedCorrection ? " · " : ""}{selected.context.suggestedCorrection ? `Suggested correction: ${selected.context.suggestedCorrection}` : ""}</small></div>}<small>Created {formatDate(selected.createdAt)} · updated {formatDate(selected.updatedAt)}</small></div><StatusBadge status={selected.status} /></div>
           <section className="momo-request-thread" aria-label={`Private messages for ${selected.title}`}>
             {visibleThreadState === "loading" ? <EmptyState title="Loading the private thread…" detail="Only database messages are shown." />
-              : visibleThreadState === "error" ? <EmptyState title="Thread unavailable." detail="No message is being inferred or cached." />
+              : visibleThreadState === "error" ? <div><EmptyState title="Thread unavailable." detail="No message is being inferred or cached." /><button type="button" className="momo-request-refresh" disabled={actionBusy} onClick={() => void reloadThread(selected.id)}>Reload private thread</button></div>
                 : visibleThread.length === 0 ? <EmptyState title="No messages yet." detail="The request details above are the only persisted context." />
                   : [...visibleThread].reverse().map((message) => <article className={message.senderRole === role ? "mine" : ""} key={message.id}><header><strong>{message.senderRole === "team" ? "Team Faraz" : `${restaurantName} Client`}</strong><small>{formatDate(message.createdAt)}</small></header><p>{message.body}</p></article>)}
           </section>
           {requestClosed
             ? <p className="momo-form-note">This request is closed. Its private history remains visible and immutable; new messages cannot be added.</p>
-            : <form className="momo-request-message-form" onSubmit={(event) => void submitMessage(event)}><label><span>Add a private message</span><textarea value={messageBody} maxLength={5000} rows={3} onChange={(event) => { setMessageBody(event.target.value); setMessageKey(newMomoRequestIdempotencyKey("message")); }} placeholder="Add useful context. Do not share passwords or payment details." /></label><button className="secondary-button" disabled={actionBusy || !messageValid}>Send message</button></form>}
+            : visibleThreadState !== "ready"
+              ? <p className="momo-form-note">Load this request’s confirmed private thread before adding a message.</p>
+              : <form className="momo-request-message-form" onSubmit={(event) => void submitMessage(event)}><label><span>Add a private message</span><textarea value={messageBody} maxLength={5000} rows={3} onChange={(event) => { setMessageBody(event.target.value); setMessageKey(newMomoRequestIdempotencyKey("message")); }} placeholder="Add useful context. Do not share passwords or payment details." /></label><button className="secondary-button" disabled={actionBusy || !messageValid}>Send message</button></form>}
 
           {role === "team" && <section className="momo-request-team-controls">
             <div><p className="eyebrow">TEAM STATE CONTROL</p><h3>Record the next reviewed state</h3><p>Each transition writes the note into the same private thread and emits bounded activity.</p></div>
-            {nextTransitions.length === 0 ? <p className="momo-form-note">This request is closed. Its history remains visible and immutable.</p> : <><label>Transition note<textarea value={transitionNotes} minLength={5} maxLength={2000} rows={3} onChange={(event) => { setTransitionNotes(event.target.value); setTransitionAttempt(null); }} placeholder="Explain what was reviewed or why the request is closing." /></label><div className="momo-request-actions">{nextTransitions.map((target) => <button type="button" key={target} disabled={actionBusy || !transitionValid} onClick={() => void transitionRequest(target)}>{target === "cancelled" ? "Cancel with reason" : target === "acknowledged" ? "Acknowledge request" : target === "in_progress" ? "Start request" : "Complete request"}</button>)}</div></>}
+            {nextTransitions.length === 0 ? <p className="momo-form-note">This request is closed. Its history remains visible and immutable.</p> : <><label>Transition note<textarea disabled={visibleThreadState !== "ready"} value={transitionNotes} minLength={5} maxLength={2000} rows={3} onChange={(event) => { setTransitionNotes(event.target.value); setTransitionAttempt(null); }} placeholder="Explain what was reviewed or why the request is closing." /></label><div className="momo-request-actions">{nextTransitions.map((target) => <button type="button" key={target} disabled={actionBusy || visibleThreadState !== "ready" || !transitionValid} onClick={() => void transitionRequest(target)}>{target === "cancelled" ? "Cancel with reason" : target === "acknowledged" ? "Acknowledge request" : target === "in_progress" ? "Start request" : "Complete request"}</button>)}</div></>}
           </section>}
 
           {role === "team" && ["acknowledged", "in_progress"].includes(selected.status) && <form className="momo-request-work-form" onSubmit={(event) => void submitLinkedWork(event)}>
             <div><p className="eyebrow">REQUEST-LINKED WORK</p><h3>Queue one traceable work item</h3><p>The request link is assigned only inside the database RPC; the browser never writes either private request table.</p></div>
             <div className="momo-form-grid"><label>Work type<select value={workType} onChange={(event) => { setWorkType(event.target.value); setWorkKey(newMomoRequestIdempotencyKey("work")); }}><option value="onboarding">Onboarding</option><option value="truth_review">Truth review</option><option value="media">Media</option><option value="content">Content</option><option value="publishing">Publishing</option><option value="google">Google</option><option value="seo">SEO</option><option value="reviews">Reviews</option><option value="website">Website</option><option value="reporting">Reporting</option><option value="monitoring">Monitoring</option><option value="recovery">Recovery</option></select></label><label>Priority (1–5)<input type="number" min={1} max={5} step={1} value={workPriority} onChange={(event) => { setWorkPriority(Number(event.target.value)); setWorkKey(newMomoRequestIdempotencyKey("work")); }} /></label><label className="wide">Work title<input value={workTitle} minLength={3} maxLength={200} onChange={(event) => { setWorkTitle(event.target.value); setWorkKey(newMomoRequestIdempotencyKey("work")); }} required /></label><label className="wide">Internal detail<textarea value={workDescription} maxLength={5000} rows={3} onChange={(event) => { setWorkDescription(event.target.value); setWorkKey(newMomoRequestIdempotencyKey("work")); }} /></label><label>Optional due time<input type="datetime-local" value={workDueAt} onChange={(event) => { setWorkDueAt(event.target.value); setWorkKey(newMomoRequestIdempotencyKey("work")); }} /></label></div>
-            <button className="secondary-button" disabled={actionBusy || !workFormValid}>Queue linked work</button>
+            <button className="secondary-button" disabled={actionBusy || visibleThreadState !== "ready" || !workFormValid}>Queue linked work</button>
             {lastLinkedWorkId && <div className="momo-callout"><strong>Linked work recorded</strong><p>Work reference {lastLinkedWorkId.slice(0, 8)}… is now traceable from this request.</p><button type="button" onClick={() => onNavigate("team-work")}>Open Work Board</button></div>}
           </form>}
         </>}

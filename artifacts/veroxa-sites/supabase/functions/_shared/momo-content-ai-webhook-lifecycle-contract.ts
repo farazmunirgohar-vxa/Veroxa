@@ -157,19 +157,21 @@ function validSortedCodes(value: unknown, minimum: number, maximum: number): val
 }
 
 function validQualityAssessment(value: unknown): boolean {
-  if (!isPlainObject(value) || !exact(value, [
+  if (!isPlainObject(value)) return false;
+  const qualityIssues = value.qualityIssues;
+  if (!exact(value, [
     "subject", "visualSummary", "qualityScore", "qualityIssues",
   ]) || typeof value.subject !== "string" || !QUALITY_SUBJECTS.has(value.subject) ||
     typeof value.visualSummary !== "string" || value.visualSummary !== value.visualSummary.trim() ||
     value.visualSummary.length < 20 || value.visualSummary.length > 400 ||
     !Number.isInteger(value.qualityScore) || Number(value.qualityScore) < 1 ||
-    Number(value.qualityScore) > 5 || !Array.isArray(value.qualityIssues) ||
-    value.qualityIssues.length < 1 || value.qualityIssues.length > 6 ||
-    value.qualityIssues.some((issue) => typeof issue !== "string" || !QUALITY_ISSUES.has(issue)) ||
-    new Set(value.qualityIssues).size !== value.qualityIssues.length ||
-    !value.qualityIssues.every((issue, index) => index === 0 ||
-      String(value.qualityIssues[index - 1]) < String(issue))) return false;
-  return !value.qualityIssues.includes("none") || value.qualityIssues.length === 1;
+    Number(value.qualityScore) > 5 || !Array.isArray(qualityIssues) ||
+    qualityIssues.length < 1 || qualityIssues.length > 6 ||
+    qualityIssues.some((issue) => typeof issue !== "string" || !QUALITY_ISSUES.has(issue)) ||
+    new Set(qualityIssues).size !== qualityIssues.length ||
+    !qualityIssues.every((issue, index) => index === 0 ||
+      String(qualityIssues[index - 1]) < String(issue))) return false;
+  return !qualityIssues.includes("none") || qualityIssues.length === 1;
 }
 
 function validExceptionEvidence(body: JsonObject): boolean {

@@ -666,8 +666,8 @@ mustMatch(
 );
 mustMatch(
   clientUi,
-  /type="checkbox" checked=\{uploadAttested\}[\s\S]*?required[\s\S]*?current offering from \{restaurantName\}[\s\S]*?Instagram, Facebook, and Google Business content preparation/,
-  "The one-step Client UI must expose one required rights and current-offering attestation",
+  /type="checkbox" checked=\{uploadAttested && selectedFileToken !== null && attestedFileToken === selectedFileToken\}[\s\S]*?required[\s\S]*?current offering from \{restaurantName\}[\s\S]*?Instagram, Facebook, and Google Business content preparation/,
+  "The one-step Client UI must expose one file-bound required rights and current-offering attestation",
 );
 
 // Ready is a current-state computation: exact source lineage, owner scope,

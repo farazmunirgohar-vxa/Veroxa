@@ -3,7 +3,7 @@
 /* Signed private Blob URLs cannot use the Next image optimizer. */
 /* eslint-disable @next/next/no-img-element */
 import Link from "next/link";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   appendMomoClientMessage,
   configureMomoClient,
@@ -58,6 +58,15 @@ const clientLabels: Record<ClientView, string> = {
 const MOMO_CLIENT_UPLOAD_SCOPE = ["instagram", "facebook", "google_business"] as const;
 const MEDIA_UPLOAD_RETRY_MESSAGE =
   "Your private file reached storage, but Veroxa could not confirm a durable media record. Keep this file selected and choose Confirm and upload again so the reserved upload can be reconciled safely. Nothing was posted, scheduled, or connected.";
+const clientRequestReasonLabels: Record<NonNullable<MomoClientRequest["requestCategory"]>, string> = {
+  factual_error: "Factual error",
+  seo_improvement: "SEO improvement",
+  missing_evidence: "Missing evidence",
+  outdated_information: "Outdated information",
+  compliance: "Compliance",
+  owner_clarification: "Owner clarification",
+  operational_change: "Operational change",
+};
 
 const pathToView = (path: string): ClientView =>
   (Object.entries(clientRoutes).find(([, value]) => value === path)?.[0] as ClientView | undefined) ?? "dashboard";
@@ -137,6 +146,7 @@ export function MomoClientPortal({
   const [toast, setToast] = useState("");
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const mobileMoreCloseRef = useRef<HTMLButtonElement>(null);
+  const mobileMoreDialogRef = useRef<HTMLElement>(null);
 
   const refresh = async () => {
     setState("loading");
@@ -170,15 +180,35 @@ export function MomoClientPortal({
     if (!mobileMoreOpen) return;
     const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const previousOverflow = document.body.style.overflow;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMobileMoreOpen(false);
+    const handleModalKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMobileMoreOpen(false);
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = Array.from(mobileMoreDialogRef.current?.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ) || []).filter((element) => element.getAttribute("aria-hidden") !== "true");
+      const first = focusable[0];
+      const last = focusable.at(-1);
+      if (!first || !last) {
+        event.preventDefault();
+        return;
+      }
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     document.body.style.overflow = "hidden";
     mobileMoreCloseRef.current?.focus();
-    window.addEventListener("keydown", closeOnEscape);
+    window.addEventListener("keydown", handleModalKey);
     return () => {
       document.body.style.overflow = previousOverflow;
-      window.removeEventListener("keydown", closeOnEscape);
+      window.removeEventListener("keydown", handleModalKey);
       previouslyFocused?.focus();
     };
   }, [mobileMoreOpen]);
@@ -231,7 +261,7 @@ export function MomoClientPortal({
         {state === "loading" && <div className="view"><Intro eyebrow={restaurantEyebrow} title="Loading your workspace…" description="Veroxa is checking your private restaurant records." /></div>}
         {state === "error" && <div className="view"><Intro eyebrow="PRIVATE WORKSPACE" title="Workspace temporarily unavailable" description="No data was changed. Try loading the private workspace again." /><button className="primary-button" onClick={() => void refresh()}>Try again</button></div>}
         {state === "ready" && view === "dashboard" && <Dashboard snapshot={snapshot} restaurantName={restaurantName} />}
-        {state === "ready" && view === "requests" && <Requests restaurantId={restaurantId} busy={busy} run={run} />}
+        {state === "ready" && view === "requests" && <MomoClientRequests restaurantId={restaurantId} busy={busy} />}
         {state === "ready" && view === "setup" && <Setup snapshot={snapshot} restaurantName={restaurantName} restaurantId={restaurantId} busy={busy} run={run} />}
         {state === "ready" && view === "media" && <Media snapshot={snapshot} restaurantName={restaurantName} restaurantId={restaurantId} busy={busy} run={run} />}
         {state === "ready" && view === "content" && <Content snapshot={snapshot} restaurantId={restaurantId} busy={busy} run={run} />}
@@ -240,7 +270,7 @@ export function MomoClientPortal({
       </div>
       <nav className="mobile-nav client-mobile-nav" aria-label="Mobile navigation">{mobilePrimaryNav.map((item) => <a key={item} href={clientRoutes[item]} className={view === item ? "active" : ""} aria-current={view === item ? "page" : undefined}><span>{clientLabels[item]}</span></a>)}<button type="button" className={mobileMoreOpen || mobileMoreNav.includes(view) ? "active" : ""} aria-expanded={mobileMoreOpen} aria-controls="client-mobile-more" onClick={() => setMobileMoreOpen((open) => !open)}><span>More</span></button></nav>
     </section>
-    {mobileMoreOpen && <div className="client-mobile-more-backdrop" onClick={() => setMobileMoreOpen(false)}><section id="client-mobile-more" className="client-mobile-more" role="dialog" aria-modal="true" aria-label="More client sections" onClick={(event) => event.stopPropagation()}><header><div><p className="eyebrow">{restaurantEyebrow}</p><h2>More</h2></div><button ref={mobileMoreCloseRef} type="button" onClick={() => setMobileMoreOpen(false)} aria-label="Close more menu">Close</button></header>{mobileMoreNav.map((item) => <a key={item} href={clientRoutes[item]} className={view === item ? "active" : ""}><strong>{clientLabels[item]}</strong><span>{item === "setup" ? "Review restaurant details" : item === "reports" ? "Read approved updates" : "Review online presence records"}</span></a>)}<Link href="/account/security"><strong>Account</strong><span>Password and sign-in security</span></Link><button type="button" className="client-more-sign-out" onClick={signOut}>Sign out of Veroxa</button></section></div>}
+    {mobileMoreOpen && <div className="client-mobile-more-backdrop" onClick={() => setMobileMoreOpen(false)}><section ref={mobileMoreDialogRef} id="client-mobile-more" className="client-mobile-more" role="dialog" aria-modal="true" aria-labelledby="client-mobile-more-title" onClick={(event) => event.stopPropagation()}><header><div><p className="eyebrow">{restaurantEyebrow}</p><h2 id="client-mobile-more-title">More</h2></div><button ref={mobileMoreCloseRef} type="button" onClick={() => setMobileMoreOpen(false)} aria-label="Close more menu">Close</button></header>{mobileMoreNav.map((item) => <a key={item} href={clientRoutes[item]} className={view === item ? "active" : ""}><strong>{clientLabels[item]}</strong><span>{item === "setup" ? "Review restaurant details" : item === "reports" ? "Read approved updates" : "Review online presence records"}</span></a>)}<Link href="/account/security"><strong>Account</strong><span>Password and sign-in security</span></Link><button type="button" className="client-more-sign-out" onClick={signOut}>Sign out of Veroxa</button></section></div>}
     {toast && <div className="toast" role="status" aria-live="polite">{toast}</div>}
   </main>;
 }
@@ -255,48 +285,212 @@ function Dashboard({ snapshot, restaurantName }: { snapshot: MomoClientSnapshot;
   </div>;
 }
 
-function Requests({ restaurantId, busy, run }: { restaurantId: string; busy: boolean; run: MomoClientRun }) {
+export function MomoClientRequests({ restaurantId, busy }: { restaurantId: string; busy: boolean }) {
   const [requests, setRequests] = useState<MomoClientRequest[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
+  const selectedRef = useRef<string | null>(null);
+  const selectionGeneration = useRef(0);
+  const listLoadSequence = useRef(0);
+  const [listState, setListState] = useState<"loading" | "ready" | "error">("loading");
   const [messages, setMessages] = useState<MomoClientMessage[]>([]);
+  const [threadState, setThreadState] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [threadRequestId, setThreadRequestId] = useState<string | null>(null);
+  const threadLoadSequence = useRef(0);
   const [requestType, setRequestType] = useState<MomoClientRequest["requestType"]>("support");
   const [title, setTitle] = useState("");
   const [details, setDetails] = useState("");
   const [priority, setPriority] = useState<MomoClientRequest["priority"]>("normal");
+  const [requestBusy, setRequestBusy] = useState(false);
+  const [requestFeedback, setRequestFeedback] = useState<{ kind: "status" | "error"; text: string } | null>(null);
   const [message, setMessage] = useState("");
+  const [messageBusy, setMessageBusy] = useState(false);
+  const [messageFeedback, setMessageFeedback] = useState<{ kind: "status" | "error"; text: string } | null>(null);
   const [requestKey, setRequestKey] = useState(() => crypto.randomUUID());
   const [messageKey, setMessageKey] = useState(() => crypto.randomUUID());
 
-  const refresh = async () => setRequests(await loadMomoClientRequests(restaurantId));
-  useEffect(() => {
-    let active = true;
-    void loadMomoClientRequests(restaurantId)
-      .then((items) => { if (active) setRequests(items); })
-      .catch(() => { if (active) setRequests([]); });
-    return () => { active = false; };
+  const refreshRequests = useCallback(async (): Promise<MomoClientRequest[] | null> => {
+    const sequence = ++listLoadSequence.current;
+    setListState("loading");
+    try {
+      const next = await loadMomoClientRequests(restaurantId);
+      if (sequence !== listLoadSequence.current) return null;
+      setRequests(next);
+      setListState("ready");
+      return next;
+    } catch {
+      if (sequence !== listLoadSequence.current) return null;
+      setRequests([]);
+      setListState("error");
+      throw new Error("requests_unavailable");
+    }
   }, [restaurantId]);
-  useEffect(() => {
-    if (!selected) return;
-    let active = true;
-    void loadMomoClientMessages(selected)
-      .then((items) => { if (active) setMessages(items); })
-      .catch(() => { if (active) setMessages([]); });
-    return () => { active = false; };
-  }, [selected]);
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    void run(async () => {
-      await createMomoClientRequest({ restaurantId, requestType, title, details, priority, idempotencyKey: requestKey });
-      setTitle(""); setDetails(""); setPriority("normal");
-      setRequestKey(crypto.randomUUID());
-      await refresh();
-    }, "Your private request was sent to Veroxa.");
+  const reloadThread = useCallback(async (requestId: string): Promise<MomoClientMessage[] | null> => {
+    const sequence = ++threadLoadSequence.current;
+    setMessages([]);
+    setThreadRequestId(null);
+    setThreadState("loading");
+    try {
+      const next = await loadMomoClientMessages(requestId);
+      if (sequence !== threadLoadSequence.current) return null;
+      setMessages(next);
+      setThreadRequestId(requestId);
+      setThreadState("ready");
+      return next;
+    } catch {
+      if (sequence !== threadLoadSequence.current) return null;
+      setMessages([]);
+      setThreadRequestId(requestId);
+      setThreadState("error");
+      throw new Error("conversation_unavailable");
+    }
+  }, []);
+
+  const selectRequest = useCallback((requestId: string | null) => {
+    selectionGeneration.current += 1;
+    threadLoadSequence.current += 1;
+    selectedRef.current = requestId;
+    setSelected(requestId);
+    setMessages([]);
+    setThreadRequestId(null);
+    setThreadState(requestId ? "loading" : "idle");
+    setMessage("");
+    setMessageKey(crypto.randomUUID());
+    setMessageFeedback(null);
+    if (requestId) void reloadThread(requestId).catch(() => undefined);
+  }, [reloadThread]);
+
+  useEffect(() => {
+    void Promise.resolve().then(() => refreshRequests()).catch(() => undefined);
+    return () => {
+      listLoadSequence.current += 1;
+      threadLoadSequence.current += 1;
+      selectionGeneration.current += 1;
+    };
+  }, [refreshRequests]);
+
+  const retryRequestList = async () => {
+    try {
+      const next = await refreshRequests();
+      if (next && selectedRef.current && !next.some((item) => item.id === selectedRef.current)) {
+        selectRequest(null);
+      }
+    } catch {
+      // The explicit list error remains visible and no empty history is inferred.
+    }
   };
 
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (busy || requestBusy || title.trim().length < 3 || details.trim().length < 10) return;
+    setRequestBusy(true);
+    setRequestFeedback(null);
+    let createdRequestId: string | null = null;
+    try {
+      createdRequestId = await createMomoClientRequest({
+        restaurantId, requestType, title, details, priority, idempotencyKey: requestKey,
+      });
+      const next = await refreshRequests();
+      if (!next?.some((item) => item.id === createdRequestId)) throw new Error("request_readback_unavailable");
+      selectRequest(createdRequestId);
+      setTitle("");
+      setDetails("");
+      setPriority("normal");
+      setRequestKey(crypto.randomUUID());
+      setRequestFeedback({ kind: "status", text: "Your private request was sent to Veroxa." });
+    } catch {
+      setRequestFeedback({
+        kind: "error",
+        text: createdRequestId
+          ? "Your request was accepted, but its private record could not be loaded yet. Retry with the same details to confirm it without creating a duplicate."
+          : "Veroxa could not confirm whether this request was saved. Your details and retry key are unchanged; try again before starting a different request.",
+      });
+    } finally {
+      setRequestBusy(false);
+    }
+  };
+
+  const submitMessage = async (event: FormEvent<HTMLFormElement>, item: MomoClientRequest) => {
+    event.preventDefault();
+    const generation = selectionGeneration.current;
+    const body = message.trim();
+    if (busy || messageBusy || selectedRef.current !== item.id || threadRequestId !== item.id
+      || threadState !== "ready" || !body || ["completed", "cancelled"].includes(item.status)) return;
+    setMessageBusy(true);
+    setMessageFeedback(null);
+    let savedMessageId: string | null = null;
+    try {
+      savedMessageId = await appendMomoClientMessage(item.id, body, messageKey);
+      if (generation !== selectionGeneration.current || selectedRef.current !== item.id) return;
+      const next = await reloadThread(item.id);
+      if (generation !== selectionGeneration.current || selectedRef.current !== item.id) return;
+      if (!next?.some((entry) => entry.id === savedMessageId)) {
+        setThreadRequestId(item.id);
+        setThreadState("error");
+        throw new Error("message_readback_unavailable");
+      }
+      setMessage("");
+      setMessageKey(crypto.randomUUID());
+      setMessageFeedback({ kind: "status", text: "Your message was added." });
+    } catch {
+      if (generation === selectionGeneration.current && selectedRef.current === item.id) {
+        setMessageFeedback({
+          kind: "error",
+          text: savedMessageId
+            ? "Your message was accepted, but the thread could not be confirmed. Reload the thread before replying again."
+            : "Your message was not confirmed. The draft and retry key are unchanged; reload the thread and try again.",
+        });
+      }
+    } finally {
+      setMessageBusy(false);
+    }
+  };
+
+  const requestDraftChanged = () => {
+    setRequestKey(crypto.randomUUID());
+    setRequestFeedback(null);
+  };
+  const visibleMessages = threadRequestId === selected ? messages : [];
+  const visibleThreadState = threadRequestId === selected ? threadState : selected ? "loading" : "idle";
+
   return <div className="view"><Intro eyebrow="PRIVATE REQUESTS" title="Ask Veroxa for help" description="Create a request and keep its conversation in one private place." />
-    <form className="momo-panel momo-form" onSubmit={submit}><div className="momo-panel-heading"><div><p className="eyebrow">NEW REQUEST</p><h2>What do you need?</h2></div></div><label>Request type<select value={requestType} onChange={(event) => setRequestType(event.target.value as MomoClientRequest["requestType"])}><option value="support">General help</option><option value="onboarding">Restaurant setup</option><option value="truth_update">Business detail update</option><option value="media">Media</option><option value="content">Content</option><option value="website">Website</option><option value="reporting">Report question</option></select></label><label>Title<input value={title} minLength={3} maxLength={120} required onChange={(event) => setTitle(event.target.value)} /></label><label>Details<textarea value={details} minLength={10} maxLength={4000} required rows={4} onChange={(event) => setDetails(event.target.value)} /></label><label>Priority<select value={priority} onChange={(event) => setPriority(event.target.value as MomoClientRequest["priority"])}><option value="normal">Normal</option><option value="urgent">Urgent</option></select></label><button className="primary-button" disabled={busy || title.trim().length < 3 || details.trim().length < 10}>Send request</button></form>
-    <section className="momo-panel"><div className="momo-panel-heading"><div><p className="eyebrow">YOUR REQUESTS</p><h2>Private history</h2></div><span>{requests.length}</span></div>{requests.length === 0 ? <Empty title="No requests yet." detail="Create one above when you need Veroxa’s help." /> : <div className="momo-record-list">{requests.map((item) => <article key={item.id}><button className="momo-record-button" onClick={() => setSelected(item.id)}><span><strong>{item.title}</strong><small>{label(item.requestType)} · {when(item.updatedAt)}</small></span><Status value={item.status} /></button>{selected === item.id && <div className="momo-thread">{messages.map((entry) => <p key={entry.id}><strong>{entry.senderRole === "client" ? "You" : "Veroxa"}</strong><span>{entry.body}</span><small>{when(entry.createdAt)}</small></p>)}{!["completed", "cancelled"].includes(item.status) && <form onSubmit={(event) => { event.preventDefault(); void run(async () => { await appendMomoClientMessage(item.id, message, messageKey); setMessage(""); setMessageKey(crypto.randomUUID()); setMessages(await loadMomoClientMessages(item.id)); }, "Your message was added."); }}><label>Reply<textarea value={message} minLength={1} maxLength={4000} onChange={(event) => setMessage(event.target.value)} /></label><button disabled={busy || !message.trim()}>Send reply</button></form>}</div>}</article>)}</div>}</section>
+    <form className="momo-panel momo-form" onSubmit={(event) => void submit(event)}>
+      <div className="momo-panel-heading"><div><p className="eyebrow">NEW REQUEST</p><h2>What do you need?</h2></div></div>
+      <label>Request type<select disabled={busy || requestBusy} value={requestType} onChange={(event) => { setRequestType(event.target.value as MomoClientRequest["requestType"]); requestDraftChanged(); }}><option value="support">General help</option><option value="onboarding">Restaurant setup</option><option value="truth_update">Business detail update</option><option value="media">Media</option><option value="content">Content</option><option value="website">Website</option><option value="reporting">Report question</option></select></label>
+      <label>Title<input disabled={busy || requestBusy} value={title} minLength={3} maxLength={120} required onChange={(event) => { setTitle(event.target.value); requestDraftChanged(); }} /></label>
+      <label>Details<textarea disabled={busy || requestBusy} value={details} minLength={10} maxLength={4000} required rows={4} onChange={(event) => { setDetails(event.target.value); requestDraftChanged(); }} /></label>
+      <label>Priority<select disabled={busy || requestBusy} value={priority} onChange={(event) => { setPriority(event.target.value as MomoClientRequest["priority"]); requestDraftChanged(); }}><option value="normal">Normal</option><option value="urgent">Urgent</option></select></label>
+      {requestFeedback && <p className={requestFeedback.kind === "error" ? "momo-warning" : "momo-form-note"} role={requestFeedback.kind === "error" ? "alert" : "status"}>{requestFeedback.text}</p>}
+      <button type="submit" className="primary-button" disabled={busy || requestBusy || title.trim().length < 3 || details.trim().length < 10}>{requestBusy ? "Confirming request…" : "Send request"}</button>
+    </form>
+    <section className="momo-panel">
+      <div className="momo-panel-heading"><div><p className="eyebrow">YOUR REQUESTS</p><h2>Private history</h2></div><span>{listState === "ready" ? requests.length : "—"}</span></div>
+      {listState === "loading" ? <Empty title="Loading your requests…" detail="Only confirmed private records will be shown." />
+        : listState === "error" ? <div><Empty title="Requests are temporarily unavailable." detail="No empty history is being inferred. Try loading the private records again." /><button type="button" className="secondary-button" onClick={() => void retryRequestList()}>Try again</button></div>
+          : requests.length === 0 ? <Empty title="No requests yet." detail="Create one above when you need Veroxa’s help." />
+            : <div className="momo-record-list">{requests.map((item) => {
+              const isSelected = selected === item.id;
+              const context = [
+                item.context.affectedField ? `Affected detail: ${item.context.affectedField}` : "",
+                item.context.affectedPlatform ? `Affected surface: ${item.context.affectedPlatform}` : "",
+                item.context.suggestedCorrection ? `Suggested correction: ${item.context.suggestedCorrection}` : "",
+              ].filter(Boolean);
+              return <article key={item.id}>
+                <button type="button" className="momo-record-button" onClick={() => selectRequest(item.id)} aria-expanded={isSelected}><span><strong>{item.title}</strong><small>{item.createdByRole === "team" ? "From Veroxa" : "From you"} · {item.requestCategory ? clientRequestReasonLabels[item.requestCategory] : label(item.requestType)} · {when(item.updatedAt)}</small></span><Status value={item.status} /></button>
+                {isSelected && <div className="momo-thread">
+                  <section className="momo-request-reference" aria-label="Request details"><strong>Request details</strong><p>{item.details}</p>{item.subjectType && <small>Linked record: {label(item.subjectType)}</small>}{context.map((entry) => <small key={entry}>{entry}</small>)}</section>
+                  {visibleThreadState === "loading" ? <Empty title="Loading the private conversation…" detail="A previous request’s messages are never shown here." />
+                    : visibleThreadState === "error" ? <div><Empty title="Conversation temporarily unavailable." detail="No messages are being inferred. Reload before sending another reply." /><button type="button" disabled={busy || messageBusy} onClick={() => void reloadThread(item.id).catch(() => undefined)}>Reload conversation</button></div>
+                      : visibleMessages.length === 0 ? <Empty title="No messages yet." detail="The complete request details above are the persisted context." />
+                        : visibleMessages.map((entry) => <p key={entry.id}><strong>{entry.senderRole === "client" ? "You" : "Veroxa"}</strong><span>{entry.body}</span><small>{when(entry.createdAt)}</small></p>)}
+                  {messageFeedback && <p className={messageFeedback.kind === "error" ? "momo-warning" : "momo-form-note"} role={messageFeedback.kind === "error" ? "alert" : "status"}>{messageFeedback.text}</p>}
+                  {["completed", "cancelled"].includes(item.status)
+                    ? <p className="momo-form-note">This request is closed. Its confirmed private history remains available, but new replies cannot be added.</p>
+                    : visibleThreadState === "ready" && <form onSubmit={(event) => void submitMessage(event, item)}><label>Reply<textarea disabled={busy || messageBusy} value={message} minLength={1} maxLength={4000} onChange={(event) => { setMessage(event.target.value); setMessageKey(crypto.randomUUID()); setMessageFeedback(null); }} /></label><button type="submit" disabled={busy || messageBusy || !message.trim()}>{messageBusy ? "Confirming reply…" : "Send reply"}</button></form>}
+                </div>}
+              </article>;
+            })}</div>}
+    </section>
   </div>;
 }
 
@@ -332,20 +526,29 @@ function Media({ snapshot, restaurantName, restaurantId, busy, run }: { snapshot
   const [file, setFile] = useState<File | null>(null);
   const [uploadKey, setUploadKey] = useState(0);
   const [uploadAttested, setUploadAttested] = useState(false);
+  const [selectedFileToken, setSelectedFileToken] = useState<number | null>(null);
+  const [attestedFileToken, setAttestedFileToken] = useState<number | null>(null);
+  const [fileValidationBusy, setFileValidationBusy] = useState(false);
+  const fileSelectionSequence = useRef(0);
   const [uploadError, setUploadError] = useState("");
   const [revokeReason, setRevokeReason] = useState<Record<string, string>>({});
   const chooseFile = async (next: File | null) => {
+    const selectionToken = ++fileSelectionSequence.current;
     setUploadError("");
     setUploadAttested(false);
-    if (!next) { setFile(null); return; }
+    setAttestedFileToken(null);
+    setSelectedFileToken(null);
+    setFile(null);
+    setFileValidationBusy(Boolean(next));
+    if (!next) return;
     if (!["image/jpeg", "image/png"].includes(next.type)) {
-      setFile(null);
       setUploadError("Choose a JPEG or PNG image. WebP, HEIC/HEIF, and video are not supported yet.");
+      setFileValidationBusy(false);
       return;
     }
     if (next.size < 10 * 1024 || next.size > 10 * 1024 * 1024) {
-      setFile(null);
       setUploadError("Choose an image between 10 KB and 10 MB.");
+      setFileValidationBusy(false);
       return;
     }
     if (typeof createImageBitmap === "function") {
@@ -353,14 +556,18 @@ function Media({ snapshot, restaurantName, restaurantId, busy, run }: { snapshot
         const bitmap = await createImageBitmap(next);
         bitmap.close();
       } catch {
-        setFile(null);
+        if (selectionToken !== fileSelectionSequence.current) return;
         setUploadError(
           "This image could not be fully decoded. Choose a valid JPEG or PNG file.",
         );
+        setFileValidationBusy(false);
         return;
       }
     }
+    if (selectionToken !== fileSelectionSequence.current) return;
     setFile(next);
+    setSelectedFileToken(selectionToken);
+    setFileValidationBusy(false);
   };
   const finishUploadOutcome = (outcome: MomoClientMediaUploadOutcome): string => {
     if (outcome.status === "uploaded_but_needs_attention") {
@@ -375,13 +582,19 @@ function Media({ snapshot, restaurantName, restaurantId, busy, run }: { snapshot
         outcome.errorCode,
         outcome.failureReceipt,
       );
+      fileSelectionSequence.current += 1;
       setFile(null);
+      setSelectedFileToken(null);
+      setAttestedFileToken(null);
       setUploadKey((value) => value + 1);
       setUploadAttested(false);
       setUploadError(message);
       return message;
     }
+    fileSelectionSequence.current += 1;
     setFile(null);
+    setSelectedFileToken(null);
+    setAttestedFileToken(null);
     setUploadKey((value) => value + 1);
     setUploadAttested(false);
     setUploadError("");
@@ -398,11 +611,15 @@ function Media({ snapshot, restaurantName, restaurantId, busy, run }: { snapshot
   const submitUpload = async (): Promise<string> => {
     if (!file) throw new Error("media_file_required");
     if (!uploadAttested) throw new Error("media_rights_attestation_required");
+    if (selectedFileToken === null || attestedFileToken !== selectedFileToken) {
+      throw new Error("media_rights_attestation_required");
+    }
+    const submittedFile = file;
     setUploadError("");
     try {
       return finishUploadOutcome(await uploadMomoClientMedia({
         restaurantId,
-        file,
+        file: submittedFile,
         usageScope: [...MOMO_CLIENT_UPLOAD_SCOPE],
         restaurantAssociation: "represents_current_restaurant_offering",
         associationNote: "Authenticated restaurant uploader attested that this image depicts a current restaurant offering.",
@@ -462,11 +679,11 @@ function Media({ snapshot, restaurantName, restaurantId, busy, run }: { snapshot
       <ol><li className={newestWorkflow.uploaded ? "done" : "current"}><b>1</b><span><strong>Uploaded</strong><small>{newestWorkflow.uploaded ? "Private original saved" : "Choose a file"}</small></span></li><li className={newest?.privateAssessmentStatus === "completed" ? "done" : newestWorkflow.uploaded ? "current" : ""}><b>2</b><span><strong>Assess privately</strong><small>{newest?.privateAssessmentStatus === "completed" ? "Neutral tags ready" : newest?.privateAssessmentStatus === "failed" ? "Assessment stopped safely" : "Visible evidence only"}</small></span></li><li className={!newestSourceMediaDiscarded && newestPrepared ? newestV2Ready ? "done" : "current" : !newestSourceMediaDiscarded && newestVerified ? "current" : ""}><b>3</b><span><strong>Prepare content</strong><small>{newestV2Ready ? "Claims and copy validated" : newestSourceMediaDiscarded ? "Permanently excluded" : "Owner rights + association required"}</small></span></li><li className={newestReady ? "done" : ""}><b>4</b><span><strong>Veroxa Ready</strong><small>{newestReady ? "Evidence complete · unscheduled" : newestSourceMediaDiscarded ? "Future use excluded" : "No schedule or posting"}</small></span></li></ol>
       <em>Private · no posting</em>
     </section>
-    <form id="client-media-upload" className="momo-panel momo-form client-media-upload" onSubmit={(event) => { event.preventDefault(); if (!file || !uploadAttested) return; void run(submitUpload, "Your image and upload instruction were saved privately."); }}>
+    <form id="client-media-upload" className="momo-panel momo-form client-media-upload" onSubmit={(event) => { event.preventDefault(); if (!file || !uploadAttested) return; if (selectedFileToken === null || attestedFileToken !== selectedFileToken) return; void run(submitUpload, "Your image and upload instruction were saved privately."); }}>
       <div className="momo-panel-heading"><div><p className="eyebrow">STEP 1 · UPLOAD</p><h2>Add a food image</h2><small>JPEG or PNG · portrait or landscape · high-resolution originals supported · 10 KB to 10 MB · original unchanged. WebP, HEIC/HEIF, and video are not supported yet.</small></div></div>
-      <label className="client-file-picker">Food image<input key={uploadKey} type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" onChange={(event) => void chooseFile(event.target.files?.[0] || null)} /><span>{file ? file.name : "Choose from your phone or computer"}</span></label>
+      <label className="client-file-picker">Food image<input key={uploadKey} type="file" disabled={busy} accept="image/jpeg,image/png,.jpg,.jpeg,.png" onChange={(event) => void chooseFile(event.target.files?.[0] || null)} /><span>{fileValidationBusy ? "Checking image…" : file ? file.name : "Choose from your phone or computer"}</span></label>
       {uploadError && <p className="momo-warning" role="alert">{uploadError}</p>}
-      <label className="momo-check client-rights-check"><input type="checkbox" checked={uploadAttested} onChange={(event) => setUploadAttested(event.target.checked)} required /><span>I confirm I own this image or have permission to provide it, and that it depicts a current offering from {restaurantName}, for Instagram, Facebook, and Google Business content preparation. This attestation applies only to this upload and does not authorize posting or connect any account.</span></label>
+      <label className="momo-check client-rights-check"><input type="checkbox" checked={uploadAttested && selectedFileToken !== null && attestedFileToken === selectedFileToken} disabled={busy || fileValidationBusy || !file} onChange={(event) => { setUploadAttested(event.target.checked); setAttestedFileToken(event.target.checked ? selectedFileToken : null); }} required /><span>I confirm I own this image or have permission to provide it, and that it depicts a current offering from {restaurantName}, for Instagram, Facebook, and Google Business content preparation. This attestation applies only to this upload and does not authorize posting or connect any account.</span></label>
       <p className="momo-form-note">Choose the image, confirm permission and restaurant association, and stop there. Veroxa and Team Faraz handle the private checks and processing; they will contact you only if a specific restaurant fact is genuinely needed. Nothing is posted or connected from this screen.</p>
       <button className="primary-button" disabled={busy || !file || !uploadAttested}>{busy ? "Saving your upload…" : "Confirm and upload"}</button>
     </form>

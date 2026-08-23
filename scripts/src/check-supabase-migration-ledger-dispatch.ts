@@ -1,12 +1,112 @@
 import { readdirSync, statSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { hashTree, repoRoot, sha256File } from "./release-manifest";
+import { isAuthorityCoherenceCandidate } from "./authority-coherence-candidate";
+import { assertCurrentAuthorityCoherence } from "./authority-coherence";
+import {
+  assertPortalSafetyCandidate,
+  isPortalSafetyCandidate,
+} from "./portal-safety-candidate";
+import {
+  assertBackendIntegrationCandidate,
+  backendIntegrationActorRightsMigration,
+  backendIntegrationAuthPreflightMigration,
+  isBackendIntegrationCandidate,
+} from "./backend-integration-candidate";
+import {
+  assertNonceIntegrationCandidate,
+  isNonceIntegrationCandidate,
+  nonceIntegrationActorRightsMigration,
+  nonceIntegrationAuthPreflightMigration,
+  nonceIntegrationMigration,
+} from "./nonce-integration-candidate";
+import {
+  assertIntegratedReleaseCandidate,
+  integratedReleaseActorRightsMigration,
+  integratedReleaseAuthPreflightMigration,
+  integratedReleaseNonceLeaseMigration,
+  isIntegratedReleaseCandidate,
+} from "./integrated-release-candidate";
 import {
   assertVer45ForwardCandidate,
   isVer45ForwardCandidate,
 } from "./ver45-forward-candidate";
-
-if (!isVer45ForwardCandidate()) {
+if (isIntegratedReleaseCandidate()) {
+  assertIntegratedReleaseCandidate();
+  const rootDir = resolve(repoRoot, "supabase/migrations");
+  const mirrorDir = resolve(
+    repoRoot,
+    "artifacts/veroxa-sites/supabase/migrations",
+  );
+  const rootTree = hashTree(rootDir, { suffix: ".sql" });
+  const mirrorTree = hashTree(mirrorDir, { suffix: ".sql" });
+  if (
+    rootTree.fileCount !== 63 ||
+    rootTree.sha256 !== mirrorTree.sha256 ||
+    rootTree.files.at(-3) !== integratedReleaseAuthPreflightMigration ||
+    rootTree.files.at(-2) !== integratedReleaseActorRightsMigration ||
+    rootTree.files.at(-1) !== integratedReleaseNonceLeaseMigration
+  ) {
+    throw new Error(
+      "Integrated release must contain the exact mirrored 63-migration candidate tail",
+    );
+  }
+  console.log(
+    "PASS: exact mirrored migrations 61 to 63 are pending over production 60; post-green apply is authorized but this checkout claims no database mutation.",
+  );
+} else if (isNonceIntegrationCandidate()) {
+  assertNonceIntegrationCandidate();
+  const rootDir = resolve(repoRoot, "supabase/migrations");
+  const mirrorDir = resolve(
+    repoRoot,
+    "artifacts/veroxa-sites/supabase/migrations",
+  );
+  const rootTree = hashTree(rootDir, { suffix: ".sql" });
+  const mirrorTree = hashTree(mirrorDir, { suffix: ".sql" });
+  if (
+    rootTree.fileCount !== 63 ||
+    rootTree.sha256 !== mirrorTree.sha256 ||
+    rootTree.files.at(-3) !== nonceIntegrationAuthPreflightMigration ||
+    rootTree.files.at(-2) !== nonceIntegrationActorRightsMigration ||
+    rootTree.files.at(-1) !== nonceIntegrationMigration
+  ) {
+    throw new Error(
+      "Nonce integration must contain the exact mirrored 63-migration candidate tail",
+    );
+  }
+  console.log(
+    "PASS: nonce integration carries three ordered, byte-mirrored pending migrations over the observed 60-migration production ledger.",
+  );
+} else if (isBackendIntegrationCandidate()) {
+  assertBackendIntegrationCandidate();
+  const rootDir = resolve(repoRoot, "supabase/migrations");
+  const mirrorDir = resolve(repoRoot, "artifacts/veroxa-sites/supabase/migrations");
+  const rootTree = hashTree(rootDir, { suffix: ".sql" });
+  const mirrorTree = hashTree(mirrorDir, { suffix: ".sql" });
+  if (
+    rootTree.fileCount !== 62 ||
+    rootTree.sha256 !== mirrorTree.sha256 ||
+    rootTree.files.at(-2) !== backendIntegrationAuthPreflightMigration ||
+    rootTree.files.at(-1) !== backendIntegrationActorRightsMigration
+  ) {
+    throw new Error(
+      "Backend integration must contain the exact mirrored 62-migration candidate tail",
+    );
+  }
+  console.log(
+    "PASS: backend integration carries two ordered, byte-mirrored pending migrations over the observed 60-migration production ledger.",
+  );
+} else if (isPortalSafetyCandidate()) {
+  assertPortalSafetyCandidate();
+  console.log(
+    "PASS: portal-safety changes no migration source and preserves the coherent 60-migration production observation without authorizing apply or Auth cleanup.",
+  );
+} else if (isAuthorityCoherenceCandidate()) {
+  assertCurrentAuthorityCoherence();
+  console.log(
+    "PASS: authority-coherence packet changes no migration source and preserves the exact 60-migration production observation without authorizing PR #209 apply or Auth cleanup.",
+  );
+} else if (!isVer45ForwardCandidate()) {
   await import("./check-supabase-migration-ledger");
 } else {
   assertVer45ForwardCandidate();

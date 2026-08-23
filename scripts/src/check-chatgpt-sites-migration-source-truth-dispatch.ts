@@ -1,12 +1,54 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { repoRoot } from "./release-manifest";
+import { isAuthorityCoherenceCandidate } from "./authority-coherence-candidate";
+import { assertCurrentAuthorityCoherence } from "./authority-coherence";
+import {
+  assertPortalSafetyCandidate,
+  isPortalSafetyCandidate,
+} from "./portal-safety-candidate";
+import {
+  assertBackendIntegrationCandidate,
+  isBackendIntegrationCandidate,
+} from "./backend-integration-candidate";
+import {
+  assertNonceIntegrationCandidate,
+  isNonceIntegrationCandidate,
+} from "./nonce-integration-candidate";
+import {
+  assertIntegratedReleaseCandidate,
+  isIntegratedReleaseCandidate,
+} from "./integrated-release-candidate";
 import {
   assertVer45ForwardCandidate,
   isVer45ForwardCandidate,
 } from "./ver45-forward-candidate";
-
-if (!isVer45ForwardCandidate()) {
+if (isIntegratedReleaseCandidate()) {
+  assertIntegratedReleaseCandidate();
+  console.log(
+    "PASS: integrated authority, portal, backend, nonce, and Edge-mirror source is exact; deployment is conditional on green independent review and merge, while Auth cleanup and proof remain unauthorized.",
+  );
+} else if (isNonceIntegrationCandidate()) {
+  assertNonceIntegrationCandidate();
+  console.log(
+    "PASS: nonce semantics are rebuilt on the exact integrated backend base; three migrations remain pending and no production action, Auth cleanup, or proof is claimed.",
+  );
+} else if (isBackendIntegrationCandidate()) {
+  assertBackendIntegrationCandidate();
+  console.log(
+    "PASS: backend semantics are rebuilt on the exact authority-plus-portal base; migrations remain pending and no production action or proof is claimed.",
+  );
+} else if (isPortalSafetyCandidate()) {
+  assertPortalSafetyCandidate();
+  console.log(
+    "PASS: portal-safety preserves coherent source authority, exact v68 deployed provenance, closed external locks, no real Momo media, and no Momo GO claim.",
+  );
+} else if (isAuthorityCoherenceCandidate()) {
+  assertCurrentAuthorityCoherence();
+  console.log(
+    "PASS: ChatGPT Sites source truth preserves exact v68 provenance, current-main non-parity, undeployed VER-45 repair, consumed proof authority, and the non-authorizing PR #209 draft.",
+  );
+} else if (!isVer45ForwardCandidate()) {
   await import("./check-chatgpt-sites-migration-source-truth");
 } else {
   assertVer45ForwardCandidate();

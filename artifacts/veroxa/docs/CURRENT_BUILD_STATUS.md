@@ -2,17 +2,65 @@
 
 # Veroxa Current Build Status
 
-## 2026-08-22 — PR #205 live convergence and authenticated-proof gate (current authority)
+<!-- CURRENT_AUTHORITY_COHERENCE_20260823_BEGIN -->
+## 2026-08-23 — integrated tree; connector publication and review pending
 
-Read `CURRENT_STATE.json`, then `CURRENT_MILESTONE.md`, then `VEROXA_LIVE_STATUS_CLOSEOUT_20260822.json`. Older revisions of this file are historical evidence only.
+- **Verdict:** NOT READY. This local candidate predicts no future merge SHA and
+  proves no GitHub merge, database apply, Edge deployment, Sites publication,
+  production parity, Auth cleanup, or proof.
+- **Repository:** GitHub main observed at packet start remains PR #208 merge
+  4e724606eb96cbf7b5ad338d8c23383a493dbca4.
+- **Runtime:** Sites v68 remains the 248-file PR #205 deployment and content
+  lifecycle Edge v15 remains active. PR #207's repair is merged but undeployed;
+  production is older than current main.
+- **Proof:** the sole run is a **consumed safe failure**. One v15 proof
+  invocation returned 403; the temporary session was revoked, the intended
+  rejection is unproven, and no fresh proof authority exists.
+- **PR #209:** draft, unapplied, undeployed, and non-authorizing. It grants no
+  Auth cleanup, merge, migration apply, production deployment, or proof; the
+  integrated local candidate does not change its remote state.
+- **Candidate source:** Sites is 257 files at
+  40c25b9bb50abb3525c462743c41d10ee627bfe326f9f11ab03f3fc12f256660;
+  root/Sites migrations are exact 63-file mirrors at
+  16600fa4c2185299456ace94536640d25108d703f54d07f667ab23da0baaa96d;
+  root/Sites Edge functions are exact 10-file mirrors at
+  a85b28f3d3c2df022b18ebfdffd46241430355b45a6667645a5df6e1a3bcddb4.
+- **Publication provenance:** preserve the exact **two-parent local integration**
+  merge (`fb6fa75d…` + `f406925…`). The only connector-compatible identity is a
+  **single-parent connector projection** whose sole parent is main `4e724606…`,
+  whose diff is exactly **66 changed paths** at NUL-list SHA-256 `379b9dc4…`,
+  and which has no delete, rename, or type change. Its Git tree must equal the
+  local integration tree and is read from the attested commit, not embedded in
+  source. The connector commit, ref, and PR are **not yet remote**; no GitHub
+  mutation, review, merge, or deployment is claimed.
+- **Hosted CI identity:** GitHub may test that connector head through a
+  **synthetic PR merge**. That execution-only route is admissible only when its
+  parents are exact main plus the exact sole-parent connector head, both trees
+  match, the event/base/head refs are exact, and the same 66-path contract
+  holds. The attestation records the tested merge and review head separately;
+  it does not treat the synthetic commit as a repository merge.
+- **Review gate:** require green CI, Sites Verify, Supabase Verify, and Veroxa
+  Verify on the exact stable head, a founder-authorized independent final-delta
+  reviewer isolated from implementation, and zero actionable unresolved
+  threads.
+- **Conditional deployment:** migration 61 → 62 → 63, configured Edge lifecycle
+  bundles, and exact Sites publication are authorized only after that gate and
+  exact-tree merge, in that order with readbacks and rollback evidence. This
+  local checkout itself does not authorize execution.
+- **Auth boundary:** the observed password credential plus three sessions and
+  three unrevoked refresh tokens must keep proof admission fail-closed. Auth
+  cleanup and fresh proof remain unauthorized.
+- **Rollback:** migrations are forward-only; capture prior Edge hashes and use
+  only schema-compatible exact bundles; Sites v68 is the exact prior checkpoint
+  but may be restored only after compatibility validation. No proof or Auth
+  cleanup is authorized during rollback.
+- **Safety:** IMG_4257 remains terminal. Publishing, providers, messaging,
+  scheduling, customer contact, and every external action remain held. There
+  is no Momo or founder GO.
+- **Subordinate history:** the immutable subordinate v22
+  artifacts/veroxa-sites/app/momo-readiness-tracker.json record cannot override
+  this R3 authority.
+<!-- CURRENT_AUTHORITY_COHERENCE_20260823_END -->
 
-- **GitHub:** production baseline is PR #205 merge `c47920dce981478d757a3cc89ef9f337c39908ef`. PR #206 is status/release reconciliation only and does not authorize a runtime deployment.
-- **Runtime:** Sites v68 and content lifecycle Edge v15 are the reconciled production observations. Supabase Pro is `ACTIVE_HEALTHY` with 60 applied migrations.
-- **R3 sequence:** VER-43 → VER-39 → VER-26 → VER-27 → VER-28. The authenticated proof remains unperformed and requires its exact fresh one-shot authorization before execution.
-- **Proof target:** preserved synthetic session `b30d1aee-7188-43ea-be76-d70ac65e3a22` is stored as `initiated` but is time-expired, unregistered, unadvanced, immutable, and external-write-disabled.
-- **Readiness evidence:** the legacy preconnection tracker remains at `artifacts/veroxa-sites/app/momo-readiness-tracker.json`; it remains fail-closed historical evidence and cannot override the current R3 gate sequence or founder-GO boundary.
-- **Media safety:** IMG_4257 remains terminal, immutable, read-only, non-Ready, with zero retries. Never retry, reprocess, resubmit, move, replace, delete, re-upload, or transition it to Ready.
-- **External safety:** publishing, provider writes, review replies, messaging, website/listing/menu writes, advertising, external scheduling, customer contact, account connection, pricing changes, and repository-visibility changes remain fail-closed.
-- **Founder boundary:** `ready_for_team_review` is internal evidence only. There is no Momo or founder GO.
-
-Historical build-status narratives remain available in Git history and immutable dated closeout records; they are not current operating authority.
+Historical build-status narratives remain in Git history and immutable dated
+closeouts; they are not current operating authority.

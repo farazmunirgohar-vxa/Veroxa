@@ -1,6 +1,21 @@
+import { isAuthorityCoherenceCandidate } from "./authority-coherence-candidate";
 import { isVer45ForwardCandidate } from "./ver45-forward-candidate";
+import { isPortalSafetyCandidate } from "./portal-safety-candidate";
+import { isBackendIntegrationCandidate } from "./backend-integration-candidate";
+import { isNonceIntegrationCandidate } from "./nonce-integration-candidate";
+import { isIntegratedReleaseCandidate } from "./integrated-release-candidate";
 
-if (isVer45ForwardCandidate()) {
+if (isIntegratedReleaseCandidate()) {
+  await import("./generate-integrated-release-attestation");
+} else if (isNonceIntegrationCandidate()) {
+  await import("./generate-nonce-integration-attestation");
+} else if (isBackendIntegrationCandidate()) {
+  await import("./generate-backend-integration-attestation");
+} else if (isPortalSafetyCandidate()) {
+  await import("./generate-portal-safety-deployment-attestation");
+} else if (isAuthorityCoherenceCandidate()) {
+  await import("./generate-authority-coherence-attestation");
+} else if (isVer45ForwardCandidate()) {
   await import("./generate-ver45-deployment-attestation");
 } else {
   await import("./generate-deployment-attestation");

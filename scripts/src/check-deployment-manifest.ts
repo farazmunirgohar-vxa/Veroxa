@@ -10,6 +10,24 @@ import {
   assertVer45ForwardCandidate,
   isVer45ForwardCandidate,
 } from "./ver45-forward-candidate";
+import { isAuthorityCoherenceCandidate } from "./authority-coherence-candidate";
+import { assertCurrentAuthorityCoherence } from "./authority-coherence";
+import {
+  assertPortalSafetyCandidate,
+  isPortalSafetyCandidate,
+} from "./portal-safety-candidate";
+import {
+  assertBackendIntegrationCandidate,
+  isBackendIntegrationCandidate,
+} from "./backend-integration-candidate";
+import {
+  assertNonceIntegrationCandidate,
+  isNonceIntegrationCandidate,
+} from "./nonce-integration-candidate";
+import {
+  assertIntegratedReleaseCandidate,
+  isIntegratedReleaseCandidate,
+} from "./integrated-release-candidate";
 
 const failures: string[] = [];
 const must = (condition: boolean, message: string): void => {
@@ -21,6 +39,86 @@ must(
   !/^(<<<<<<<|=======|>>>>>>>)/mu.test(raw),
   "Manifest contains merge markers.",
 );
+
+if (isIntegratedReleaseCandidate()) {
+  try {
+    assertIntegratedReleaseCandidate();
+  } catch (error) {
+    failures.push(error instanceof Error ? error.message : String(error));
+  }
+  if (failures.length > 0) {
+    for (const failure of failures) console.error("FAIL:", failure);
+    process.exit(1);
+  }
+  console.log(
+    "PASS: integrated release source is exactly rooted at the nonce checkpoint; the historical manifest remains immutable and this checkout proves no production action.",
+  );
+  process.exit(0);
+}
+
+if (isNonceIntegrationCandidate()) {
+  try {
+    assertNonceIntegrationCandidate();
+  } catch (error) {
+    failures.push(error instanceof Error ? error.message : String(error));
+  }
+  if (failures.length > 0) {
+    for (const failure of failures) console.error("FAIL:", failure);
+    process.exit(1);
+  }
+  console.log(
+    "PASS: nonce integration is exactly rooted at the backend integration checkpoint; historical deployment evidence remains unchanged.",
+  );
+  process.exit(0);
+}
+
+if (isBackendIntegrationCandidate()) {
+  try {
+    assertBackendIntegrationCandidate();
+  } catch (error) {
+    failures.push(error instanceof Error ? error.message : String(error));
+  }
+  if (failures.length > 0) {
+    for (const failure of failures) console.error("FAIL:", failure);
+    process.exit(1);
+  }
+  console.log(
+    "PASS: backend integration is exactly rooted at the authority-plus-portal checkpoint; historical deployment evidence remains unchanged.",
+  );
+  process.exit(0);
+}
+
+if (isPortalSafetyCandidate()) {
+  try {
+    assertPortalSafetyCandidate();
+  } catch (error) {
+    failures.push(error instanceof Error ? error.message : String(error));
+  }
+  if (failures.length > 0) {
+    for (const failure of failures) console.error("FAIL:", failure);
+    process.exit(1);
+  }
+  console.log(
+    "PASS: portal-safety is an exact downstream candidate rooted at authority packet fb39d55a; current authority remains coherent and the historical manifest is unchanged.",
+  );
+  process.exit(0);
+}
+
+if (isAuthorityCoherenceCandidate()) {
+  try {
+    assertCurrentAuthorityCoherence();
+  } catch (error) {
+    failures.push(error instanceof Error ? error.message : String(error));
+  }
+  if (failures.length > 0) {
+    for (const failure of failures) console.error("FAIL:", failure);
+    process.exit(1);
+  }
+  console.log(
+    "PASS: current authority documents and semantic release guards agree on PR #208 source, undeployed PR #207 runtime, the consumed v15 proof, Sites v68 non-parity, and draft non-authorizing PR #209.",
+  );
+  process.exit(0);
+}
 
 if (isVer45ForwardCandidate()) {
   try {

@@ -8,6 +8,21 @@ import {
 
 export const dynamic = "force-dynamic";
 
+const allowedTeamPaths = new Set([
+  "/team/dashboard",
+  "/team/momo",
+  "/team/momo/requests",
+  "/team/audits",
+  "/team/momo/work",
+  "/team/momo/intelligence",
+  "/team/momo/media",
+  "/team/momo/content-ai",
+  "/team/momo/content",
+  "/team/momo/presence",
+  "/team/momo/reports",
+  "/team/momo/readiness",
+]);
+
 export default async function VeroxaRoute({ params }: { params: Promise<{ slug: string[] }> }) {
   const { slug } = await params;
   const initialPath = `/${slug.join("/")}`;
@@ -28,6 +43,7 @@ export default async function VeroxaRoute({ params }: { params: Promise<{ slug: 
   if (!access) redirect(`/login?return_to=${encodeURIComponent(initialPath)}`);
   if (protectedTeam && access.role !== "team") redirect("/client/dashboard");
   if (protectedClient && access.role !== "client") redirect("/team/momo");
+  if (protectedTeam && !allowedTeamPaths.has(initialPath)) redirect("/team/momo");
   let initialMomoReadiness: MomoReadinessTracker | undefined;
   if (access.role === "team") {
     const readinessSource = await import("../momo-readiness-tracker.json");

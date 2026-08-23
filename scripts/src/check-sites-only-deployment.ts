@@ -8,6 +8,7 @@ import {
   repoRoot,
   sha256File,
 } from "./release-manifest";
+import { supabaseSourceMirrorFailures } from "./supabase-source-mirror";
 
 const failures: string[] = [];
 const must = (condition: boolean, message: string): void => {
@@ -15,6 +16,7 @@ const must = (condition: boolean, message: string): void => {
 };
 const manifest = readDeploymentManifest();
 const activeForwardCandidate = hasActiveMediaInspectionForwardCandidate();
+failures.push(...supabaseSourceMirrorFailures());
 try {
   assertReviewedLocalCandidateManifest(manifest);
 } catch (error) {

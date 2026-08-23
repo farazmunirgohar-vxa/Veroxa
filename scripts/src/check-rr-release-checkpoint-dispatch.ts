@@ -3,12 +3,76 @@ import { resolve } from "node:path";
 import {
   repoRoot,
 } from "./release-manifest";
+import { isAuthorityCoherenceCandidate } from "./authority-coherence-candidate";
+import { assertCurrentAuthorityCoherence } from "./authority-coherence";
+import {
+  assertPortalSafetyCandidate,
+  isPortalSafetyCandidate,
+} from "./portal-safety-candidate";
+import {
+  assertBackendIntegrationCandidate,
+  isBackendIntegrationCandidate,
+} from "./backend-integration-candidate";
+import {
+  assertNonceIntegrationCandidate,
+  isNonceIntegrationCandidate,
+} from "./nonce-integration-candidate";
+import {
+  assertIntegratedReleaseCandidate,
+  isIntegratedReleaseCandidate,
+} from "./integrated-release-candidate";
 import {
   assertVer45ForwardCandidate,
   isVer45ForwardCandidate,
 } from "./ver45-forward-candidate";
-
-if (isVer45ForwardCandidate()) {
+if (isIntegratedReleaseCandidate()) {
+  assertIntegratedReleaseCandidate();
+  const raw = readFileSync(
+    resolve(repoRoot, "artifacts/veroxa/docs/RR_RELEASE_CHECKPOINT.json"),
+    "utf8",
+  );
+  if (/^(<<<<<<<|=======|>>>>>>>)/mu.test(raw)) {
+    throw new Error("RR checkpoint contains merge markers");
+  }
+  console.log(
+    "PASS: integrated candidate preserves immutable RR history while current state binds the conditional post-green deployment sequence and unauthorized Auth/proof boundary.",
+  );
+} else if (isNonceIntegrationCandidate()) {
+  assertNonceIntegrationCandidate();
+  const raw = readFileSync(
+    resolve(repoRoot, "artifacts/veroxa/docs/RR_RELEASE_CHECKPOINT.json"),
+    "utf8",
+  );
+  if (/^(<<<<<<<|=======|>>>>>>>)/mu.test(raw)) {
+    throw new Error("RR checkpoint contains merge markers");
+  }
+  console.log(
+    "PASS: nonce integration preserves immutable RR history and remains a non-final checkpoint with no production, Auth cleanup, or proof claim.",
+  );
+} else if (isBackendIntegrationCandidate()) {
+  assertBackendIntegrationCandidate();
+  const rrPath = resolve(
+    repoRoot,
+    "artifacts/veroxa/docs/RR_RELEASE_CHECKPOINT.json",
+  );
+  const raw = readFileSync(rrPath, "utf8");
+  if (/^(<<<<<<<|=======|>>>>>>>)/mu.test(raw)) {
+    throw new Error("RR checkpoint contains merge markers");
+  }
+  console.log(
+    "PASS: backend integration preserves immutable RR history and remains a non-final checkpoint with no production or proof claim.",
+  );
+} else if (isPortalSafetyCandidate()) {
+  assertPortalSafetyCandidate();
+  console.log(
+    "PASS: portal-safety preserves coherent RR authority as immutable source evidence and makes no merge, deployment, migration, proof, or external-action claim.",
+  );
+} else if (isAuthorityCoherenceCandidate()) {
+  assertCurrentAuthorityCoherence();
+  console.log(
+    "PASS: RR authority is coherent and source-only; future merge identity, deployment, migration, Auth cleanup, and proof authority remain unclaimed.",
+  );
+} else if (isVer45ForwardCandidate()) {
   assertVer45ForwardCandidate();
   const rrPath = resolve(
     repoRoot,

@@ -187,9 +187,31 @@ export type MomoClientRequest = {
   details: string;
   priority: "normal" | "urgent";
   status: "open" | "acknowledged" | "in_progress" | "completed" | "cancelled";
+  createdBy: string;
+  createdByRole: "team" | "client";
+  requestCategory: MomoClientRequestReasonCategory | null;
+  subjectType: string | null;
+  subjectId: string | null;
+  context: MomoClientRequestContext;
+  lastMessageAt: string | null;
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
+};
+
+export type MomoClientRequestReasonCategory =
+  | "factual_error"
+  | "seo_improvement"
+  | "missing_evidence"
+  | "outdated_information"
+  | "compliance"
+  | "owner_clarification"
+  | "operational_change";
+
+export type MomoClientRequestContext = {
+  affectedField?: string;
+  affectedPlatform?: string;
+  suggestedCorrection?: string;
 };
 
 export type MomoClientMessage = {
@@ -871,16 +893,64 @@ const requestTypes = new Set<MomoClientRequest["requestType"]>([
 const requestStatuses = new Set<MomoClientRequest["status"]>([
   "open", "acknowledged", "in_progress", "completed", "cancelled",
 ]);
+const requestReasonCategories = new Set<MomoClientRequestReasonCategory>([
+  "factual_error", "seo_improvement", "missing_evidence", "outdated_information",
+  "compliance", "owner_clarification", "operational_change",
+]);
 
-const requestFromRow = (row: Record<string, unknown>): MomoClientRequest | null => {
+const strictRequestRows = (value: unknown, errorCode: string): Record<string, unknown>[] => {
+  if (!Array.isArray(value)
+    || value.some((item) => !item || typeof item !== "object" || Array.isArray(item))) {
+    throw new Error(errorCode);
+  }
+  return value as Record<string, unknown>[];
+};
+
+const singleRequestMutationRow = (value: unknown, errorCode: string): Record<string, unknown> => {
+  const row = Array.isArray(value) ? (value.length === 1 ? value[0] : null) : value;
+  if (!row || typeof row !== "object" || Array.isArray(row)) throw new Error(errorCode);
+  return row as Record<string, unknown>;
+};
+
+const requestContextFromRow = (value: unknown): MomoClientRequestContext | null => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if ((row.affectedField !== undefined && typeof row.affectedField !== "string")
+    || (row.affectedPlatform !== undefined && typeof row.affectedPlatform !== "string")
+    || (row.suggestedCorrection !== undefined && typeof row.suggestedCorrection !== "string")) return null;
+  return {
+    ...(typeof row.affectedField === "string" && row.affectedField.trim()
+      ? { affectedField: row.affectedField.trim() }
+      : {}),
+    ...(typeof row.affectedPlatform === "string" && row.affectedPlatform.trim()
+      ? { affectedPlatform: row.affectedPlatform.trim() }
+      : {}),
+    ...(typeof row.suggestedCorrection === "string" && row.suggestedCorrection.trim()
+      ? { suggestedCorrection: row.suggestedCorrection.trim() }
+      : {}),
+  };
+};
+
+export const parseMomoClientRequestRow = (row: Record<string, unknown>): MomoClientRequest | null => {
   const requestType = row.requestType;
   const priority = row.priority;
   const status = row.status;
+  const requestCategory = row.requestCategory;
+  const context = requestContextFromRow(row.context);
   if (typeof row.id !== "string" || typeof requestType !== "string" || !requestTypes.has(requestType as MomoClientRequest["requestType"])
     || typeof row.title !== "string" || typeof row.details !== "string"
     || (priority !== "normal" && priority !== "urgent")
     || typeof status !== "string" || !requestStatuses.has(status as MomoClientRequest["status"])
-    || typeof row.createdAt !== "string" || typeof row.updatedAt !== "string") return null;
+    || typeof row.createdBy !== "string"
+    || (row.createdByRole !== "team" && row.createdByRole !== "client")
+    || (requestCategory !== null && (typeof requestCategory !== "string"
+      || !requestReasonCategories.has(requestCategory as MomoClientRequestReasonCategory)))
+    || (row.subjectType !== null && typeof row.subjectType !== "string")
+    || (row.subjectId !== null && typeof row.subjectId !== "string")
+    || context === null
+    || (row.lastMessageAt !== null && typeof row.lastMessageAt !== "string")
+    || typeof row.createdAt !== "string" || typeof row.updatedAt !== "string"
+    || (row.completedAt !== null && typeof row.completedAt !== "string")) return null;
   return {
     id: row.id,
     requestType: requestType as MomoClientRequest["requestType"],
@@ -888,10 +958,23 @@ const requestFromRow = (row: Record<string, unknown>): MomoClientRequest | null 
     details: row.details,
     priority,
     status: status as MomoClientRequest["status"],
+    createdBy: row.createdBy,
+    createdByRole: row.createdByRole,
+    requestCategory: requestCategory as MomoClientRequestReasonCategory | null,
+    subjectType: row.subjectType as string | null,
+    subjectId: row.subjectId as string | null,
+    context,
+    lastMessageAt: row.lastMessageAt as string | null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
-    completedAt: typeof row.completedAt === "string" ? row.completedAt : null,
+    completedAt: row.completedAt as string | null,
   };
+};
+
+export const parseMomoClientMessageRow = (row: Record<string, unknown>): MomoClientMessage | null => {
+  if (typeof row.id !== "string" || (row.senderRole !== "team" && row.senderRole !== "client")
+    || typeof row.body !== "string" || typeof row.createdAt !== "string") return null;
+  return { id: row.id, senderRole: row.senderRole, body: row.body, createdAt: row.createdAt };
 };
 
 export async function loadMomoClientRequests(restaurantId: string): Promise<MomoClientRequest[]> {
@@ -901,7 +984,7 @@ export async function loadMomoClientRequests(restaurantId: string): Promise<Momo
     p_limit: 25,
   });
   if (error) throw new Error("requests_unavailable");
-  const result = records(data).map(requestFromRow);
+  const result = strictRequestRows(data, "requests_unavailable").map(parseMomoClientRequestRow);
   if (result.some((item) => !item)) throw new Error("requests_unavailable");
   return result as MomoClientRequest[];
 }
@@ -913,12 +996,9 @@ export async function loadMomoClientMessages(requestId: string): Promise<MomoCli
     p_limit: 50,
   });
   if (error) throw new Error("conversation_unavailable");
-  return records(data).map((row) => ({
-    id: String(row.id || ""),
-    senderRole: row.senderRole === "team" ? "team" as const : "client" as const,
-    body: String(row.body || ""),
-    createdAt: String(row.createdAt || ""),
-  })).filter((row) => row.id && row.body);
+  const result = strictRequestRows(data, "conversation_unavailable").map(parseMomoClientMessageRow);
+  if (result.some((item) => !item)) throw new Error("conversation_unavailable");
+  return result as MomoClientMessage[];
 }
 
 export async function createMomoClientRequest(input: {
@@ -928,8 +1008,8 @@ export async function createMomoClientRequest(input: {
   details: string;
   priority: MomoClientRequest["priority"];
   idempotencyKey: string;
-}): Promise<void> {
-  const { error } = await requiredClient().rpc("veroxa_create_client_request_v1", {
+}): Promise<string> {
+  const { data, error } = await requiredClient().rpc("veroxa_create_client_request_v1", {
     p_restaurant_id: input.restaurantId,
     p_request_type: input.requestType,
     p_title: input.title.trim(),
@@ -938,15 +1018,23 @@ export async function createMomoClientRequest(input: {
     p_idempotency_key: `request:${input.idempotencyKey}`,
   });
   if (error) throw new Error("request_save_failed");
+  const row = singleRequestMutationRow(data, "request_save_failed");
+  if (typeof row.request_id !== "string" || typeof row.status !== "string"
+    || !requestStatuses.has(row.status as MomoClientRequest["status"])
+    || typeof row.created_at !== "string") throw new Error("request_save_failed");
+  return row.request_id;
 }
 
-export async function appendMomoClientMessage(requestId: string, body: string, idempotencyKey: string): Promise<void> {
-  const { error } = await requiredClient().rpc("veroxa_append_request_message_v1", {
+export async function appendMomoClientMessage(requestId: string, body: string, idempotencyKey: string): Promise<string> {
+  const { data, error } = await requiredClient().rpc("veroxa_append_request_message_v1", {
     p_request_id: requestId,
     p_body: body.trim(),
     p_idempotency_key: `message:${idempotencyKey}`,
   });
   if (error) throw new Error("message_save_failed");
+  const row = singleRequestMutationRow(data, "message_save_failed");
+  if (typeof row.message_id !== "string" || typeof row.created_at !== "string") throw new Error("message_save_failed");
+  return row.message_id;
 }
 
 export async function submitMomoClientDecision(input: {
