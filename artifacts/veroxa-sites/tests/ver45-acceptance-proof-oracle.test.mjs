@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const [route, proofCore, migration] = await Promise.all([
+const [route, proofCore, migration, edgeLifecycle] = await Promise.all([
   readFile(new URL(
     "../app/api/media/finalize/route.ts",
     import.meta.url,
@@ -15,9 +15,13 @@ const [route, proofCore, migration] = await Promise.all([
     "../supabase/migrations/20260815191500_veroxa_preintervention_acceptance_v1.sql",
     import.meta.url,
   ), "utf8"),
+  readFile(new URL(
+    "../supabase/functions/momo-content-ai-lifecycle/index.ts",
+    import.meta.url,
+  ), "utf8"),
 ]);
 
-test("the synthetic acceptance proof can preserve 503 only for a commit-stage lifecycle RPC rejection", () => {
+test("the synthetic acceptance proof preserves 503 only for the exact expired-session RPC signal", () => {
   for (const marker of [
     'const ACCEPTANCE_PROOF_PURPOSE = "internal-acceptance-auth-proof-v1"',
     'const ACCEPTANCE_PROOF_USER_ID = "94ebed31-b137-4835-a53e-df4478dc815a"',
@@ -25,7 +29,7 @@ test("the synthetic acceptance proof can preserve 503 only for a commit-stage li
     'diagnostic?.operationStage === "commit_bridge"',
     'diagnostic.bridgeStage === "response_status"',
     'diagnostic.bridgeCode === "momo_content_ai_lifecycle_bridge_rejected"',
-    "diagnostic.upstreamStatus === 409",
+    "diagnostic.upstreamStatus === 410",
     "diagnostic.upstreamAuthError === null",
     '"x-veroxa-acceptance-proof-expired-session-rpc"',
     'expiredSessionRpc ? "observed" : "not_observed"',
@@ -41,11 +45,44 @@ test("the synthetic acceptance proof can preserve 503 only for a commit-stage li
   );
 });
 
-test("generic 503 remains insufficient unless the exact route-side oracle has preserved it", () => {
+test("Edge emits the distinct 410 signal only for the exact fixed synthetic target and exact database expiry", () => {
+  for (const marker of [
+    'const ACCEPTANCE_PROOF_USER_ID = "94ebed31-b137-4835-a53e-df4478dc815a"',
+    '"0b1323dd-6df6-47d3-8c84-bb8614fdf0d8"',
+    '"b30d1aee-7188-43ea-be76-d70ac65e3a22"',
+    '"60e1ff1d-638a-4c1d-b5bc-550fb1798172"',
+    '"restaurants/0b1323dd-6df6-47d3-8c84-bb8614fdf0d8/uploads/2026/08/b30d1aee-7188-43ea-be76-d70ac65e3a22.jpg"',
+    'error?.code === "55000"',
+    'error.message === "media_upload_session_expired"',
+    '"x-veroxa-acceptance-proof-rejection"',
+    '{ error: "lifecycle_rpc_rejected" }',
+    "410",
+    '"media_upload_session_expired"',
+  ]) assert.ok(edgeLifecycle.includes(marker), `missing exact Edge proof marker: ${marker}`);
+
+  const exactBranch = edgeLifecycle.indexOf(
+    "if (error && exactExpiredSessionAcceptanceProof(",
+  );
+  const generic409 = edgeLifecycle.indexOf(
+    'return response({ error: "lifecycle_rpc_rejected" }, 409);',
+    exactBranch,
+  );
+  assert.ok(exactBranch >= 0 && generic409 > exactBranch,
+    "generic lifecycle 409 must remain separate and later than the exact expiry signal");
+  const exactSlice = edgeLifecycle.slice(exactBranch, generic409);
+  assert.match(exactSlice, /410/u);
+  assert.match(exactSlice, /ACCEPTANCE_PROOF_REJECTION_HEADER/u);
+});
+
+test("generic 503 and generic lifecycle 409 remain insufficient for acceptance", () => {
   assert.match(proofCore, /response\.status !== 503/u);
   assert.match(proofCore, /"media_verification_unavailable"/u);
   assert.match(route,
     /const status = response\.status === 503 && !expiredSessionRpc\s*\? 502\s*:\s*response\.status/u,
+  );
+  assert.doesNotMatch(route,
+    /diagnostic\.upstreamStatus === 409/u,
+    "a generic lifecycle 409 must never qualify as the expired-session oracle",
   );
   assert.doesNotMatch(proofCore,
     /bridge_access_required|team_access_required/u,
@@ -92,4 +129,7 @@ test("proof diagnostics remain bounded and never expose credential material", ()
     assert.ok(!diagnosticType.includes(forbidden),
       `diagnostic shape leaks ${forbidden}`);
   }
+  assert.doesNotMatch(edgeLifecycle,
+    /ACCEPTANCE_PROOF_REJECTION_HEADER[^\n]*authorization|ACCEPTANCE_PROOF_REJECTION_HEADER[^\n]*signature/u,
+  );
 });
