@@ -198,7 +198,8 @@ function createRequestHandler(): (request: Request) => Promise<Response> {
             status: String(row.status ?? ""),
             restaurantName: String(restaurant?.name ?? ""),
             restaurantStatus: String(restaurant?.status ?? ""),
-          } satisfies AcceptanceAuthProofMembership));
+          } satisfies AcceptanceAuthProofMembership;
+        });
       },
       async finalize(input) {
         return fetch(`${PRODUCTION_ORIGIN}/api/media/finalize`, {
