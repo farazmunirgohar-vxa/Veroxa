@@ -100,6 +100,19 @@ begin
     raise exception 'ci_ver46_orphan_unrevoked_refresh_token_must_fail_closed';
   end if;
 
+  update auth.refresh_tokens
+  set revoked = null, updated_at = now()
+  where token = 'ci-ver46-orphan-refresh-token';
+
+  select * into strict preflight
+  from public.veroxa_acceptance_auth_session_preflight_v1();
+  if preflight.session_count <> 0
+     or preflight.renewable_session_count <> 0
+     or preflight.unrevoked_refresh_token_count <> 1
+     or preflight.safe_to_mint is distinct from false then
+    raise exception 'ci_ver46_nullable_revocation_state_must_fail_closed';
+  end if;
+
   delete from auth.refresh_tokens
   where token = 'ci-ver46-orphan-refresh-token';
 
