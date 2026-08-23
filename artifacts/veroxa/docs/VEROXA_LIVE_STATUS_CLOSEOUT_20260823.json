@@ -1,25 +1,33 @@
 {
   "schemaVersion": 1,
   "recordKind": "veroxa_live_status_closeout",
-  "observedAt": "2026-08-23T04:34:40Z",
-  "scope": "post_consumed_synthetic_client_proof_safe_failure_and_ver45_repair_candidate",
-  "verdict": "NOT READY — SAFE PROOF FAILURE ISOLATED; VER-45 REPAIR IN REVIEW",
+  "observedAt": "2026-08-23T05:01:50Z",
+  "scope": "post_ver45_exact_reviewed_merge_deployment_pending",
+  "verdict": "NOT READY — VER-45 REPAIR MERGED; DEPLOYMENT AND REPROOF PENDING",
   "github": {
     "repository": "farazmunirgohar-vxa/Veroxa",
-    "mainCommit": "afcbbeacb9fd95acad30fad2a374e5860978710c",
-    "latestMergedPullRequest": 206,
+    "mainCommit": "07ceebd328e3452f9a3a299bf15c7a686e99256a",
+    "latestMergedPullRequest": 207,
     "repairPullRequest": 207,
-    "repairState": "draft",
+    "repairState": "merged",
     "repairBaseCommit": "afcbbeacb9fd95acad30fad2a374e5860978710c",
+    "repairReviewedHead": "5ce50323bbedf191af3722bb24dc94a1ccc8edf6",
+    "repairMergeCommit": "07ceebd328e3452f9a3a299bf15c7a686e99256a",
+    "repairMergeTreeMatchesReviewedHead": true,
     "repairCandidateContainsRuntimeChanges": true,
+    "allFourExactHeadWorkflowsGreen": true,
+    "independentFinalDeltaReviewPassed": true,
+    "unresolvedReviewThreads": 0,
     "historicalReleaseManifestPreserved": true
   },
   "productionBaseline": {
     "sitesVersion": 68,
     "sitesDeploymentId": "appgdep_6a894fe379108191a767de502d56d5bd",
     "contentLifecycleEdgeVersion": 15,
+    "contentLifecycleBundleSha256": "af24ee01a0eb9725f6d3931cf2c4b317ef58f7d9efcdf763682d176484e9c8cd",
     "supabaseMigrationCount": 60,
-    "externalActionLocksClosed": true
+    "externalActionLocksClosed": true,
+    "repairSourceDeployed": false
   },
   "consumedProof": {
     "authorizationConsumed": true,
@@ -37,6 +45,7 @@
     "freshProofAuthorizationAvailable": false
   },
   "preservedAcceptanceState": {
+    "observedAt": "2026-08-23T05:01:50Z",
     "uploadSessionRows": 4,
     "initiatedSessionRows": 1,
     "expiredSessionRows": 3,
@@ -73,7 +82,10 @@
     "parentIssue": "VER-43",
     "relatedIssue": "VER-39",
     "pullRequest": 207,
-    "status": "in_review",
+    "status": "merged_deployment_pending",
+    "reviewedHead": "5ce50323bbedf191af3722bb24dc94a1ccc8edf6",
+    "mergeCommit": "07ceebd328e3452f9a3a299bf15c7a686e99256a",
+    "mergeTreeMatchesReviewedHead": true,
     "changes": [
       "secret_free_hosted_bridge_transition_telemetry",
       "exact_pr206_rooted_forward_candidate_guard",
@@ -85,6 +97,12 @@
       "proof_oracle_regression_binding_expiry_before_later_commit_checks",
       "ver45_specific_ci_attestation_without_rewriting_historical_pr206_manifest"
     ],
+    "deploymentPacket": {
+      "edgeLifecycleIndexBlob": "a736944c26bbdf0d93c6a9ba2cb95039f273f7e1",
+      "edgeLifecycleContractBlob": "ebeda4bef961c023b3f02423ce9453edeeff9951",
+      "edgeKeyTransitionBlob": "9aa5c96ebc184acaa9c7a568157755fead627e79",
+      "rootSitesMirrorsExact": true
+    },
     "expectedContentLifecycleVersionAfterDeployment": 16,
     "freshLiveProofExecuted": false,
     "productionDeploymentExecuted": false,
@@ -100,10 +118,7 @@
     "otherExternalRestaurantActionOccurred": false
   },
   "nextRequiredSequence": [
-    "finish_exact_head_tests_and_ci",
-    "complete_independent_gpt_5_6_sol_final_delta_review",
-    "merge_exact_reviewed_ver45_head_only_after_all_gates_green",
-    "deploy_exact_reviewed_repair_with_no_proof",
+    "deploy_exact_reviewed_ver45_repair_with_no_proof",
     "verify_edge_v16_sites_runtime_source_and_diagnostic_parity",
     "obtain_fresh_explicit_one_shot_founder_authorization",
     "execute_one_short_lived_least_privileged_synthetic_client_reproof",

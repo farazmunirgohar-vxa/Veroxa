@@ -102,13 +102,37 @@ if (!isVer45ForwardCandidate()) {
     "Migration versions contain duplicates.",
   );
 
+  const inReview = current.phase === "r3_hosted_bridge_repair_in_review";
+  const mergedDeploymentPending =
+    current.phase === "r3_hosted_bridge_repair_merged_deployment_pending";
   must(
-    current.production?.github?.observedMainCommit ===
-        "afcbbeacb9fd95acad30fad2a374e5860978710c" &&
-      current.production?.github?.repairPullRequest === 207 &&
-      current.production?.edge?.repairCandidateDeployed === false &&
+    inReview || mergedDeploymentPending,
+    "Migration ledger check requires an allowed VER-45 repair phase.",
+  );
+  if (inReview) {
+    must(
+      current.production?.github?.observedMainCommit ===
+          "afcbbeacb9fd95acad30fad2a374e5860978710c" &&
+        current.production?.github?.repairPullRequest === 207,
+      "Migration ledger check must preserve PR #206 as production while VER-45 is in review.",
+    );
+  }
+  if (mergedDeploymentPending) {
+    must(
+      current.production?.github?.observedMainCommit ===
+          "07ceebd328e3452f9a3a299bf15c7a686e99256a" &&
+        current.production?.github?.latestMergedPullRequest === 207 &&
+        current.production?.github?.repairPullRequestMerged === true &&
+        current.production?.github?.repairMergeTreeMatchesReviewedHead === true &&
+        current.activeCandidate?.requiredGates?.repairSourceMerged === true,
+      "Migration ledger check must bind the exact reviewed PR #207 merge after source merge.",
+    );
+  }
+  must(
+    current.production?.edge?.repairCandidateDeployed === false &&
+      current.activeCandidate?.requiredGates?.repairExactRuntimeDeployed === false &&
       current.productBoundary?.runtimeOrPlatformMutationPerformedAfterConsumedProof === false,
-    "Migration ledger check must preserve PR #206 as production and deny any VER-45 deployment/database mutation claim.",
+    "Migration ledger check must deny any VER-45 production deployment or database mutation claim.",
   );
   must(
     current.acceptanceBlocker?.proofState === "consumed_safe_failure" &&
@@ -127,6 +151,6 @@ if (!isVer45ForwardCandidate()) {
     process.exit(1);
   }
   console.log(
-    "PASS: exact mirrored 60-migration source matches the observed production ledger; VER-45 adds no migration, claims no deployment, and preserves the consumed-proof safety boundary.",
+    "PASS: exact mirrored 60-migration source matches production; VER-45 may advance from reviewed source merge to deployment-pending without inventing a migration, deployment, or proof authority.",
   );
 }

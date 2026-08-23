@@ -46,27 +46,59 @@ if (!isVer45ForwardCandidate()) {
     read("artifacts/veroxa/docs/VEROXA_LIVE_STATUS_CLOSEOUT_20260823.json"),
   ) as Record<string, any>;
 
+  const inReview = current.phase === "r3_hosted_bridge_repair_in_review";
+  const mergedDeploymentPending =
+    current.phase === "r3_hosted_bridge_repair_merged_deployment_pending";
   must(
-    current.phase === "r3_hosted_bridge_repair_in_review",
-    "CURRENT_STATE must identify the VER-45 hosted bridge repair phase.",
+    inReview || mergedDeploymentPending,
+    "CURRENT_STATE must identify an allowed VER-45 hosted bridge repair phase.",
   );
-  must(
-    current.production?.github?.observedMainCommit ===
-        "afcbbeacb9fd95acad30fad2a374e5860978710c" &&
-      current.production?.github?.repairPullRequest === 207 &&
-      current.production?.github?.repairPullRequestDraft === true &&
-      current.production?.github?.runtimeChangedByPullRequest207 === false &&
-      current.production?.github?.requiredWorkflowsGreenForRepair === false,
-    "VER-45 Sites-only guard must preserve PR #206 as production main and PR #207 as an undeployed draft repair.",
-  );
+
+  if (inReview) {
+    must(
+      current.production?.github?.observedMainCommit ===
+          "afcbbeacb9fd95acad30fad2a374e5860978710c" &&
+        current.production?.github?.repairPullRequest === 207 &&
+        current.production?.github?.repairPullRequestDraft === true &&
+        current.production?.github?.runtimeChangedByPullRequest207 === false &&
+        current.production?.github?.requiredWorkflowsGreenForRepair === false,
+      "VER-45 Sites-only guard must preserve PR #206 as production main and PR #207 as an undeployed draft repair.",
+    );
+    must(
+      current.production?.sites?.matchesObservedGitHubMainRuntimeSubtree === true,
+      "VER-45 in-review Sites checkpoint must still match merged PR #206 runtime.",
+    );
+  }
+
+  if (mergedDeploymentPending) {
+    must(
+      current.production?.github?.observedMainCommit ===
+          "07ceebd328e3452f9a3a299bf15c7a686e99256a" &&
+        current.production?.github?.latestMergedPullRequest === 207 &&
+        current.production?.github?.repairPullRequest === 207 &&
+        current.production?.github?.repairPullRequestMerged === true &&
+        current.production?.github?.repairPullRequestDraft === false &&
+        current.production?.github?.repairMergeTreeMatchesReviewedHead === true &&
+        current.production?.github?.requiredWorkflowsGreenForRepair === true,
+      "VER-45 Sites-only guard must bind the exact reviewed PR #207 merge.",
+    );
+    must(
+      current.production?.sites?.matchesObservedGitHubMainRuntimeSubtree === false &&
+        current.production?.edge?.allActiveFunctionBundleSourcesMatchObservedGitHubMain === false &&
+        current.activeCandidate?.requiredGates?.repairSourceMerged === true &&
+        current.activeCandidate?.requiredGates?.repairExactRuntimeDeployed === false &&
+        current.activeCandidate?.requiredGates?.repairRuntimeParityProven === false,
+      "VER-45 Sites-only guard must fail closed on runtime parity until the merged repair is deployed.",
+    );
+  }
+
   must(
     current.production?.sites?.version === 68 &&
       current.production?.sites?.deploymentStatus === "succeeded" &&
       current.production?.sites?.runtimeSubtreeFileCount === 248 &&
       current.production?.sites?.runtimeSubtreeSha256 ===
-        "926e3a10e081e9b5f8924783add85cb022afc75549272352e9e416b53e3b1504" &&
-      current.production?.sites?.matchesObservedGitHubMainRuntimeSubtree === true,
-    "VER-45 Sites-only guard must preserve the exact deployed Sites v68 production checkpoint.",
+        "926e3a10e081e9b5f8924783add85cb022afc75549272352e9e416b53e3b1504",
+    "VER-45 Sites-only guard must preserve the exact deployed Sites v68 production checkpoint until deployment.",
   );
   must(
     current.production?.edge?.contentLifecycleVersion === 15 &&
@@ -88,7 +120,7 @@ if (!isVer45ForwardCandidate()) {
       current.productBoundary?.secondAuthenticationProofPerformed === false &&
       current.productBoundary?.realMomoMediaTouched === false &&
       current.img4257?.authorizedRetriesRemaining === 0,
-    "VER-45 Sites-only guard must preserve no deployment, no second proof, no Momo media, and zero IMG_4257 retries.",
+    "VER-45 Sites-only guard must preserve no production deployment, no second proof, no Momo media, and zero IMG_4257 retries.",
   );
 
   const externalLock = current.externalActionLock as
@@ -106,6 +138,13 @@ if (!isVer45ForwardCandidate()) {
       closeout.ver45Repair?.proofAuthorizationRequiredNow === false,
     "VER-45 closeout must not claim deployment, another live proof, or current proof authorization.",
   );
+  if (mergedDeploymentPending) {
+    must(
+      closeout.ver45Repair?.status === "merged_deployment_pending" &&
+        closeout.ver45Repair?.mergeTreeMatchesReviewedHead === true,
+      "VER-45 closeout must preserve exact reviewed merge status before deployment.",
+    );
+  }
   must(
     closeout.preservedAcceptanceState?.uploadSessionRows === 4 &&
       closeout.preservedAcceptanceState?.registeredSessionRows === 0 &&
@@ -141,6 +180,6 @@ if (!isVer45ForwardCandidate()) {
     process.exit(1);
   }
   console.log(
-    "PASS: Sites remains the sole web target; exact Sites v68 production state is preserved while the PR #206-rooted VER-45 repair stays undeployed, no second proof is authorized, all external-action locks remain closed, and IMG_4257 remains terminal.",
+    "PASS: Sites remains the sole web target; VER-45 preserves the exact v68 production checkpoint, exact reviewed merge state, undeployed repair boundary, external locks, and terminal IMG_4257 policy.",
   );
 }
