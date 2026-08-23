@@ -54,8 +54,10 @@ test("acceptance Auth proof gates session mint on a service-only zero-renewable 
     "exactZeroRenewableSessionPreflight",
     "record.user_id === acceptanceAuthProofTarget.userId",
     "record.user_exists === true",
-    "Number(record.renewable_session_count) === 0",
-    "Number(record.unrevoked_refresh_token_count) === 0",
+    "record.renewable_session_count === 0",
+    "record.unrevoked_refresh_token_count === 0",
+    'typeof record.session_count === "number"',
+    "Number.isSafeInteger(record.session_count)",
     "record.safe_to_mint === true",
     "acceptance_preexisting_session_rejected",
   ]) assert.ok(route.includes(marker), `missing route marker: ${marker}`);
