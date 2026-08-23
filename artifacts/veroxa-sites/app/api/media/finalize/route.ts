@@ -37,6 +37,13 @@ type AcceptanceProofBridgeDiagnostic = {
   upstreamAuthError?: MomoContentAiLifecycleUpstreamAuthErrorCode | null;
 };
 
+type FinalizeActor = {
+  role: "team" | "client";
+  restaurantId: string | null;
+  userId: string;
+  acceptanceProofDiagnostic?: AcceptanceProofBridgeDiagnostic;
+};
+
 function captureAcceptanceProofBridgeFailure(
   diagnostic: AcceptanceProofBridgeDiagnostic | undefined,
   operationStage: "commit_bridge" | "finalize_bridge",
@@ -95,23 +102,15 @@ function withAcceptanceProofBridgeDiagnostic(
   const status = response.status === 503 && !expiredSessionRpc
     ? 502
     : response.status;
-  return new Response(response.body, {
-    status,
-    statusText: response.statusText,
-    headers,
-  });
+  return new Response(response.body, { status, headers });
 }
 
 function dependencies(
   client: SupabaseClient,
-  actor: {
-    role: "team" | "client";
-    restaurantId: string | null;
-    userId: string;
-  },
+  actor: FinalizeActor,
   serverVerifiedAccessToken?: string,
-  acceptanceProofDiagnostic?: AcceptanceProofBridgeDiagnostic,
 ) {
+  const acceptanceProofDiagnostic = actor.acceptanceProofDiagnostic;
   const bridge = () => getMomoContentAiLifecycleBridgeConfig();
   const bridgeOptions = (correlationId: string) =>
     serverVerifiedAccessToken
@@ -122,7 +121,13 @@ function dependencies(
       client,
       supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
     }),
-    async authenticate() { return actor; },
+    async authenticate() {
+      return {
+        role: actor.role,
+        restaurantId: actor.restaurantId,
+        userId: actor.userId,
+      };
+    },
     async download(storagePath: string) {
       const { data, error } = await client.storage.from("restaurant-media")
         .download(storagePath);
@@ -278,10 +283,9 @@ export async function POST(request: Request): Promise<Response> {
       role: context.access.role,
       restaurantId: context.access.restaurantId,
       userId: context.userId,
+      acceptanceProofDiagnostic: diagnostic,
     },
-    resolved.serverVerifiedAccessToken,
-    diagnostic,
-  ))(request);
+    resolved.serverVerifiedAccessToken))(request);
   return diagnosticAuthorized
     ? withAcceptanceProofBridgeDiagnostic(response, diagnostic)
     : response;
