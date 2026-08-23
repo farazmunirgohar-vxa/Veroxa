@@ -10,6 +10,10 @@ import {
   assertVer45ForwardCandidate,
   isVer45ForwardCandidate,
 } from "./ver45-forward-candidate";
+import {
+  assertVer46ForwardCandidate,
+  isVer46ForwardCandidate,
+} from "./ver46-forward-candidate";
 
 const failures: string[] = [];
 const must = (condition: boolean, message: string): void => {
@@ -21,6 +25,22 @@ must(
   !/^(<<<<<<<|=======|>>>>>>>)/mu.test(raw),
   "Manifest contains merge markers.",
 );
+
+if (isVer46ForwardCandidate()) {
+  try {
+    assertVer46ForwardCandidate();
+  } catch (error) {
+    failures.push(error instanceof Error ? error.message : String(error));
+  }
+  if (failures.length > 0) {
+    for (const failure of failures) console.error("FAIL:", failure);
+    process.exit(1);
+  }
+  console.log(
+    "PASS: VER-46 is an exact forward candidate rooted at merged PR #208; historical VER-45/PR #208 release evidence remains unchanged and only the fixed synthetic Auth preflight packet may differ.",
+  );
+  process.exit(0);
+}
 
 if (isVer45ForwardCandidate()) {
   try {
