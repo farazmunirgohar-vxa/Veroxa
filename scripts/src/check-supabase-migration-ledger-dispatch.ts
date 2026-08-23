@@ -1,0 +1,132 @@
+import { readdirSync, statSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { hashTree, repoRoot, sha256File } from "./release-manifest";
+import {
+  assertVer45ForwardCandidate,
+  isVer45ForwardCandidate,
+} from "./ver45-forward-candidate";
+
+if (!isVer45ForwardCandidate()) {
+  await import("./check-supabase-migration-ledger");
+} else {
+  assertVer45ForwardCandidate();
+  const failures: string[] = [];
+  const must = (condition: boolean, message: string): void => {
+    if (!condition) failures.push(message);
+  };
+  const rootDir = resolve(repoRoot, "supabase/migrations");
+  const mirrorDir = resolve(repoRoot, "artifacts/veroxa-sites/supabase/migrations");
+  const names = (directory: string): string[] =>
+    readdirSync(directory)
+      .filter((name) => name.endsWith(".sql") && !name.startsWith("TEMP_"))
+      .sort();
+  const rootNames = names(rootDir);
+  const mirrorNames = names(mirrorDir);
+  const rootTree = hashTree(rootDir, { suffix: ".sql" });
+  const mirrorTree = hashTree(mirrorDir, { suffix: ".sql" });
+  const current = JSON.parse(
+    readFileSync(resolve(repoRoot, "artifacts/veroxa/docs/CURRENT_STATE.json"), "utf8"),
+  ) as Record<string, any>;
+  const closeout = JSON.parse(
+    readFileSync(
+      resolve(repoRoot, "artifacts/veroxa/docs/VEROXA_LIVE_STATUS_CLOSEOUT_20260823.json"),
+      "utf8",
+    ),
+  ) as Record<string, any>;
+  const production = current.production?.supabase as Record<string, any> | undefined;
+  const candidateMigration = current.activeCandidate?.migration as
+    | Record<string, any>
+    | undefined;
+  const pendingMigrations = current.activeCandidate?.pendingMigrations;
+
+  must(
+    rootTree.fileCount === mirrorTree.fileCount &&
+      rootTree.sha256 === mirrorTree.sha256 &&
+      JSON.stringify(rootNames) === JSON.stringify(mirrorNames) &&
+      JSON.stringify(rootTree.files) === JSON.stringify(mirrorTree.files),
+    "VER-45 requires root/Sites migration trees to remain exact mirrors.",
+  );
+  for (const filename of rootNames) {
+    must(
+      sha256File(resolve(rootDir, filename)) ===
+        sha256File(resolve(mirrorDir, filename)),
+      `VER-45 migration bytes differ across root/Sites: ${filename}`,
+    );
+  }
+
+  must(
+    production?.migrationCount === 60 &&
+      production?.migrationTreeSha256 ===
+        "4c91224d731322539bdea70c3c4e802960b0fa4bc154faef19896a5a23794875" &&
+      production?.latestCanonicalMigration ===
+        "20260815191500_veroxa_preintervention_acceptance_v1.sql" &&
+      production?.latestCanonicalMigrationSha256 ===
+        "fe047343b1bab6a5da5222ab78acbd2c87fa7cd0713cd317dbf51dc64404950e",
+    "CURRENT_STATE must preserve the exact observed 60-migration production ledger.",
+  );
+  must(
+    rootTree.fileCount === production?.migrationCount &&
+      rootTree.sha256 === production?.migrationTreeSha256,
+    "Repository migration source does not match the exact observed production migration ledger.",
+  );
+  must(
+    Array.isArray(pendingMigrations) && pendingMigrations.length === 0,
+    "VER-45 must not invent or carry a pending database migration.",
+  );
+  must(
+    candidateMigration?.filename === production?.latestCanonicalMigration &&
+      candidateMigration?.sha256 === production?.latestCanonicalMigrationSha256 &&
+      candidateMigration?.candidateMigrationCount === production?.migrationCount &&
+      candidateMigration?.candidateMigrationTreeSha256 ===
+        production?.migrationTreeSha256 &&
+      candidateMigration?.applied === true,
+    "VER-45 candidate migration evidence must identify the already-applied canonical production migration without claiming a database change.",
+  );
+  const canonicalFilename = String(candidateMigration?.filename ?? "");
+  must(
+    /^[0-9]{14}_[a-z0-9_]+\.sql$/u.test(canonicalFilename) &&
+      rootNames.includes(canonicalFilename),
+    "VER-45 canonical migration filename is not an enumerated repository migration.",
+  );
+  if (rootNames.includes(canonicalFilename)) {
+    const canonicalPath = resolve(rootDir, canonicalFilename);
+    must(
+      statSync(canonicalPath).size === candidateMigration?.byteLength &&
+        sha256File(canonicalPath) === candidateMigration?.sha256,
+      "VER-45 canonical migration identity or bytes drifted.",
+    );
+  }
+  const versions = rootNames.map((filename) => filename.split("_", 1)[0]);
+  must(
+    new Set(versions).size === versions.length,
+    "Migration versions contain duplicates.",
+  );
+
+  must(
+    current.production?.github?.observedMainCommit ===
+        "afcbbeacb9fd95acad30fad2a374e5860978710c" &&
+      current.production?.github?.repairPullRequest === 207 &&
+      current.production?.edge?.repairCandidateDeployed === false &&
+      current.productBoundary?.runtimeOrPlatformMutationPerformedAfterConsumedProof === false,
+    "Migration ledger check must preserve PR #206 as production and deny any VER-45 deployment/database mutation claim.",
+  );
+  must(
+    current.acceptanceBlocker?.proofState === "consumed_safe_failure" &&
+      current.productBoundary?.secondAuthenticationProofPerformed === false &&
+      current.activeCandidate?.freshProofAuthorizationAvailable === false,
+    "Migration ledger check must preserve the consumed one-shot proof and deny a second proof authorization claim.",
+  );
+  must(
+    closeout.ver45Repair?.productionDeploymentExecuted === false &&
+      closeout.ver45Repair?.freshLiveProofExecuted === false,
+    "VER-45 closeout must remain deployment- and proof-free after the consumed safe failure.",
+  );
+
+  if (failures.length > 0) {
+    for (const failure of failures) console.error("FAIL:", failure);
+    process.exit(1);
+  }
+  console.log(
+    "PASS: exact mirrored 60-migration source matches the observed production ledger; VER-45 adds no migration, claims no deployment, and preserves the consumed-proof safety boundary.",
+  );
+}
