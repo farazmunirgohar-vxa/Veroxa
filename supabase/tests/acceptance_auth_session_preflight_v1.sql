@@ -82,6 +82,27 @@ begin
   delete from auth.refresh_tokens where session_id = fixture_session_id;
   delete from auth.sessions where id = fixture_session_id;
 
+  insert into auth.refresh_tokens (
+    instance_id, token, user_id, revoked, created_at, updated_at, session_id
+  ) values (
+    '00000000-0000-0000-0000-000000000000',
+    'ci-ver46-orphan-refresh-token',
+    acceptance_client_id::text,
+    false, now(), now(), null
+  );
+
+  select * into strict preflight
+  from public.veroxa_acceptance_auth_session_preflight_v1();
+  if preflight.session_count <> 0
+     or preflight.renewable_session_count <> 0
+     or preflight.unrevoked_refresh_token_count <> 1
+     or preflight.safe_to_mint is distinct from false then
+    raise exception 'ci_ver46_orphan_unrevoked_refresh_token_must_fail_closed';
+  end if;
+
+  delete from auth.refresh_tokens
+  where token = 'ci-ver46-orphan-refresh-token';
+
   select * into strict preflight
   from public.veroxa_acceptance_auth_session_preflight_v1();
   if preflight.session_count <> 0
