@@ -9,7 +9,6 @@ const VER45_REQUIRED_PATHS = [
   "artifacts/veroxa-sites/supabase/functions/_shared/bridge-public-key-transition.ts",
   "artifacts/veroxa-sites/supabase/functions/momo-content-ai-lifecycle/index.ts",
   "artifacts/veroxa-sites/tests/momo-bridge-key-isolation.test.mjs",
-  "artifacts/veroxa-sites/tests/momo-content-ai-lifecycle-bridge.test.mjs",
   "supabase/functions/_shared/bridge-public-key-transition.ts",
   "supabase/functions/momo-content-ai-lifecycle/index.ts",
 ] as const;
