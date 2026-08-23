@@ -6,8 +6,10 @@ const VER45_BASE_COMMIT = "afcbbeacb9fd95acad30fad2a374e5860978710c";
 
 const VER45_REQUIRED_PATHS = [
   "artifacts/veroxa-sites/supabase/functions/_shared/bridge-public-key-transition.ts",
+  "artifacts/veroxa-sites/supabase/functions/momo-content-ai-lifecycle/index.ts",
   "artifacts/veroxa-sites/tests/momo-bridge-key-isolation.test.mjs",
   "supabase/functions/_shared/bridge-public-key-transition.ts",
+  "supabase/functions/momo-content-ai-lifecycle/index.ts",
 ] as const;
 
 const VER45_ALLOWED_PATHS = [
@@ -135,7 +137,7 @@ export function assertVer45ForwardCandidate(): void {
   }
   if (missingRequired.length > 0) {
     throw new Error(
-      `VER-45 forward candidate is missing required bridge-observability paths: ${missingRequired.join(",")}`,
+      `VER-45 forward candidate is missing required bridge-observability/proof-oracle paths: ${missingRequired.join(",")}`,
     );
   }
   const releaseManifestChanged = changed.includes("scripts/src/release-manifest.ts");
