@@ -20,6 +20,13 @@ const CONNECTOR_PROJECTION_BASE_COMMIT =
   "4e724606eb96cbf7b5ad338d8c23383a493dbca4";
 const CONNECTOR_PROJECTION_PATH_LIST_SHA256 =
   "379b9dc462c476c2c0852bffaca70de9d20c0109b9470b8f676de40d5d76832e";
+const CONNECTOR_PROJECTION_REVIEW_HEAD_COMMIT =
+  "dc370dd78477390eca9c6dc03852617667e3ae1c";
+const CONNECTOR_PROJECTION_MERGE_COMMIT =
+  "43eff38129a9fe97e7020f3ff819fd8b088831b0";
+const POST_MERGE_GUARD_FIX_HEAD_REF = "fix/main-push-release-guard-20260823";
+const POST_MERGE_GUARD_FIX_PATH_LIST_SHA256 =
+  "b7e70be9cddef7400e9bdff6ad733525fa0365e65821ed44fff99477e69d13fc";
 const AUTH_PREFLIGHT_MIGRATION =
   "20260823065000_acceptance_auth_session_preflight_v1.sql";
 const ACTOR_RIGHTS_MIGRATION =
@@ -137,6 +144,17 @@ const CONNECTOR_PROJECTION_REQUIRED_PATHS = [
   "supabase/tests/veroxa_preintervention_acceptance_v1.sql",
 ] as const;
 
+const POST_MERGE_GUARD_FIX_REQUIRED_PATHS = [
+  "scripts/src/check-chatgpt-sites-migration-source-truth-dispatch.ts",
+  "scripts/src/check-deployment-manifest.ts",
+  "scripts/src/check-release-workflow-policy.ts",
+  "scripts/src/check-rr-release-checkpoint-dispatch.ts",
+  "scripts/src/check-sites-only-deployment-dispatch.ts",
+  "scripts/src/check-supabase-migration-ledger-dispatch.ts",
+  "scripts/src/generate-integrated-release-attestation.ts",
+  "scripts/src/integrated-release-candidate.ts",
+] as const;
+
 function gitOutput(args: string[]): string {
   return execFileSync("git", args, {
     cwd: REPO_ROOT,
@@ -162,7 +180,27 @@ function gitPathList(args: string[]): string[] {
 export type IntegratedReleaseCandidateRoute =
   | "local_two_parent_integration_merge"
   | "main_pinned_connector_projection"
-  | "github_pull_request_synthetic_merge";
+  | "github_pull_request_synthetic_merge"
+  | "github_main_exact_reviewed_merge"
+  | "post_merge_guard_fix_projection"
+  | "post_merge_guard_fix_pull_request_merge"
+  | "post_merge_guard_fix_main_merge";
+
+export type IntegratedReleaseGithubContext = {
+  eventName: string;
+  ref: string;
+  sha: string;
+  baseRef: string;
+  headRef: string;
+};
+
+export type IntegratedReleaseMergeFacts = {
+  head: string;
+  parentCommits: string[];
+  reviewHeadParentCommits: string[];
+  headTree: string;
+  reviewHeadTree: string;
+};
 
 type CandidateShape = {
   route: IntegratedReleaseCandidateRoute;
@@ -171,6 +209,10 @@ type CandidateShape = {
   reviewHeadCommit: string;
   reviewHeadParentCommits: string[];
   requiredPaths: readonly string[];
+  pathListContract?: {
+    count: number;
+    sha256: string;
+  };
 };
 
 function commitParents(head: string): string[] {
@@ -185,13 +227,107 @@ function commitParents(head: string): string[] {
   return commitAndParents.slice(1);
 }
 
-function hasExactHostedPullRequestContext(): boolean {
+function githubContext(): IntegratedReleaseGithubContext {
+  return {
+    eventName: process.env.GITHUB_EVENT_NAME || "",
+    ref: process.env.GITHUB_REF || "",
+    sha: (process.env.GITHUB_SHA || "").toLowerCase(),
+    baseRef: process.env.GITHUB_BASE_REF || "",
+    headRef: process.env.GITHUB_HEAD_REF || "",
+  };
+}
+
+function hasExactHostedPullRequestContext(
+  head: string,
+  context: IntegratedReleaseGithubContext,
+): boolean {
   return (
-    process.env.GITHUB_EVENT_NAME === "pull_request" &&
-    process.env.GITHUB_BASE_REF === "main" &&
-    process.env.GITHUB_HEAD_REF ===
-      "release/integrated-candidate-20260823"
+    context.eventName === "pull_request" &&
+    context.baseRef === "main" &&
+    context.headRef === "release/integrated-candidate-20260823" &&
+    context.sha === head
   );
+}
+
+function hasExactPostMergeGuardFixPullRequestContext(
+  head: string,
+  context: IntegratedReleaseGithubContext,
+): boolean {
+  return (
+    context.eventName === "pull_request" &&
+    context.baseRef === "main" &&
+    context.headRef === POST_MERGE_GUARD_FIX_HEAD_REF &&
+    context.sha === head
+  );
+}
+
+function hasExactMainBranchContext(
+  head: string,
+  context: IntegratedReleaseGithubContext,
+): boolean {
+  return (
+    (context.eventName === "push" ||
+      context.eventName === "workflow_dispatch") &&
+    context.ref === "refs/heads/main" &&
+    context.sha === head
+  );
+}
+
+function hasLocalCheckoutContext(
+  context: IntegratedReleaseGithubContext,
+): boolean {
+  return (
+    context.eventName === "" &&
+    context.ref === "" &&
+    context.sha === "" &&
+    context.baseRef === "" &&
+    context.headRef === ""
+  );
+}
+
+export function classifyIntegratedReleaseMergeContext(
+  facts: IntegratedReleaseMergeFacts,
+  context: IntegratedReleaseGithubContext,
+): IntegratedReleaseCandidateRoute | null {
+  const reviewHeadCommit = facts.parentCommits[1] || "";
+  const treeIdentical = facts.headTree === facts.reviewHeadTree;
+
+  if (
+    facts.parentCommits.length === 2 &&
+    facts.parentCommits[0] === CONNECTOR_PROJECTION_BASE_COMMIT &&
+    reviewHeadCommit === CONNECTOR_PROJECTION_REVIEW_HEAD_COMMIT &&
+    facts.reviewHeadParentCommits.length === 1 &&
+    facts.reviewHeadParentCommits[0] === CONNECTOR_PROJECTION_BASE_COMMIT &&
+    treeIdentical
+  ) {
+    if (hasExactHostedPullRequestContext(facts.head, context)) {
+      return "github_pull_request_synthetic_merge";
+    }
+    if (
+      facts.head === CONNECTOR_PROJECTION_MERGE_COMMIT &&
+      hasExactMainBranchContext(facts.head, context)
+    ) {
+      return "github_main_exact_reviewed_merge";
+    }
+    return null;
+  }
+
+  if (
+    facts.parentCommits.length === 2 &&
+    facts.parentCommits[0] === CONNECTOR_PROJECTION_MERGE_COMMIT &&
+    facts.reviewHeadParentCommits.length === 1 &&
+    facts.reviewHeadParentCommits[0] === CONNECTOR_PROJECTION_MERGE_COMMIT &&
+    treeIdentical
+  ) {
+    if (hasExactPostMergeGuardFixPullRequestContext(facts.head, context)) {
+      return "post_merge_guard_fix_pull_request_merge";
+    }
+    if (hasExactMainBranchContext(facts.head, context)) {
+      return "post_merge_guard_fix_main_merge";
+    }
+  }
+
+  return null;
 }
 
 function candidateShape(head: string): CandidateShape | null {
@@ -223,6 +359,24 @@ function candidateShape(head: string): CandidateShape | null {
   }
 
   const parents = commitParents(head);
+  const context = githubContext();
+  if (
+    head === CONNECTOR_PROJECTION_MERGE_COMMIT &&
+    hasLocalCheckoutContext(context)
+  ) {
+    return {
+      route: "post_merge_guard_fix_projection",
+      diffBaseCommit: CONNECTOR_PROJECTION_MERGE_COMMIT,
+      parentCommits: [CONNECTOR_PROJECTION_MERGE_COMMIT],
+      reviewHeadCommit: head,
+      reviewHeadParentCommits: [CONNECTOR_PROJECTION_MERGE_COMMIT],
+      requiredPaths: POST_MERGE_GUARD_FIX_REQUIRED_PATHS,
+      pathListContract: {
+        count: POST_MERGE_GUARD_FIX_REQUIRED_PATHS.length,
+        sha256: POST_MERGE_GUARD_FIX_PATH_LIST_SHA256,
+      },
+    };
+  }
   if (
     parents.length === 2 &&
     parents[0] === INTEGRATED_RELEASE_BASE_COMMIT &&
@@ -239,7 +393,8 @@ function candidateShape(head: string): CandidateShape | null {
   }
   if (
     parents.length === 1 &&
-    parents[0] === CONNECTOR_PROJECTION_BASE_COMMIT
+    parents[0] === CONNECTOR_PROJECTION_BASE_COMMIT &&
+    hasLocalCheckoutContext(context)
   ) {
     return {
       route: "main_pinned_connector_projection",
@@ -248,30 +403,64 @@ function candidateShape(head: string): CandidateShape | null {
       reviewHeadCommit: head,
       reviewHeadParentCommits: parents,
       requiredPaths: CONNECTOR_PROJECTION_REQUIRED_PATHS,
+      pathListContract: {
+        count: CONNECTOR_PROJECTION_REQUIRED_PATHS.length,
+        sha256: CONNECTOR_PROJECTION_PATH_LIST_SHA256,
+      },
     };
   }
   if (
-    parents.length === 2 &&
-    parents[0] === CONNECTOR_PROJECTION_BASE_COMMIT &&
-    hasExactHostedPullRequestContext()
+    parents.length === 1 &&
+    parents[0] === CONNECTOR_PROJECTION_MERGE_COMMIT &&
+    hasLocalCheckoutContext(context)
   ) {
-    const reviewHeadCommit = parents[1] ?? "";
-    const reviewHeadParentCommits = commitParents(reviewHeadCommit);
-    if (
-      reviewHeadParentCommits.length !== 1 ||
-      reviewHeadParentCommits[0] !== CONNECTOR_PROJECTION_BASE_COMMIT ||
-      gitOutput(["rev-parse", `${head}^{tree}`]) !==
-        gitOutput(["rev-parse", `${reviewHeadCommit}^{tree}`])
-    ) {
-      return null;
-    }
     return {
-      route: "github_pull_request_synthetic_merge",
-      diffBaseCommit: CONNECTOR_PROJECTION_BASE_COMMIT,
+      route: "post_merge_guard_fix_projection",
+      diffBaseCommit: CONNECTOR_PROJECTION_MERGE_COMMIT,
+      parentCommits: parents,
+      reviewHeadCommit: head,
+      reviewHeadParentCommits: parents,
+      requiredPaths: POST_MERGE_GUARD_FIX_REQUIRED_PATHS,
+      pathListContract: {
+        count: POST_MERGE_GUARD_FIX_REQUIRED_PATHS.length,
+        sha256: POST_MERGE_GUARD_FIX_PATH_LIST_SHA256,
+      },
+    };
+  }
+  if (parents.length === 2) {
+    const reviewHeadCommit = parents[1] || "";
+    const reviewHeadParentCommits = commitParents(reviewHeadCommit);
+    const route = classifyIntegratedReleaseMergeContext(
+      {
+        head,
+        parentCommits: parents,
+        reviewHeadParentCommits,
+        headTree: gitOutput(["rev-parse", `${head}^{tree}`]),
+        reviewHeadTree: gitOutput(["rev-parse", `${reviewHeadCommit}^{tree}`]),
+      },
+      context,
+    );
+    if (!route) return null;
+    const postMergeGuardFix = route.startsWith("post_merge_guard_fix_");
+    return {
+      route,
+      diffBaseCommit: postMergeGuardFix
+        ? CONNECTOR_PROJECTION_MERGE_COMMIT
+        : CONNECTOR_PROJECTION_BASE_COMMIT,
       parentCommits: parents,
       reviewHeadCommit,
       reviewHeadParentCommits,
-      requiredPaths: CONNECTOR_PROJECTION_REQUIRED_PATHS,
+      requiredPaths: postMergeGuardFix
+        ? POST_MERGE_GUARD_FIX_REQUIRED_PATHS
+        : CONNECTOR_PROJECTION_REQUIRED_PATHS,
+      pathListContract: {
+        count: postMergeGuardFix
+          ? POST_MERGE_GUARD_FIX_REQUIRED_PATHS.length
+          : CONNECTOR_PROJECTION_REQUIRED_PATHS.length,
+        sha256: postMergeGuardFix
+          ? POST_MERGE_GUARD_FIX_PATH_LIST_SHA256
+          : CONNECTOR_PROJECTION_PATH_LIST_SHA256,
+      },
     };
   }
   return null;
@@ -359,41 +548,49 @@ function sha256PathList(paths: readonly string[]): string {
   return hash.digest("hex");
 }
 
+export function matchesExactChangedPathContract(
+  changed: readonly string[],
+  forbidden: readonly string[],
+  requiredPaths: readonly string[],
+  expectedSha256: string,
+): boolean {
+  return (
+    forbidden.length === 0 &&
+    changed.length === requiredPaths.length &&
+    requiredPaths.every((path) => changed.includes(path)) &&
+    changed.every((path) => requiredPaths.includes(path)) &&
+    sha256PathList([...changed].sort()) === expectedSha256
+  );
+}
+
+export function looksLikeIntegratedReleaseLineage(
+  head: string,
+  parentCommits: readonly string[],
+): boolean {
+  return (
+    head === INTEGRATED_RELEASE_BASE_COMMIT ||
+    head === CONNECTOR_PROJECTION_MERGE_COMMIT ||
+    parentCommits[0] === INTEGRATED_RELEASE_BASE_COMMIT ||
+    parentCommits[0] === CONNECTOR_PROJECTION_BASE_COMMIT ||
+    parentCommits[0] === CONNECTOR_PROJECTION_MERGE_COMMIT
+  );
+}
+
+export function isIntegratedReleaseSourceOnlyPostMergeRoute(
+  route: IntegratedReleaseCandidateRoute,
+): boolean {
+  return (
+    route === "github_main_exact_reviewed_merge" ||
+    route.startsWith("post_merge_guard_fix_")
+  );
+}
+
 export function isIntegratedReleaseCandidate(): boolean {
   try {
     const head = gitOutput(["rev-parse", "HEAD"]);
+    if (candidateShape(head) !== null) return true;
     const parents = commitParents(head);
-    if (hasExactHostedPullRequestContext()) return true;
-    if (head === INTEGRATED_RELEASE_BASE_COMMIT) {
-      return (
-        gitOutput(["rev-parse", "-q", "--verify", "MERGE_HEAD"]) ===
-        INTEGRATED_RELEASE_MIRROR_COMMIT
-      );
-    }
-    if (
-      parents.length === 2 &&
-      parents[0] === INTEGRATED_RELEASE_BASE_COMMIT &&
-      parents[1] === INTEGRATED_RELEASE_MIRROR_COMMIT
-    ) {
-      return true;
-    }
-    if (
-      parents.length === 1 &&
-      parents[0] === CONNECTOR_PROJECTION_BASE_COMMIT
-    ) {
-      return true;
-    }
-    if (
-      parents.length === 2 &&
-      parents[0] === CONNECTOR_PROJECTION_BASE_COMMIT
-    ) {
-      const reviewHeadParents = commitParents(parents[1] ?? "");
-      return (
-        reviewHeadParents.length === 1 &&
-        reviewHeadParents[0] === CONNECTOR_PROJECTION_BASE_COMMIT
-      );
-    }
-    return false;
+    return looksLikeIntegratedReleaseLineage(head, parents);
   } catch {
     return false;
   }
@@ -403,7 +600,7 @@ export function assertIntegratedReleaseCandidate(): void {
   const context = candidateContext();
   if (!context) {
     throw new Error(
-      "Integrated release candidate is neither the exact local two-parent merge, the exact main-pinned connector projection, nor its exact hosted pull-request synthetic merge",
+      "Integrated release lineage does not match an exact local projection, hosted pull-request merge, reviewed main merge, or workflow-dispatch main context",
     );
   }
   const allowed = new Set<string>(context.requiredPaths);
@@ -429,23 +626,29 @@ export function assertIntegratedReleaseCandidate(): void {
         missing.join(","),
     );
   }
+  const pathListContract = candidateShape(context.head)?.pathListContract;
   if (
-    context.route !== "local_two_parent_integration_merge" &&
-    (context.changed.length !== 66 ||
-      sha256PathList(context.changed) !==
-        CONNECTOR_PROJECTION_PATH_LIST_SHA256)
+    pathListContract &&
+    (context.changed.length !== pathListContract.count ||
+      !matchesExactChangedPathContract(
+        context.changed,
+        context.forbidden,
+        context.requiredPaths,
+        pathListContract.sha256,
+      ))
   ) {
     throw new Error(
-      "Connector projection does not match the exact 66-path main-pinned contract",
+      "Integrated release route does not match its exact changed-path contract",
     );
   }
 
-  assertIntegratedReleaseAuthorityCoherence();
+  if (!isIntegratedReleaseSourceOnlyPostMergeRoute(context.route)) {
+    assertIntegratedReleaseAuthorityCoherence();
+  }
   const mirrorFailures = supabaseSourceMirrorFailures();
   if (mirrorFailures.length > 0) {
     throw new Error(
-      "Integrated root/Sites Edge mirror failure: " +
-        mirrorFailures.join("; "),
+      "Integrated root/Sites Edge mirror failure: " + mirrorFailures.join("; "),
     );
   }
 
@@ -457,19 +660,15 @@ export function assertIntegratedReleaseCandidate(): void {
   const sitesFunctionsTree = hashTree(
     resolve(repoRoot, "artifacts/veroxa-sites/supabase/functions"),
   );
-  const rootMigrationTree = hashTree(
-    resolve(repoRoot, "supabase/migrations"),
-    { suffix: ".sql" },
-  );
+  const rootMigrationTree = hashTree(resolve(repoRoot, "supabase/migrations"), {
+    suffix: ".sql",
+  });
   const sitesMigrationTree = hashTree(
     resolve(repoRoot, "artifacts/veroxa-sites/supabase/migrations"),
     { suffix: ".sql" },
   );
 
-  if (
-    sitesTree.fileCount !== 257 ||
-    sitesTree.sha256 !== SITES_TREE_SHA256
-  ) {
+  if (sitesTree.fileCount !== 257 || sitesTree.sha256 !== SITES_TREE_SHA256) {
     throw new Error(
       "Integrated Sites source no longer matches the exact 257-file candidate",
     );
@@ -556,7 +755,8 @@ export function assertIntegratedReleaseCandidate(): void {
       source.toLowerCase().includes("copilot")
     ) {
       throw new Error(
-        doc + " must not route final review through unavailable Copilot credits",
+        doc +
+          " must not route final review through unavailable Copilot credits",
       );
     }
   }
@@ -623,23 +823,27 @@ export function integratedReleaseCandidateBinding(): {
 }
 
 export const integratedReleaseBaseCommit = INTEGRATED_RELEASE_BASE_COMMIT;
-export const integratedReleaseMirrorCommit =
-  INTEGRATED_RELEASE_MIRROR_COMMIT;
-export const integratedReleaseAllowedPaths =
-  LOCAL_INTEGRATION_REQUIRED_PATHS;
+export const integratedReleaseMirrorCommit = INTEGRATED_RELEASE_MIRROR_COMMIT;
+export const integratedReleaseAllowedPaths = LOCAL_INTEGRATION_REQUIRED_PATHS;
 export const integratedReleaseConnectorProjectionBaseCommit =
   CONNECTOR_PROJECTION_BASE_COMMIT;
 export const integratedReleaseConnectorProjectionAllowedPaths =
   CONNECTOR_PROJECTION_REQUIRED_PATHS;
 export const integratedReleaseConnectorProjectionPathListSha256 =
   CONNECTOR_PROJECTION_PATH_LIST_SHA256;
-export const integratedReleaseAuthPreflightMigration =
-  AUTH_PREFLIGHT_MIGRATION;
+export const integratedReleaseConnectorProjectionReviewHeadCommit =
+  CONNECTOR_PROJECTION_REVIEW_HEAD_COMMIT;
+export const integratedReleaseConnectorProjectionMergeCommit =
+  CONNECTOR_PROJECTION_MERGE_COMMIT;
+export const integratedReleasePostMergeGuardFixAllowedPaths =
+  POST_MERGE_GUARD_FIX_REQUIRED_PATHS;
+export const integratedReleasePostMergeGuardFixPathListSha256 =
+  POST_MERGE_GUARD_FIX_PATH_LIST_SHA256;
+export const integratedReleaseAuthPreflightMigration = AUTH_PREFLIGHT_MIGRATION;
 export const integratedReleaseActorRightsMigration = ACTOR_RIGHTS_MIGRATION;
 export const integratedReleaseNonceLeaseMigration = NONCE_LEASE_MIGRATION;
 export const integratedReleaseSitesTreeSha256 = SITES_TREE_SHA256;
 export const integratedReleaseMigrationTreeSha256 = MIGRATION_TREE_SHA256;
 export const integratedReleaseEdgeFunctionTreeSha256 =
   EDGE_FUNCTION_TREE_SHA256;
-export const integratedReleaseImmutableTrackerSha256 =
-  IMMUTABLE_TRACKER_SHA256;
+export const integratedReleaseImmutableTrackerSha256 = IMMUTABLE_TRACKER_SHA256;

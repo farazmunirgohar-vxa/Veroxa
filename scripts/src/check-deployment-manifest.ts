@@ -26,6 +26,8 @@ import {
 } from "./nonce-integration-candidate";
 import {
   assertIntegratedReleaseCandidate,
+  integratedReleaseCandidateBinding,
+  isIntegratedReleaseSourceOnlyPostMergeRoute,
   isIntegratedReleaseCandidate,
 } from "./integrated-release-candidate";
 
@@ -41,8 +43,12 @@ must(
 );
 
 if (isIntegratedReleaseCandidate()) {
+  let sourceOnlyPostMergeRoute = false;
   try {
     assertIntegratedReleaseCandidate();
+    sourceOnlyPostMergeRoute = isIntegratedReleaseSourceOnlyPostMergeRoute(
+      integratedReleaseCandidateBinding().route,
+    );
   } catch (error) {
     failures.push(error instanceof Error ? error.message : String(error));
   }
@@ -51,7 +57,9 @@ if (isIntegratedReleaseCandidate()) {
     process.exit(1);
   }
   console.log(
-    "PASS: integrated release source is exactly rooted at the nonce checkpoint; the historical manifest remains immutable and this checkout proves no production action.",
+    sourceOnlyPostMergeRoute
+      ? "PASS: exact route-bound source topology is verified and the historical deployment manifest is preserved without making a live-state claim."
+      : "PASS: integrated release source is exactly rooted at the nonce checkpoint; the historical manifest remains immutable and this checkout proves no production action.",
   );
   process.exit(0);
 }
@@ -147,7 +155,8 @@ try {
 const currentLiveStatus = currentLiveStatusReconciliationEvidence();
 if (currentLiveStatus) {
   must(
-    currentLiveStatus.phase === "r3_release_converged_authenticated_proof_pending" &&
+    currentLiveStatus.phase ===
+      "r3_release_converged_authenticated_proof_pending" &&
       currentLiveStatus.source.root === "artifacts/veroxa-sites" &&
       currentLiveStatus.source.fileCount === 248 &&
       currentLiveStatus.source.treeSha256 ===
