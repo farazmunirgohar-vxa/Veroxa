@@ -5,8 +5,65 @@ import {
   assertVer45ForwardCandidate,
   isVer45ForwardCandidate,
 } from "./ver45-forward-candidate";
+import {
+  assertVer46ForwardCandidate,
+  isVer46ForwardCandidate,
+} from "./ver46-forward-candidate";
 
-if (!isVer45ForwardCandidate()) {
+if (isVer46ForwardCandidate()) {
+  assertVer46ForwardCandidate();
+  const current = JSON.parse(
+    readFileSync(resolve(repoRoot, "artifacts/veroxa/docs/CURRENT_STATE.json"), "utf8"),
+  ) as Record<string, any>;
+  const closeout = JSON.parse(
+    readFileSync(
+      resolve(repoRoot, "artifacts/veroxa/docs/VEROXA_LIVE_STATUS_CLOSEOUT_20260823.json"),
+      "utf8",
+    ),
+  ) as Record<string, any>;
+  const failures: string[] = [];
+  const must = (condition: boolean, message: string): void => {
+    if (!condition) failures.push(message);
+  };
+  must(
+    current.phase === "r3_hosted_bridge_repair_merged_deployment_pending",
+    "VER-46 must preserve the merged/undeployed VER-45 source-of-truth phase.",
+  );
+  must(
+    current.acceptanceBlocker?.proofState === "consumed_safe_failure" &&
+      current.acceptanceBlocker?.lastProofTemporarySessionRevoked === true &&
+      current.acceptanceBlocker?.lastProofIntendedExpiredSessionRpcRejectionProven === false &&
+      current.activeCandidate?.freshProofAuthorizationAvailable === false,
+    "VER-46 must preserve the consumed proof boundary and deny fresh proof authority.",
+  );
+  must(
+    current.production?.sites?.version === 68 &&
+      current.production?.edge?.contentLifecycleVersion === 15 &&
+      current.production?.edge?.repairCandidateDeployed === false &&
+      current.productBoundary?.runtimeOrPlatformMutationPerformedAfterConsumedProof === false &&
+      current.productBoundary?.secondAuthenticationProofPerformed === false,
+    "VER-46 source truth must preserve the undeployed production runtime and no-second-proof boundary.",
+  );
+  must(
+    closeout.ver45Repair?.productionDeploymentExecuted === false &&
+      closeout.ver45Repair?.freshLiveProofExecuted === false &&
+      closeout.verdict?.startsWith("NOT READY") === true,
+    "VER-46 must preserve VER-45 closeout as deployment-free, proof-free, and NOT READY.",
+  );
+  const externalLock = current.externalActionLock as Record<string, unknown> | undefined;
+  must(
+    externalLock !== undefined && Object.values(externalLock).every((value) => value === false) &&
+      current.img4257?.authorizedRetriesRemaining === 0,
+    "VER-46 must preserve every external-action lock and terminal IMG_4257 state.",
+  );
+  if (failures.length > 0) {
+    for (const failure of failures) console.error("FAIL:", failure);
+    process.exit(1);
+  }
+  console.log(
+    "PASS: VER-46 preserves current production/source truth while adding only a pending service-only Auth-session preflight; no cleanup, deployment, proof, or Momo GO is claimed.",
+  );
+} else if (!isVer45ForwardCandidate()) {
   await import("./check-chatgpt-sites-migration-source-truth");
 } else {
   assertVer45ForwardCandidate();
