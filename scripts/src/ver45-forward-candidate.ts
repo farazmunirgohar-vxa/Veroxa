@@ -24,6 +24,7 @@ const VER45_ALLOWED_PATHS = [
   "scripts/src/check-chatgpt-sites-migration-source-truth-dispatch.ts",
   "scripts/src/check-deployment-manifest.ts",
   "scripts/src/check-rr-release-checkpoint-dispatch.ts",
+  "scripts/src/check-sites-only-deployment-dispatch.ts",
   "scripts/src/generate-deployment-attestation-dispatch.ts",
   "scripts/src/generate-ver45-deployment-attestation.ts",
   "scripts/src/ver45-forward-candidate.ts",
