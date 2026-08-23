@@ -66,8 +66,8 @@ export type MomoContentAiLifecycleBridgeTelemetry = {
   retryable: boolean;
   httpStatus: number | null;
   upstreamAuthError: MomoContentAiLifecycleUpstreamAuthErrorCode | null;
-  upstreamAcceptanceProofRejection:
-    MomoContentAiLifecycleAcceptanceProofRejection | null;
+  upstreamAcceptanceProofRejection?:
+    MomoContentAiLifecycleAcceptanceProofRejection;
 };
 
 export class MomoContentAiLifecycleBridgeError extends Error {
@@ -91,7 +91,7 @@ export class MomoContentAiLifecycleBridgeError extends Error {
     this.httpStatus = input.httpStatus;
     this.upstreamAuthError = input.upstreamAuthError;
     this.upstreamAcceptanceProofRejection =
-      input.upstreamAcceptanceProofRejection;
+      input.upstreamAcceptanceProofRejection ?? null;
   }
 }
 
@@ -219,9 +219,11 @@ export function momoContentAiLifecycleBridgeFailure(input: {
     retryable: input.retryable === true,
     httpStatus: input.httpStatus ?? null,
     upstreamAuthError: input.upstreamAuthError ?? null,
-    upstreamAcceptanceProofRejection:
-      input.upstreamAcceptanceProofRejection ?? null,
   };
+  if (input.upstreamAcceptanceProofRejection) {
+    event.upstreamAcceptanceProofRejection =
+      input.upstreamAcceptanceProofRejection;
+  }
   (input.telemetry ?? defaultTelemetry)(event);
   return new MomoContentAiLifecycleBridgeError(event);
 }
