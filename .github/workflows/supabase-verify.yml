@@ -72,25 +72,51 @@ jobs:
           preflight_version="20260815090000"
           acceptance_migration="20260815191500_veroxa_preintervention_acceptance_v1.sql"
           acceptance_version="20260815191500"
+          auth_preflight_migration="20260823065000_acceptance_auth_session_preflight_v1.sql"
+          auth_preflight_version="20260823065000"
+          rights_binding_migration="20260823090000_acceptance_actor_rights_binding_v1.sql"
+          rights_binding_version="20260823090000"
+          nonce_lease_migration="20260823110000_acceptance_auth_proof_nonce_lease_v1.sql"
+          nonce_lease_version="20260823110000"
           test "$candidate_migration_count" -gt 1
           test "$(printf '%s\n' "$expected_versions" | uniq | wc -l)" \
             -eq "$candidate_migration_count"
           test -f "supabase/migrations/$repair_migration"
           test -f "supabase/migrations/$preflight_migration"
           test -f "supabase/migrations/$acceptance_migration"
-          test "$(printf '%s\n' "$expected_versions" | tail -n 1)" = "$acceptance_version"
+          test -f "supabase/migrations/$auth_preflight_migration"
+          test -f "supabase/migrations/$rights_binding_migration"
+          test -f "supabase/migrations/$nonce_lease_migration"
+          test "$(printf '%s\n' "$expected_versions" | tail -n 1)" = "$nonce_lease_version"
           test "$(printf '%s\n' "$expected_versions" | tail -n 2 | head -n 1)" \
-            = "$preflight_version"
+            = "$rights_binding_version"
           test "$(printf '%s\n' "$expected_versions" | tail -n 3 | head -n 1)" \
-            = "$repair_version"
+            = "$auth_preflight_version"
           test "$(printf '%s\n' "$expected_versions" | tail -n 4 | head -n 1)" \
+            = "$acceptance_version"
+          test "$(printf '%s\n' "$expected_versions" | tail -n 5 | head -n 1)" \
+            = "$preflight_version"
+          test "$(printf '%s\n' "$expected_versions" | tail -n 6 | head -n 1)" \
+            = "$repair_version"
+          test "$(printf '%s\n' "$expected_versions" | tail -n 7 | head -n 1)" \
             = "$predecessor_version"
           pre_repair_expected_versions="$(
             printf '%s\n' "$expected_versions" \
               | sed "/^${repair_version}\$/d" \
               | sed "/^${preflight_version}\$/d" \
-              | sed "/^${acceptance_version}\$/d"
+              | sed "/^${acceptance_version}\$/d" \
+              | sed "/^${auth_preflight_version}\$/d" \
+              | sed "/^${rights_binding_version}\$/d" \
+              | sed "/^${nonce_lease_version}\$/d"
           )"
+          canonical_expected_versions="$(
+            printf '%s\n' "$expected_versions" \
+              | sed "/^${auth_preflight_version}\$/d" \
+              | sed "/^${rights_binding_version}\$/d" \
+              | sed "/^${nonce_lease_version}\$/d"
+          )"
+          canonical_migration_count="$((candidate_migration_count - 3))"
+          test "$canonical_migration_count" -eq 60
           pending_migration_count="$((candidate_migration_count - 1))"
           pending_dir="$(mktemp -d)"
           migration_checksums="$(mktemp)"
@@ -225,6 +251,9 @@ jobs:
           mv "supabase/migrations/$repair_migration" "$pending_dir/"
           mv "supabase/migrations/$preflight_migration" "$pending_dir/"
           mv "supabase/migrations/$acceptance_migration" "$pending_dir/"
+          mv "supabase/migrations/$auth_preflight_migration" "$pending_dir/"
+          mv "supabase/migrations/$rights_binding_migration" "$pending_dir/"
+          mv "supabase/migrations/$nonce_lease_migration" "$pending_dir/"
 
           # Applying the predecessor chain is allowed only in this
           # disposable local database. Production must stage 20260808001210,
@@ -328,6 +357,127 @@ jobs:
           SQL
 
           restore_pending_migrations
+          mv "supabase/migrations/$auth_preflight_migration" "$pending_dir/"
+          mv "supabase/migrations/$rights_binding_migration" "$pending_dir/"
+          mv "supabase/migrations/$nonce_lease_migration" "$pending_dir/"
+
+          # First converge the disposable database to the exact canonical
+          # production-60 ledger. Migrations 61-63 are then exercised as one
+          # ordered release packet over a production-shaped dirty Auth fixture.
+          supabase migration up --local --debug
+
+          canonical_actual_versions="$(
+            docker exec -i "$database_container" \
+              psql --tuples-only --no-align --username postgres --dbname postgres \
+              --command 'select version from supabase_migrations.schema_migrations order by version'
+          )"
+          test "$canonical_actual_versions" = "$canonical_expected_versions"
+          test "$(printf '%s\n' "$canonical_actual_versions" | wc -l)" \
+            -eq "$canonical_migration_count"
+          test "$(printf '%s\n' "$canonical_actual_versions" | tail -n 1)" \
+            = "$acceptance_version"
+
+          docker exec -i "$database_container" \
+            psql --set ON_ERROR_STOP=1 --username postgres --dbname postgres <<'SQL'
+          begin;
+          do $production_shaped_dirty_auth$
+          declare
+            acceptance_client_id constant uuid :=
+              '94ebed31-b137-4835-a53e-df4478dc815a';
+          begin
+            if exists (
+              select 1 from auth.users where id = acceptance_client_id
+            ) then
+              raise exception 'ci_integrated_dirty_auth_requires_clean_target';
+            end if;
+            insert into auth.users (
+              id, instance_id, aud, role, email, encrypted_password,
+              email_confirmed_at, raw_app_meta_data, raw_user_meta_data,
+              created_at, updated_at
+            ) values (
+              acceptance_client_id,
+              '00000000-0000-0000-0000-000000000000',
+              'authenticated', 'authenticated',
+              'veroxa-acceptance-client1-4f70e4cce0ffb98e@example.invalid',
+              'ci-production-shaped-password-credential',
+              now(), '{"provider":"email","providers":["email"]}'::jsonb,
+              '{}'::jsonb, now(), now()
+            );
+            insert into auth.identities (
+              provider_id, user_id, identity_data, provider,
+              last_sign_in_at, created_at, updated_at
+            ) values (
+              'ci-integrated-production-shaped-acceptance-identity',
+              acceptance_client_id,
+              pg_catalog.jsonb_build_object(
+                'sub', acceptance_client_id::text,
+                'email',
+                  'veroxa-acceptance-client1-4f70e4cce0ffb98e@example.invalid'
+              ),
+              'email', now(), now(), now()
+            );
+            insert into auth.sessions (id, user_id, created_at, updated_at)
+            values
+              (
+                '46300000-0000-4000-8000-000000000001',
+                acceptance_client_id, now(), now()
+              ),
+              (
+                '46300000-0000-4000-8000-000000000002',
+                acceptance_client_id, now(), now()
+              ),
+              (
+                '46300000-0000-4000-8000-000000000003',
+                acceptance_client_id, now(), now()
+              );
+            insert into auth.refresh_tokens (
+              instance_id, token, user_id, revoked,
+              created_at, updated_at, session_id
+            ) values
+              (
+                '00000000-0000-0000-0000-000000000000',
+                'ci-integrated-dirty-auth-refresh-1',
+                acceptance_client_id::text, false, now(), now(),
+                '46300000-0000-4000-8000-000000000001'
+              ),
+              (
+                '00000000-0000-0000-0000-000000000000',
+                'ci-integrated-dirty-auth-refresh-2',
+                acceptance_client_id::text, false, now(), now(),
+                '46300000-0000-4000-8000-000000000002'
+              ),
+              (
+                '00000000-0000-0000-0000-000000000000',
+                'ci-integrated-dirty-auth-refresh-3',
+                acceptance_client_id::text, false, now(), now(),
+                '46300000-0000-4000-8000-000000000003'
+              );
+            if (
+              select count(*) from auth.sessions
+              where user_id = acceptance_client_id
+            ) <> 3 or (
+              select count(*) from auth.refresh_tokens
+              where user_id = acceptance_client_id::text
+                and revoked is not true
+            ) <> 3 then
+              raise exception 'ci_integrated_dirty_auth_fixture_not_3_3';
+            end if;
+          end
+          $production_shaped_dirty_auth$;
+          commit;
+          SQL
+
+          # Migration 62 is intentionally fail-closed. Read the exact legacy
+          # alias invariant immediately before the quiet local apply; never
+          # weaken or bypass the migration's own locked re-check.
+          cross_actor_alias_mismatch_count="$(
+            docker exec -i "$database_container" \
+              psql --tuples-only --no-align --username postgres --dbname postgres \
+              --command "select count(*) from veroxa_private.media_upload_session_aliases_v1 alias_record join veroxa_private.media_upload_sessions_v1 session_record on session_record.id = alias_record.upload_session_id and session_record.restaurant_id = alias_record.restaurant_id where alias_record.actor_id is distinct from session_record.created_by_actor_id"
+          )"
+          test "$cross_actor_alias_mismatch_count" -eq 0
+
+          restore_pending_migrations
           trap - EXIT
           rmdir "$pending_dir"
           test "$(find supabase/migrations -maxdepth 1 -type f -name '*.sql' | wc -l)" \
@@ -336,8 +486,8 @@ jobs:
           rm "$migration_checksums"
           git diff --exit-code -- supabase/migrations
 
-          # The forward repair must now backfill the stranded fixture exactly
-          # once and leave every external action fail-closed.
+          # Apply exactly 61 -> 62 -> 63. Dirty Auth is a runtime precondition
+          # that must make proof admission fail closed, never a DDL bypass.
           supabase migration up --local --debug
 
           actual_versions="$(
@@ -367,6 +517,14 @@ jobs:
               '30000000-0000-4000-8000-000000000162';
             fixture_storage_path constant text :=
               'restaurants/6386d7e3-7966-4498-a13e-8736590bd505/uploads/2026/08/40000000-0000-4000-8000-000000000162.jpg';
+            acceptance_client_id constant uuid :=
+              '94ebed31-b137-4835-a53e-df4478dc815a';
+            dirty_auth_claim_nonce constant uuid :=
+              '46300000-0000-4000-8000-000000000010';
+            preflight record;
+            claim record;
+            private_table text;
+            function_signature text;
           begin
             if (select count(*) from supabase_migrations.schema_migrations) <>
                current_setting('veroxa.ci_candidate_migration_count')::integer then
@@ -443,9 +601,9 @@ jobs:
             perform veroxa_private.deliver_media_inspection_preflight_v1();
             if not exists (
               select 1
-              from veroxa_private.media_inspection_preflight_runs_v1 preflight
-              where preflight.state = 'delivery_failed'
-                and preflight.failure_code =
+              from veroxa_private.media_inspection_preflight_runs_v1 preflight_run
+              where preflight_run.state = 'delivery_failed'
+                and preflight_run.failure_code =
                   'media_inspection_preflight_configuration_unavailable'
             ) then
               raise exception 'ci_media_inspection_preflight_environment_fail_closed';
@@ -574,12 +732,122 @@ jobs:
             if (select count(*) from public.veroxa_restaurants) <> 1 then
               raise exception 'ci_fixture_cleanup_scope_ambiguous';
             end if;
+
+            if not pg_catalog.has_function_privilege(
+              'service_role',
+              'public.veroxa_acceptance_auth_session_preflight_v1()',
+              'execute'
+            ) or pg_catalog.has_function_privilege(
+              'anon',
+              'public.veroxa_acceptance_auth_session_preflight_v1()',
+              'execute'
+            ) or pg_catalog.has_function_privilege(
+              'authenticated',
+              'public.veroxa_acceptance_auth_session_preflight_v1()',
+              'execute'
+            ) then
+              raise exception 'ci_acceptance_auth_session_preflight_grants_invalid';
+            end if;
+            select * into strict preflight
+            from public.veroxa_acceptance_auth_session_preflight_v1();
+            if preflight.user_id is distinct from acceptance_client_id
+               or preflight.user_exists is distinct from true
+               or preflight.session_count <> 3
+               or preflight.renewable_session_count <> 3
+               or preflight.unrevoked_refresh_token_count <> 3
+               or preflight.safe_to_mint is distinct from false then
+              raise exception 'ci_integrated_dirty_auth_preflight_not_fail_closed';
+            end if;
+            if veroxa_private.acceptance_auth_proof_identity_exact_v1()
+                 is distinct from false
+               or veroxa_private.acceptance_auth_proof_auth_zero_v1()
+                 is distinct from false then
+              raise exception 'ci_integrated_dirty_auth_predicates_not_false';
+            end if;
+
+            foreach private_table in array array[
+              'acceptance_auth_proof_nonce_ledger_v1',
+              'acceptance_auth_proof_active_lease_v1'
+            ] loop
+              if not exists (
+                select 1
+                from pg_catalog.pg_class relation
+                join pg_catalog.pg_namespace namespace_record
+                  on namespace_record.oid = relation.relnamespace
+                where namespace_record.nspname = 'veroxa_private'
+                  and relation.relname = private_table
+                  and relation.relrowsecurity
+                  and relation.relforcerowsecurity
+              ) or pg_catalog.has_table_privilege(
+                'anon', 'veroxa_private.' || private_table,
+                'select,insert,update,delete'
+              ) or pg_catalog.has_table_privilege(
+                'authenticated', 'veroxa_private.' || private_table,
+                'select,insert,update,delete'
+              ) or pg_catalog.has_table_privilege(
+                'service_role', 'veroxa_private.' || private_table,
+                'select,insert,update,delete'
+              ) then
+                raise exception 'ci_integrated_nonce_table_security_invalid:%',
+                  private_table;
+              end if;
+            end loop;
+
+            foreach function_signature in array array[
+              'public.veroxa_acceptance_auth_proof_claim_v1(uuid)',
+              'public.veroxa_acceptance_auth_proof_authorize_mint_v1(uuid)',
+              'public.veroxa_acceptance_auth_proof_confirm_v1(uuid,uuid)',
+              'public.veroxa_acceptance_auth_proof_complete_v1(uuid)'
+            ] loop
+              if not pg_catalog.has_function_privilege(
+                'service_role', function_signature, 'execute'
+              ) or pg_catalog.has_function_privilege(
+                'anon', function_signature, 'execute'
+              ) or pg_catalog.has_function_privilege(
+                'authenticated', function_signature, 'execute'
+              ) then
+                raise exception 'ci_integrated_nonce_rpc_grants_invalid:%',
+                  function_signature;
+              end if;
+            end loop;
+
+            select * into strict claim
+            from public.veroxa_acceptance_auth_proof_claim_v1(
+              dirty_auth_claim_nonce
+            );
+            if claim.claim_accepted is distinct from false
+               or claim.lease_token is not null
+               or claim.lease_expires_at is not null
+               or exists (
+                 select 1
+                 from veroxa_private.acceptance_auth_proof_active_lease_v1
+               )
+               or not exists (
+                 select 1
+                 from veroxa_private.acceptance_auth_proof_nonce_ledger_v1
+                 where nonce = dirty_auth_claim_nonce
+                   and state = 'rejected'
+                   and failure_code = 'identity_or_auth_not_safe'
+               ) then
+              raise exception 'ci_integrated_dirty_auth_claim_not_rejected';
+            end if;
+
+            delete from veroxa_private.acceptance_auth_proof_nonce_ledger_v1
+            where nonce = dirty_auth_claim_nonce;
+            delete from auth.refresh_tokens
+            where user_id = acceptance_client_id::text;
+            delete from auth.sessions
+            where user_id = acceptance_client_id;
+            delete from auth.identities
+            where user_id = acceptance_client_id;
+            delete from auth.users
+            where id = acceptance_client_id;
           end
           $assert_complete_chain$;
 
-          -- The full chain has now proved its production precondition. Remove
-          -- only the deterministic application rows so each rollback-only
-          -- pgTAP file starts from the same clean data state as before v36.
+          -- The full chain has now proved the production-shaped dirty Auth
+          -- state remains a proof blocker. Remove only deterministic fixtures
+          -- so each rollback-only pgTAP file starts from clean data.
           truncate table public.veroxa_restaurants cascade;
           delete from auth.users
           where id in (
@@ -622,6 +890,19 @@ jobs:
                    '10000000-0000-4000-8000-000000000160'::uuid,
                    '10000000-0000-4000-8000-000000000161'::uuid
                  )
+               )
+               or exists (
+                 select 1
+                 from auth.users auth_user
+                 where auth_user.id = '94ebed31-b137-4835-a53e-df4478dc815a'::uuid
+               )
+               or exists (
+                 select 1
+                 from veroxa_private.acceptance_auth_proof_nonce_ledger_v1
+               )
+               or exists (
+                 select 1
+                 from veroxa_private.acceptance_auth_proof_active_lease_v1
                )
                or (select count(*) from supabase_migrations.schema_migrations) <>
                   current_setting('veroxa.ci_candidate_migration_count')::integer then

@@ -4,41 +4,36 @@ Status: highest-level current source-of-truth index. Read this file before relyi
 
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
-## 2026-08-22 — PR #205 live convergence and authenticated-proof gate (current authority)
+<!-- CURRENT_AUTHORITY_COHERENCE_20260823_BEGIN -->
+## 2026-08-23 — PR #208 authority coherence; production held (current authority)
 
 Read in this order:
 
-1. `CURRENT_STATE.json` — compact current state and incomplete gates.
-2. `CURRENT_MILESTONE.md` — controlling outcome, blocker, and safe sequence.
-3. `VEROXA_LIVE_STATUS_CLOSEOUT_20260822.json` — exact GitHub, Sites,
-   Supabase, Edge, lock, proof, and Linear observation.
-4. `SUPABASE_PRO_CAPACITY_AND_WORKFLOW_DIRECTION.md` — current Pro-capacity,
-   spend, and proportional-use governance.
+1. `CURRENT_STATE.json` — current machine state, packet base, and open gates.
+2. `CURRENT_MILESTONE.md` — controlling outcome and no-action sequence.
+3. `VEROXA_LIVE_STATUS_CLOSEOUT_20260823.json` — immutable post-PR #207,
+   pre-PR #208 production observation.
+4. `VEROXA_LIVE_STATUS_CLOSEOUT_20260822.json` — exact Sites v68 provenance.
+5. `SUPABASE_PRO_CAPACITY_AND_WORKFLOW_DIRECTION.md` — Pro governance.
 
 Current checkpoint:
 
-- GitHub `main` is PR #205 merge
-  `c47920dce981478d757a3cc89ef9f337c39908ef`; all four exact-head workflows
-  passed and Copilot's sole-reviewer re-review recommended approval with zero
-  new findings.
-- Sites v68 deployment `appgdep_6a894fe379108191a767de502d56d5bd`
-  succeeded and its 248-file runtime subtree
-  (`926e3a10e081e9b5f8924783add85cb022afc75549272352e9e416b53e3b1504`)
-  matches main. Both domains, provider status, and SSL are active.
-- `momo-content-ai-lifecycle` v15 is ACTIVE; its three deployed files match
-  merged source and it has zero proof invocations. The other active Edge
-  bundles were unchanged from the prior exact-parity checkpoint.
-- Supabase Pro is `ACTIVE_HEALTHY` with 60 migrations. Acceptance has
-  zero registered sessions, assets, packages, or provider connections. All
-  external-action locks remain closed.
-- The active order is VER-43 → VER-39 → VER-26 → VER-27 → VER-28; VER-41 is
-  Todo behind VER-43/39 and VER-28 is founder-only.
-- The preserved expired session remains immutable and the one proof is
-  unconsumed. A fresh explicit one-shot authorization is required before one
-  temporary least-privileged synthetic Client session and one no-new-media
-  rejection proof.
-- IMG_4257 and real/customer media remain locked. No Momo or founder GO,
-  approval, publication, or external authority is claimed.
+- GitHub `main` observed at packet start is PR #208 merge
+  `4e724606eb96cbf7b5ad338d8c23383a493dbca4`. The packet is rooted there and
+  deliberately does not predict a future merge SHA.
+- Sites v68 remains the 248-file PR #205 runtime and content lifecycle Edge v15
+  remains active. PR #207's 249-file runtime repair is merged but undeployed;
+  live/current-main source parity is false and Edge v16 is not claimed.
+- The proof is a **consumed safe failure**: one v15 proof invocation returned
+  403, temporary authority was revoked, and the intended expired-session
+  rejection remains unproven. No fresh proof authority exists.
+- PR #209 is a draft VER-46 source/test candidate. Its migration is unapplied,
+  its runtime is undeployed, and it is non-authorizing for Auth cleanup, merge,
+  deployment, production mutation, or proof.
+- Supabase remains observed at 60 applied migrations and all external-action
+  locks remain closed. IMG_4257 and real/customer media remain locked. No Momo
+  or founder GO, approval, publication, or external authority is claimed.
+<!-- CURRENT_AUTHORITY_COHERENCE_20260823_END -->
 
 ## 2026-08-21 — reconciled R3 live status (historical, superseded)
 

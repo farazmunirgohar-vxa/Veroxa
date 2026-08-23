@@ -24,6 +24,7 @@
     "check-sites-momo-operating-contract": "node --import tsx ./src/check-sites-momo-operating-contract.ts",
     "check-sites-only-deployment": "node --import tsx ./src/check-sites-only-deployment-dispatch.ts",
     "check-supabase-migration-ledger": "node --import tsx ./src/check-supabase-migration-ledger-dispatch.ts",
+    "check-supabase-source-mirrors": "node --import tsx ./src/check-supabase-source-mirrors.ts",
     "check-veroxa-os-current-strategy": "node --import tsx ./src/check-veroxa-os-current-strategy.ts",
     "generate-deployment-attestation": "node --import tsx ./src/generate-deployment-attestation-dispatch.ts",
     "provision-approved-momo-client-identity": "node --import tsx ./src/provision-approved-momo-client-identity.ts",

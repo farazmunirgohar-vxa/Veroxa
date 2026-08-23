@@ -1,12 +1,54 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { repoRoot, sha256File } from "./release-manifest";
+import { isAuthorityCoherenceCandidate } from "./authority-coherence-candidate";
+import { assertCurrentAuthorityCoherence } from "./authority-coherence";
+import {
+  assertPortalSafetyCandidate,
+  isPortalSafetyCandidate,
+} from "./portal-safety-candidate";
+import {
+  assertBackendIntegrationCandidate,
+  isBackendIntegrationCandidate,
+} from "./backend-integration-candidate";
+import {
+  assertNonceIntegrationCandidate,
+  isNonceIntegrationCandidate,
+} from "./nonce-integration-candidate";
+import {
+  assertIntegratedReleaseCandidate,
+  isIntegratedReleaseCandidate,
+} from "./integrated-release-candidate";
 import {
   assertVer45ForwardCandidate,
   isVer45ForwardCandidate,
 } from "./ver45-forward-candidate";
-
-if (!isVer45ForwardCandidate()) {
+if (isIntegratedReleaseCandidate()) {
+  assertIntegratedReleaseCandidate();
+  console.log(
+    "PASS: exact 257-file Sites and ten-file Edge mirror source is production-bound only after green independent review and merge; Sites v68 and Edge v15 remain observed production now.",
+  );
+} else if (isNonceIntegrationCandidate()) {
+  assertNonceIntegrationCandidate();
+  console.log(
+    "PASS: nonce integration is a non-final source checkpoint; Sites v68, Edge v15, and production migration count 60 remain the observed runtime.",
+  );
+} else if (isBackendIntegrationCandidate()) {
+  assertBackendIntegrationCandidate();
+  console.log(
+    "PASS: backend integration is a non-final source checkpoint; Sites v68 and Edge v15 remain the observed production runtime.",
+  );
+} else if (isPortalSafetyCandidate()) {
+  assertPortalSafetyCandidate();
+  console.log(
+    "PASS: portal-safety remains Sites-only source; v68 is still the deployed checkpoint and this candidate claims no publication, Edge change, reproof, or production parity.",
+  );
+} else if (isAuthorityCoherenceCandidate()) {
+  assertCurrentAuthorityCoherence();
+  console.log(
+    "PASS: Sites-only authority guard proves v68 remains the exact deployed checkpoint and rejects any current-main parity, repair deployment, or reproof claim.",
+  );
+} else if (!isVer45ForwardCandidate()) {
   await import("./check-sites-only-deployment");
 } else {
   assertVer45ForwardCandidate();

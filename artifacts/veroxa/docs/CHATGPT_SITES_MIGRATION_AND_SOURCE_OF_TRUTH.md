@@ -1,20 +1,30 @@
 # ChatGPT Sites Migration and Source-of-Truth
 
-Status: compatibility source-truth redirect; live machine evidence outranks historical narratives.
+Status: compatibility source-truth redirect; live machine evidence outranks
+historical narratives.
 
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
-## 2026-08-22 — PR #205 live convergence and authenticated-proof gate (current authority)
+<!-- CURRENT_AUTHORITY_COHERENCE_20260823_BEGIN -->
+## 2026-08-23 — PR #208 authority coherence; production held
 
-Read `CURRENT_STATE.json`, `CURRENT_MILESTONE.md`, and `VEROXA_LIVE_STATUS_CLOSEOUT_20260822.json` as the current release/deployment authority. Older versions of this file are historical only.
+Read `CURRENT_STATE.json`, `CURRENT_MILESTONE.md`, and the immutable
+`VEROXA_LIVE_STATUS_CLOSEOUT_20260823.json`, then reverify connected GitHub and
+Sites. This packet is rooted at PR #208 main
+`4e724606eb96cbf7b5ad338d8c23383a493dbca4` and predicts no future merge SHA.
 
-- GitHub production baseline is PR #205 merge `c47920dce981478d757a3cc89ef9f337c39908ef`.
-- Reconciled runtime is Sites v68 and content lifecycle Edge v15. Supabase Pro is healthy with 60 applied migrations.
-- R3 remains incomplete in order: VER-43 → VER-39 → VER-26 → VER-27 → VER-28.
-- The hosted proof runner targets `b30d1aee-7188-43ea-be76-d70ac65e3a22`, stored `initiated` but time-expired, unregistered, unadvanced, immutable, and external-write-disabled.
-- PR #206 is status/release-tool reconciliation only and grants no production migration, Sites/Edge deployment, provider call, external write, authentication proof, synthetic-session creation, Momo activation, or media action.
-- IMG_4257 remains terminal, immutable, read-only, non-Ready, with zero retries.
-- Publishing, external scheduling, provider connections/writes, messaging, customer contact, review replies, website/listing/menu writes, advertising, pricing changes, and repository-visibility changes remain fail-closed.
-- `ready_for_team_review` is internal evidence only. There is no Momo or founder GO.
+- Sites v68 remains the exact 248-file PR #205 deployment; content lifecycle
+  Edge v15 remains active. PR #207's repair is merged but undeployed, so its
+  expected Edge v16 and current-main runtime are not live claims.
+- The proof is a **consumed safe failure**: one v15 proof invocation returned
+  403, temporary authority was revoked, the intended rejection remains
+  unproven, and no fresh proof authorization exists.
+- PR #209 is draft, unapplied, undeployed, and non-authorizing for Auth cleanup,
+  merge, migration apply, Sites/Edge deployment, production mutation, or proof.
+- IMG_4257 remains terminal. Publishing, providers, scheduling, messaging,
+  customer contact, and every other external action remain fail-closed. There
+  is no Momo or founder GO.
+<!-- CURRENT_AUTHORITY_COHERENCE_20260823_END -->
 
-Historical migration/deployment narratives remain available in Git history and dated immutable closeouts and are not current operating authority.
+Historical migration/deployment narratives remain available in Git history and
+immutable dated closeouts and are not current operating authority.

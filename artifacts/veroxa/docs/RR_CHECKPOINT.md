@@ -2,17 +2,25 @@
 
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
-## 2026-08-22 — PR #205 live convergence and authenticated-proof gate (current authority)
+<!-- CURRENT_AUTHORITY_COHERENCE_20260823_BEGIN -->
+## 2026-08-23 — PR #208 authority coherence; production held
 
-Current release/readiness authority is `CURRENT_STATE.json` plus `CURRENT_MILESTONE.md` and `VEROXA_LIVE_STATUS_CLOSEOUT_20260822.json`. Older RR checkpoints are historical only.
+Current authority is `CURRENT_STATE.json`, `CURRENT_MILESTONE.md`, the immutable
+`VEROXA_LIVE_STATUS_CLOSEOUT_20260823.json`, and exact connected-platform
+evidence.
 
-- Production source baseline is PR #205 merge `c47920dce981478d757a3cc89ef9f337c39908ef`.
-- Reconciled runtime is Sites v68 plus content lifecycle Edge v15; Supabase Pro is healthy with 60 applied migrations.
-- The next ordered gates are VER-43, VER-39, VER-26, VER-27, then founder-only VER-28.
-- The hosted proof target is `b30d1aee-7188-43ea-be76-d70ac65e3a22`; its stored state is `initiated`, its initiation deadline has passed, and it remains unregistered, unadvanced, immutable, and external-write-disabled.
-- PR #206 is a status/release-tool packet only. It authorizes no production migration, Sites/Edge deployment, provider call, external write, authentication proof, synthetic session, Momo activation, or media action.
-- IMG_4257 remains terminal, immutable, read-only, non-Ready, and has zero retries.
-- Publishing, scheduling, provider connections/writes, messaging, review replies, customer contact, website/listing/menu writes, advertising, pricing changes, and repository-visibility changes remain fail-closed.
-- `ready_for_team_review` is internal evidence only. There is no Momo or founder GO.
+- Packet base is PR #208 main
+  `4e724606eb96cbf7b5ad338d8c23383a493dbca4`; no future merge SHA is predicted.
+- Sites v68 remains the 248-file PR #205 runtime and content lifecycle Edge v15
+  remains active. PR #207's runtime repair is merged but undeployed; production
+  is older than current main.
+- The proof is a **consumed safe failure** with one v15 proof invocation at
+  403. Temporary authority was revoked, the required rejection is unproven,
+  and no fresh proof authorization exists.
+- PR #209 is draft, unapplied, undeployed, and non-authorizing. It grants no
+  Auth cleanup, merge, migration apply, deployment, or proof authority.
+- IMG_4257 and external actions remain locked. There is no Momo or founder GO.
+<!-- CURRENT_AUTHORITY_COHERENCE_20260823_END -->
 
-Historical RR narratives remain available in Git history and dated immutable closeouts and are not current operating authority.
+Historical RR narratives remain available in Git history and immutable
+closeouts and are not current operating authority.

@@ -782,7 +782,7 @@ insert into public.veroxa_momo_evidence_authorities (
   '13000000-0000-4000-8000-000000000191'::uuid,
   'real_owner', true,
   '12000000-0000-4000-8000-000000000191'::uuid,
-  'Second fictional owner identity for restaurant-wide deduplication proof.'
+  'Second fictional owner identity for exact acceptance binding rejection.'
 );
 select set_config(
   'request.jwt.claims',
@@ -794,53 +794,56 @@ select set_config(
   '13000000-0000-4000-8000-000000000191', true
 );
 select set_config('request.jwt.claim.role', 'authenticated', true);
-create temporary table acceptance_second_client_replay_v1 on commit drop as
-select * from public.veroxa_begin_media_upload_v1(
-  '21000000-0000-4000-8000-000000000191'::uuid,
-  '44000000-0000-4000-8000-000000000191'::uuid,
-  repeat('1', 64), 'image/jpeg', 12000, 'synthetic-success.jpg',
-  '{"schemaVersion":"veroxa-media-owner-attestation-v1","ownerRightsAccepted":true,"currentOfferingAccepted":true}'::jsonb,
-  '["instagram","facebook"]'::jsonb, null,
-  'represents_current_restaurant_offering',
-  'Synthetic food fixture owned only by the fictional acceptance restaurant.'
-);
-select is(
-  (select upload_session_id from acceptance_second_client_replay_v1),
-  (select upload_session_id from acceptance_begin_v1),
-  'a second restaurant Client reuses the canonical restaurant/SHA session'
-);
-select is(
-  (select storage_path from acceptance_second_client_replay_v1),
-  (select storage_path from acceptance_begin_v1),
-  'a second restaurant Client cannot allocate another exact-byte object path'
-);
-grant select on acceptance_second_client_replay_v1 to service_role;
-select set_config('request.jwt.claims', '{"role":"service_role"}', true);
-select set_config('request.jwt.claim.sub', '', true);
-select set_config('request.jwt.claim.role', 'service_role', true);
-set local role service_role;
-select is(
-  (
-    select replay.asset_id
-    from public.veroxa_commit_media_upload_v2(
-      '21000000-0000-4000-8000-000000000191'::uuid,
-      (select upload_session_id from acceptance_second_client_replay_v1),
-      '44000000-0000-4000-8000-000000000191'::uuid,
-      repeat('1', 64),
-      (select id from acceptance_storage_object_v1),
-      (select version from acceptance_storage_object_v1),
-      '13000000-0000-4000-8000-000000000191'::uuid
-    ) replay
+select ok(
+  not veroxa_private.actor_has_supported_operational_membership_v1(
+    '21000000-0000-4000-8000-000000000191'::uuid,
+    '13000000-0000-4000-8000-000000000191'::uuid,
+    'client'::public.veroxa_role_v1
   ),
-  (select asset_id from acceptance_commit_v1),
-  'server-verified replay returns the canonical asset for a second Client alias'
+  'only the acceptance scope client_actor_id receives Client authority'
 );
-reset role;
+select throws_ok(
+  $$select * from public.veroxa_begin_media_upload_v1(
+    '21000000-0000-4000-8000-000000000191'::uuid,
+    '44000000-0000-4000-8000-000000000191'::uuid,
+    repeat('1', 64), 'image/jpeg', 12000, 'synthetic-success.jpg',
+    '{"schemaVersion":"veroxa-media-owner-attestation-v1","ownerRightsAccepted":true,"currentOfferingAccepted":true}'::jsonb,
+    '["instagram","facebook"]'::jsonb, null,
+    'represents_current_restaurant_offering',
+    'Synthetic food fixture owned only by the fictional acceptance restaurant.'
+  )$$,
+  '42501',
+  'active_upload_client_required',
+  'a different acceptance Client fails before upload-session reuse'
+);
+select throws_ok(
+  $$insert into veroxa_private.media_upload_session_aliases_v1 (
+      restaurant_id, actor_id, client_idempotency_key,
+      upload_session_id, request_snapshot, request_sha256
+    )
+    select alias_record.restaurant_id,
+      '13000000-0000-4000-8000-000000000191'::uuid,
+      '44000000-0000-4000-8000-000000000191'::uuid,
+      alias_record.upload_session_id,
+      alias_record.request_snapshot,
+      alias_record.request_sha256
+    from veroxa_private.media_upload_session_aliases_v1 alias_record
+    where alias_record.upload_session_id = (
+      select upload_session_id from acceptance_commit_v1
+    )
+      and alias_record.actor_id =
+        '11000000-0000-4000-8000-000000000191'::uuid
+    order by alias_record.created_at
+    limit 1$$,
+  '42501',
+  'media_upload_session_actor_rights_required',
+  'a second actor cannot alias a session or inherit its rights lineage'
+);
 select is(
   pg_catalog.jsonb_build_array(
     (select pg_catalog.count(*) from veroxa_private.media_upload_sessions_v1
-      where restaurant_id = '21000000-0000-4000-8000-000000000191'::uuid
-        and state in ('initiated','registered')),
+      where id = (select upload_session_id from acceptance_commit_v1)
+        and state = 'registered'),
     (select pg_catalog.count(*) from public.veroxa_media_assets
       where restaurant_id = '21000000-0000-4000-8000-000000000191'::uuid),
     (select pg_catalog.count(*) from public.veroxa_media_rights
@@ -848,10 +851,16 @@ select is(
     (select pg_catalog.count(*) from veroxa_private.momo_media_ingestion_outbox_v1
       where restaurant_id = '21000000-0000-4000-8000-000000000191'::uuid),
     (select pg_catalog.count(*) from veroxa_private.media_upload_session_aliases_v1
-      where upload_session_id = (select upload_session_id from acceptance_commit_v1))
+      where upload_session_id = (select upload_session_id from acceptance_commit_v1)),
+    (select pg_catalog.count(*) from public.veroxa_media_rights
+      where restaurant_id = '21000000-0000-4000-8000-000000000191'::uuid
+        and confirmed_by = '11000000-0000-4000-8000-000000000191'::uuid),
+    (select pg_catalog.count(*) from public.veroxa_media_rights
+      where restaurant_id = '21000000-0000-4000-8000-000000000191'::uuid
+        and confirmed_by = '13000000-0000-4000-8000-000000000191'::uuid)
   ),
-  '[1,1,1,1,3]'::jsonb,
-  'restaurant-wide replay leaves one session, object identity, rights row, and receipt with actor aliases'
+  '[1,1,1,1,2,1,0]'::jsonb,
+  'rejection preserves one canonical object and only the creator rights lineage'
 );
 select is(
   (

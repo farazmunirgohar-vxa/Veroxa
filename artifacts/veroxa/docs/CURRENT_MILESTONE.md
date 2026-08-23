@@ -1,48 +1,132 @@
-# Current Milestone — R3 Authenticated Acceptance Proof
+# Current Milestone — R3 Authority Coherence and Held Acceptance
 
-This is the controlling written R3 authority. Read `CURRENT_STATE.json`, then `VEROXA_LIVE_STATUS_CLOSEOUT_20260822.json`. Exact current connected-platform evidence outranks this written snapshot; the ordered Linear program comes next; exact reviewed source and historical records follow.
+This is the controlling written R3 authority. Read `CURRENT_STATE.json`, then
+the immutable `VEROXA_LIVE_STATUS_CLOSEOUT_20260823.json`. Exact current
+connected-platform evidence outranks this written snapshot.
 
+<!-- CURRENT_AUTHORITY_COHERENCE_20260823_BEGIN -->
 ## Current verdict
 
-**NOT READY — R3 authenticated acceptance gates remain open. No Momo or founder GO is claimed.**
+**NOT READY — the integrated 257-file / 63-migration source tree still requires
+connector publication, exact-head review, exact-tree merge, deployment
+readback, and acceptance gates. No Momo or founder GO is claimed.**
 
-The reviewed production release is converged at PR #205 / Sites v68 / content lifecycle v15 / Supabase Pro with 60 applied migrations. The next blocked outcome requires one fresh, explicitly authorized, short-lived, least-privileged synthetic Client authentication session to prove authentication succeeds against content lifecycle v15. A separate rejection request must then reference the preserved time-expired initiated session without mutating it, registering it, or reusing any authority from it; immutable initiation-expiry and state enforcement must reject that request.
+GitHub main observed at this integrated packet's start is PR #208 merge
+4e724606eb96cbf7b5ad338d8c23383a493dbca4. PR #208 is status/release-guard
+source only. The local candidate imports the authority, portal, backend, nonce,
+and Edge-mirror packets, but predicts no future merge SHA and proves no merge.
 
-The proof must create no new acceptance/output rows, preserve the current aggregate upload-session snapshot at four total sessions (one stored as initiated and three stored as expired), and keep registered-session, asset, package, provider-connection, publish-queue, and publish-attempt counts at zero. The named blocker session is separately identity-bound and immutable by `CURRENT_STATE.json` and the machine closeout.
+Sites v68 remains the exact 248-file PR #205 runtime and content lifecycle Edge
+v15 remains active. PR #207 merged the reviewed VER-45 repair, but its 249-file
+runtime and expected Edge v16 remain undeployed. Production therefore remains
+older than current main.
 
-The remaining ordered program is:
+The one authorized proof ended as a **consumed safe failure**. There is one v15
+proof invocation, status 403. Synthetic Client authentication succeeded, the
+temporary session was revoked, and no acceptance/output/external rows advanced,
+but the intended immutable expired-session rejection was not reached or proven.
+No fresh proof authorization exists.
 
-`VER-43 authentication proof → VER-39 bridge proof → VER-26 synthetic acceptance → VER-27 authenticated portals and Team decision → VER-28 founder gate`
+PR #209 is a draft VER-46 source/test candidate. Its migration is unapplied,
+its runtime is undeployed, and it remains non-authorizing. The integrated local
+candidate incorporates later nonce semantics without changing, merging, or
+authorizing remote PR #209.
 
-VER-41 remains Todo and re-scoped behind VER-43 and VER-39.
+## Connector-publication provenance
 
-## Verified live checkpoint
+The identical integrated tree has two narrowly admissible source identities:
 
-- **GitHub:** production baseline is PR #205 merge `c47920dce981478d757a3cc89ef9f337c39908ef`; all four exact-head workflows passed and Copilot was the sole assigned code reviewer.
-- **Edge:** `momo-content-ai-lifecycle` v15 is ACTIVE with intentional in-handler authentication (`verify_jwt=false`). No v15 proof invocation has occurred.
-- **Sites:** v68 deployment `appgdep_6a894fe379108191a767de502d56d5bd` succeeded and its 248-file runtime subtree matches the PR #205 production source. The deployed acceptance-auth-proof runner targets `b30d1aee-7188-43ea-be76-d70ac65e3a22`.
-- **Supabase:** project `mwqkhsvdezeykdpqhqec` is `ACTIVE_HEALTHY` on Supabase Pro with 60 applied migrations. External provider, review, website, scheduling, publishing, and acceptance external-write controls remain disabled.
-- **Acceptance snapshot:** four sessions total, one stored `initiated`, three stored `expired`, zero registered sessions, zero acceptance assets, zero Ready packages, zero connected providers, zero publish-queue rows, and zero publish attempts.
+- the preserved **two-parent local integration** merge, whose exact parents are
+  `fb6fa75d3f91074cbbcc93818ac3f36caf5e6086` and
+  `f406925549bec58c69e12507fc4bb61dec0d2123`; and
+- a **single-parent connector projection** whose sole parent must be canonical
+  main `4e724606eb96cbf7b5ad338d8c23383a493dbca4`, whose diff must be exactly
+  **66 changed paths**, and which permits no delete, rename, or type change.
 
-## Active blocker and authority boundary
+The exact 66-path NUL-delimited list hashes to
+`379b9dc462c476c2c0852bffaca70de9d20c0109b9470b8f676de40d5d76832e`.
+The Git tree object identity is deliberately read from the exact attested commit
+rather than embedded in its own source. The local and connector commits must
+resolve to the same Git tree. The connector commit/ref/PR is **not yet remote**,
+reviewed, merged, or deployed, and this local packet performed no GitHub
+mutation.
 
-The preserved synthetic session `b30d1aee-7188-43ea-be76-d70ac65e3a22` is still stored as `initiated`, but its immutable initiation deadline `2026-08-21T01:05:18.496013Z` has passed. It remains unregistered with no asset, rights, instruction, or ingestion-receipt identity and with `external_write_allowed=false`. This is the exact target hard-coded by the deployed Sites v68 acceptance-auth-proof runner and preserved by Linear VER-43; do not substitute one of the three rows whose stored state is `expired`.
+GitHub may execute the connector head through a **synthetic PR merge**. This is
+an execution-only third recognition route: its parents must be exact main plus
+the exact connector review head; that review head must itself have exact main as
+its sole parent; both trees must match; the event must be `pull_request`; the
+base/head refs must be `main` and
+`release/integrated-candidate-20260823`; and the same exact 66-path contract
+must hold with no delete, rename, or type change. The attestation names the
+tested synthetic commit and connector review head separately. Passing this
+route proves neither a repository merge nor any production mutation.
 
-The proof remains unconsumed. Connected reads expose no reusable Client bearer/refresh authority and no normally configured proof-runner wake credential. The prior v14 request returned 403; no request has reached v15.
+## Integrated source evidence
 
-Do not rewrite, register, expire manually, delete, or otherwise mutate the preserved session. A fresh, explicit one-shot authorization is required before creating one short-lived, least-privileged synthetic Client session or sending the one no-new-media proof. Broad project authority does not substitute for that exact authorization. Revoke the temporary session immediately after the proof.
+- Sites source: 257 files, SHA-256
+  40c25b9bb50abb3525c462743c41d10ee627bfe326f9f11ab03f3fc12f256660.
+- Root/Sites migrations: exact 63-file mirrors, SHA-256
+  16600fa4c2185299456ace94536640d25108d703f54d07f667ab23da0baaa96d,
+  with migrations 61, 62, and 63 pending in that order over production 60.
+- Root/Sites Edge functions: exact 10-file mirrors, SHA-256
+  a85b28f3d3c2df022b18ebfdffd46241430355b45a6667645a5df6e1a3bcddb4.
+- app/momo-readiness-tracker.json remains immutable subordinate v22 history;
+  it is not current R3 authority and was not changed.
 
-## Incomplete gates
+## Authorized post-green sequence
 
-- VER-43 and VER-39 remain In Progress until exact authenticated rejection and bridge evidence exists.
-- VER-26 synthetic success, integrity, isolation, replay/deduplication, concurrency, retry/dead-letter, controlled failure, lineage, cost, and zero-external-action evidence remain incomplete.
-- VER-27 authenticated Client/Team portal proof and the separate Team decision remain incomplete.
-- VER-28 is founder-only and incomplete. `momoGo=false`; automation and agents must not impersonate this decision.
+Database migration apply, the reviewed configured Edge lifecycle deployment,
+and exact Sites publication are authorized only after the exact stable
+candidate head has green CI, Sites Verify, Supabase Verify, and Veroxa Verify;
+a founder-authorized independent reviewer isolated from implementation passes
+the final delta; there are zero actionable unresolved threads; and the exact
+reviewed tree is merged.
+
+For the connector route, first read back the remote commit and require the exact
+single main parent, exact attested Git tree, exact 66-path diff, and no forbidden
+change class. Publishing that review commit is not a merge or a production
+deployment.
+
+Then, in a quiet window:
+
+1. Read the migration-62 cross-actor alias mismatch count and require zero.
+2. Apply migrations 61 → 62 → 63 and read back ledger 63, service-only RPC
+   grants, RLS plus FORCE RLS, empty nonce tables, and dirty-Auth fail-closed
+   predicates.
+3. Deploy the exact reviewed configured Edge lifecycle bundles and read back
+   versions, verify_jwt, bundle hashes, and all seven active-function health
+   records.
+4. Publish the exact 257-file Sites source; verify apex, www, worker errors,
+   and exact source hashes; then record production parity.
+
+The current password credential plus three sessions and three unrevoked refresh
+tokens do not block the additive migrations; they must keep proof admission
+closed. Auth cleanup and fresh proof execution remain unauthorized and require
+separate authority.
+
+Database changes are forward-only: do not run a destructive down migration.
+Capture prior Edge versions/hashes and restore only a schema-compatible exact
+bundle; otherwise repair forward while fail-closed. Sites v68 is the exact
+prior checkpoint and may be restored only after compatibility with the applied
+schema and active Edge bundles is confirmed. No proof or Auth cleanup is
+authorized during rollback.
 
 ## Locked no-action boundary
 
-PR #206 is a status/release-tool reconciliation packet only. **It authorizes no production migration, no Sites or Edge deployment, no provider call, no external write, no authentication proof, no synthetic-session creation, no Momo activation, and no media action.** Runtime convergence is evidence, not permission for another production action.
+This unreviewed local checkout authorizes no immediate mutation and proves no
+merge, apply, deployment, publication, parity, Auth cleanup, or proof. The
+post-green deployment authority above is conditional and does not include
+provider calls, external writes, synthetic-session creation, Momo activation,
+or media action.
 
-IMG_4257 is terminal, immutable, read-only, non-Ready, and has zero retries. Never retry, reprocess, resubmit, move, replace, delete, re-upload, use it as a fixture, or transition it to Ready.
+IMG_4257 is terminal, immutable, read-only, non-Ready, and has zero retries.
+ready_for_team_review is internal evidence, not approval, scheduling,
+publication, provider authority, or founder GO. Publishing, provider writes,
+review replies, messaging, website/listing/menu writes, advertising, external
+scheduling, customer contact, account connection, pricing changes, and
+repository-visibility changes remain fail-closed.
 
-`ready_for_team_review` is internal evidence, not approval, scheduling, publication, provider authority, or founder GO. Publishing, provider writes, review replies, messaging, website/listing/menu writes, advertising, external scheduling, customer contact, account connection, pricing changes, and repository-visibility changes remain fail-closed.
+VER-45, VER-46, VER-43, and VER-39 remain incomplete. VER-26 synthetic
+acceptance, VER-27 authenticated portals and Team decision, and founder-only
+VER-28 remain incomplete.
+<!-- CURRENT_AUTHORITY_COHERENCE_20260823_END -->
