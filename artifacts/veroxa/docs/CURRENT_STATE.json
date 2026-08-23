@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "recordKind": "veroxa_current_state",
   "stateAuthority": "current_deployed_state_and_explicit_forward_candidate",
-  "updatedAt": "2026-08-23T04:06:27Z",
+  "updatedAt": "2026-08-23T04:34:40Z",
   "phase": "r3_hosted_bridge_repair_in_review",
   "currentVerdict": "NOT READY — SAFE PROOF FAILURE ISOLATED; VER-45 REPAIR IN REVIEW",
   "currentStatusCloseout": "artifacts/veroxa/docs/VEROXA_LIVE_STATUS_CLOSEOUT_20260823.json",
@@ -19,6 +19,7 @@
       "repairPullRequestDraft": true,
       "repairBaseCommit": "afcbbeacb9fd95acad30fad2a374e5860978710c",
       "runtimeChangedByPullRequest207": false,
+      "repairCandidateContainsRuntimeChanges": true,
       "requiredWorkflowsGreenForRepair": false,
       "reviewRoute": "founder_authorized_alternate_independent_gpt_5_6_sol_while_copilot_quota_exhausted"
     },
@@ -79,6 +80,9 @@
     "pullRequest": 207,
     "baseCommit": "afcbbeacb9fd95acad30fad2a374e5860978710c",
     "mergeCommit": null,
+    "runtimeSourceChanged": true,
+    "expectedContentLifecycleVersionAfterDeployment": 16,
+    "acceptanceProofOracle": "exact_synthetic_target_and_sqlstate_55000_media_upload_session_expired_to_edge_410_with_allowlisted_rejection_header_then_sites_503_preserved_only_when_header_and_status_are_both_observed",
     "pendingMigrations": [],
     "migration": {
       "filename": "20260815191500_veroxa_preintervention_acceptance_v1.sql",
@@ -141,7 +145,7 @@
     "contentLifecycleV15ProofInvocationCount": 1,
     "reusableClientAuthorityAvailable": false,
     "proofRunnerWakeCredentialConfigured": false,
-    "nextSafeStep": "finish_ver45_review_and_exact_head_green_then_merge_deploy_verify_runtime_parity_then_request_fresh_explicit_one_shot_authorization",
+    "nextSafeStep": "finish_ver45_exact_head_green_and_independent_review_then_merge_exact_reviewed_head_deploy_without_proof_verify_v16_and_sites_runtime_parity_then_request_fresh_explicit_one_shot_authorization",
     "oldSessionEvidenceMustRemainImmutable": true
   },
   "acceptanceSafetySnapshot": {
@@ -224,7 +228,7 @@
     "artifacts/veroxa/docs/SUPABASE_PRO_CAPACITY_AND_WORKFLOW_DIRECTION.md",
     "artifacts/veroxa/docs/VEROXA_DEPLOYMENT_MANIFEST.json",
     "GitHub PR #206 merge afcbbeacb9fd95acad30fad2a374e5860978710c",
-    "GitHub PR #207 VER-45 repair candidate",
+    "GitHub PR #207 VER-45 repair candidate with exact synthetic expiry oracle",
     "Sites v68 deployment appgdep_6a894fe379108191a767de502d56d5bd",
     "Supabase content lifecycle Edge v15 consumed proof status 403 correlation 6e39e5f0-5ce7-4780-a4ea-ec7f79f2f9c1",
     "Supabase live ledger at 60 migrations",
