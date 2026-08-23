@@ -5,6 +5,7 @@ import {
   invokeMomoContentAiLifecycleBridge,
   MomoContentAiLifecycleBridgeError,
   momoContentAiLifecycleBridgeFailure,
+  type MomoContentAiLifecycleAcceptanceProofRejection,
   type MomoContentAiLifecycleBridgeErrorCode,
   type MomoContentAiLifecycleBridgeStage,
   type MomoContentAiLifecycleUpstreamAuthErrorCode,
@@ -35,6 +36,7 @@ type AcceptanceProofBridgeDiagnostic = {
   bridgeCode?: MomoContentAiLifecycleBridgeErrorCode;
   upstreamStatus?: number | null;
   upstreamAuthError?: MomoContentAiLifecycleUpstreamAuthErrorCode | null;
+  upstreamProofRejection?: MomoContentAiLifecycleAcceptanceProofRejection | null;
 };
 
 type FinalizeActor = {
@@ -57,6 +59,7 @@ function captureAcceptanceProofBridgeFailure(
   diagnostic.bridgeCode = error.code;
   diagnostic.upstreamStatus = error.httpStatus;
   diagnostic.upstreamAuthError = error.upstreamAuthError;
+  diagnostic.upstreamProofRejection = error.upstreamAcceptanceProofRejection;
 }
 
 function acceptanceProofReachedExpiredSessionRpc(
@@ -66,7 +69,8 @@ function acceptanceProofReachedExpiredSessionRpc(
     diagnostic.bridgeStage === "response_status" &&
     diagnostic.bridgeCode === "momo_content_ai_lifecycle_bridge_rejected" &&
     diagnostic.upstreamStatus === 410 &&
-    diagnostic.upstreamAuthError === null;
+    diagnostic.upstreamAuthError === null &&
+    diagnostic.upstreamProofRejection === "media_upload_session_expired";
 }
 
 function withAcceptanceProofBridgeDiagnostic(
@@ -97,6 +101,10 @@ function withAcceptanceProofBridgeDiagnostic(
     headers.set(
       "x-veroxa-acceptance-proof-upstream-auth-error",
       diagnostic.upstreamAuthError ?? "none",
+    );
+    headers.set(
+      "x-veroxa-acceptance-proof-upstream-rejection",
+      diagnostic.upstreamProofRejection ?? "none",
     );
   }
   const status = response.status === 503 && !expiredSessionRpc
