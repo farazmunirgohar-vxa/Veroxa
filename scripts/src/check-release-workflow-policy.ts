@@ -1,5 +1,19 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import {
+  classifyIntegratedReleaseMergeContext,
+  integratedReleaseConnectorProjectionBaseCommit,
+  integratedReleaseConnectorProjectionMergeCommit,
+  integratedReleaseConnectorProjectionReviewHeadCommit,
+  integratedReleasePostMergeGuardFixAllowedPaths,
+  integratedReleasePostMergeGuardFixPathListSha256,
+  isIntegratedReleaseSourceOnlyPostMergeRoute,
+  looksLikeIntegratedReleaseLineage,
+  matchesExactChangedPathContract,
+  type IntegratedReleaseCandidateRoute,
+  type IntegratedReleaseGithubContext,
+  type IntegratedReleaseMergeFacts,
+} from "./integrated-release-candidate";
 
 const root = resolve(import.meta.dirname, "../..");
 const workflows = {
@@ -9,6 +23,18 @@ const workflows = {
   "Veroxa Verify": ".github/workflows/veroxa-verify.yml",
 } as const;
 const failures: string[] = [];
+const expectedGuardFixPaths = [
+  "scripts/src/check-chatgpt-sites-migration-source-truth-dispatch.ts",
+  "scripts/src/check-deployment-manifest.ts",
+  "scripts/src/check-release-workflow-policy.ts",
+  "scripts/src/check-rr-release-checkpoint-dispatch.ts",
+  "scripts/src/check-sites-only-deployment-dispatch.ts",
+  "scripts/src/check-supabase-migration-ledger-dispatch.ts",
+  "scripts/src/generate-integrated-release-attestation.ts",
+  "scripts/src/integrated-release-candidate.ts",
+] as const;
+const expectedGuardFixPathListSha256 =
+  "b7e70be9cddef7400e9bdff6ad733525fa0365e65821ed44fff99477e69d13fc";
 
 for (const [expectedName, path] of Object.entries(workflows)) {
   const source = readFileSync(resolve(root, path), "utf8");
@@ -18,14 +44,31 @@ for (const [expectedName, path] of Object.entries(workflows)) {
   if (!/^\s*pull_request:\s*$/m.test(source)) {
     failures.push(`${path} must run for pull requests.`);
   }
-  const pullRequestBlock = source.match(
-    /^\s*pull_request:\s*$([\s\S]*?)(?=^\S|^\s{0,2}push:|^\s{0,2}permissions:)/m,
-  )?.[1] ?? "";
+  if (!/^\s*workflow_dispatch:\s*$/m.test(source)) {
+    failures.push(`${path} must remain manually verifiable.`);
+  }
+  const pullRequestBlock =
+    source.match(
+      /^\s*pull_request:\s*$([\s\S]*?)(?=^\S|^\s{0,2}push:|^\s{0,2}permissions:)/m,
+    )?.[1] ?? "";
   if (!/branches:\s*(?:\[\s*main\s*\]|\n\s*-\s*main)/m.test(pullRequestBlock)) {
     failures.push(`${path} must target pull requests into main.`);
   }
   if (/\n\s+paths(?:-ignore)?:/m.test(pullRequestBlock)) {
-    failures.push(`${path} must not skip the required check through a pull-request path filter.`);
+    failures.push(
+      `${path} must not skip the required check through a pull-request path filter.`,
+    );
+  }
+  const pushBlock =
+    source.match(/^\s*push:\s*$([\s\S]*?)(?=^\S|^\s{0,2}permissions:)/m)?.[1] ??
+    "";
+  if (!/branches:\s*(?:\[\s*main\s*\]|\n\s*-\s*main)/m.test(pushBlock)) {
+    failures.push(`${path} must run after pushes to main.`);
+  }
+  if (/\n\s+paths(?:-ignore)?:/m.test(pushBlock)) {
+    failures.push(
+      `${path} must not skip the required check through a push path filter.`,
+    );
   }
   if (!/permissions:\s*\n\s+contents:\s*read/m.test(source)) {
     failures.push(`${path} must use read-only repository permissions.`);
@@ -33,9 +76,277 @@ for (const [expectedName, path] of Object.entries(workflows)) {
   if (/VEROXA_AI_AUDIT_ENABLED:\s*["']?true/i.test(source)) {
     failures.push(`${path} must not activate paid AI from CI.`);
   }
-  if (/sites_(?:save|deploy)|deploy_site|vercel\s+(?:deploy|--prod)/i.test(source)) {
+  if (
+    /sites_(?:save|deploy)|deploy_site|vercel\s+(?:deploy|--prod)/i.test(source)
+  ) {
     failures.push(`${path} must not bypass the temporary deployment freeze.`);
   }
+}
+
+const expectRoute = (
+  label: string,
+  facts: IntegratedReleaseMergeFacts,
+  context: IntegratedReleaseGithubContext,
+  expected: IntegratedReleaseCandidateRoute | null,
+): void => {
+  const actual = classifyIntegratedReleaseMergeContext(facts, context);
+  if (actual !== expected) {
+    failures.push(
+      `${label}: expected integrated release route ${String(expected)}, received ${String(actual)}.`,
+    );
+  }
+};
+
+const originalPullRequestContext: IntegratedReleaseGithubContext = {
+  eventName: "pull_request",
+  ref: "refs/pull/210/merge",
+  sha: "a".repeat(40),
+  baseRef: "main",
+  headRef: "release/integrated-candidate-20260823",
+};
+const originalMainContext: IntegratedReleaseGithubContext = {
+  eventName: "push",
+  ref: "refs/heads/main",
+  sha: integratedReleaseConnectorProjectionMergeCommit,
+  baseRef: "",
+  headRef: "",
+};
+const originalMergeFacts: IntegratedReleaseMergeFacts = {
+  head: integratedReleaseConnectorProjectionMergeCommit,
+  parentCommits: [
+    integratedReleaseConnectorProjectionBaseCommit,
+    integratedReleaseConnectorProjectionReviewHeadCommit,
+  ],
+  reviewHeadParentCommits: [integratedReleaseConnectorProjectionBaseCommit],
+  headTree: "b".repeat(40),
+  reviewHeadTree: "b".repeat(40),
+};
+expectRoute(
+  "original hosted pull request",
+  { ...originalMergeFacts, head: originalPullRequestContext.sha },
+  originalPullRequestContext,
+  "github_pull_request_synthetic_merge",
+);
+expectRoute(
+  "original reviewed main push",
+  originalMergeFacts,
+  originalMainContext,
+  "github_main_exact_reviewed_merge",
+);
+expectRoute(
+  "original reviewed main manual verification",
+  originalMergeFacts,
+  { ...originalMainContext, eventName: "workflow_dispatch" },
+  "github_main_exact_reviewed_merge",
+);
+for (const [label, context] of [
+  ["wrong main event", { ...originalMainContext, eventName: "schedule" }],
+  ["wrong main ref", { ...originalMainContext, ref: "refs/heads/other" }],
+  ["wrong main SHA", { ...originalMainContext, sha: "c".repeat(40) }],
+] as const) {
+  expectRoute(label, originalMergeFacts, context, null);
+}
+for (const [label, context] of [
+  [
+    "wrong original pull-request SHA",
+    { ...originalPullRequestContext, sha: "c".repeat(40) },
+  ],
+  [
+    "wrong original pull-request base",
+    { ...originalPullRequestContext, baseRef: "other" },
+  ],
+  [
+    "wrong original pull-request head",
+    { ...originalPullRequestContext, headRef: "other" },
+  ],
+] as const) {
+  expectRoute(
+    label,
+    { ...originalMergeFacts, head: originalPullRequestContext.sha },
+    context,
+    null,
+  );
+}
+expectRoute(
+  "wrong original review ancestry",
+  { ...originalMergeFacts, reviewHeadParentCommits: ["d".repeat(40)] },
+  originalMainContext,
+  null,
+);
+expectRoute(
+  "divergent original review tree",
+  { ...originalMergeFacts, reviewHeadTree: "d".repeat(40) },
+  originalMainContext,
+  null,
+);
+
+const guardReviewHead = "e".repeat(40);
+const guardMergeHead = "f".repeat(40);
+const guardMergeFacts: IntegratedReleaseMergeFacts = {
+  head: guardMergeHead,
+  parentCommits: [
+    integratedReleaseConnectorProjectionMergeCommit,
+    guardReviewHead,
+  ],
+  reviewHeadParentCommits: [integratedReleaseConnectorProjectionMergeCommit],
+  headTree: "1".repeat(40),
+  reviewHeadTree: "1".repeat(40),
+};
+const guardPullRequestContext: IntegratedReleaseGithubContext = {
+  eventName: "pull_request",
+  ref: "refs/pull/211/merge",
+  sha: guardMergeHead,
+  baseRef: "main",
+  headRef: "fix/main-push-release-guard-20260823",
+};
+const guardMainContext: IntegratedReleaseGithubContext = {
+  eventName: "push",
+  ref: "refs/heads/main",
+  sha: guardMergeHead,
+  baseRef: "",
+  headRef: "",
+};
+expectRoute(
+  "guard-fix hosted pull request",
+  guardMergeFacts,
+  guardPullRequestContext,
+  "post_merge_guard_fix_pull_request_merge",
+);
+expectRoute(
+  "guard-fix reviewed main push",
+  guardMergeFacts,
+  guardMainContext,
+  "post_merge_guard_fix_main_merge",
+);
+expectRoute(
+  "guard-fix reviewed main manual verification",
+  guardMergeFacts,
+  { ...guardMainContext, eventName: "workflow_dispatch" },
+  "post_merge_guard_fix_main_merge",
+);
+for (const [label, context] of [
+  [
+    "wrong guard-fix main event",
+    { ...guardMainContext, eventName: "schedule" },
+  ],
+  [
+    "wrong guard-fix main ref",
+    { ...guardMainContext, ref: "refs/heads/other" },
+  ],
+  ["wrong guard-fix main SHA", { ...guardMainContext, sha: "2".repeat(40) }],
+] as const) {
+  expectRoute(label, guardMergeFacts, context, null);
+}
+for (const [label, context] of [
+  [
+    "wrong guard-fix pull-request SHA",
+    { ...guardPullRequestContext, sha: "2".repeat(40) },
+  ],
+  [
+    "wrong guard-fix pull-request base",
+    { ...guardPullRequestContext, baseRef: "other" },
+  ],
+  [
+    "wrong guard-fix pull-request head",
+    { ...guardPullRequestContext, headRef: "other" },
+  ],
+] as const) {
+  expectRoute(label, guardMergeFacts, context, null);
+}
+expectRoute(
+  "guard-fix one-parent main push",
+  {
+    ...guardMergeFacts,
+    parentCommits: [integratedReleaseConnectorProjectionMergeCommit],
+  },
+  guardMainContext,
+  null,
+);
+if (
+  !looksLikeIntegratedReleaseLineage(guardMergeHead, [
+    integratedReleaseConnectorProjectionMergeCommit,
+  ])
+) {
+  failures.push(
+    "Malformed guard-fix lineage could fall through to a legacy dispatcher.",
+  );
+}
+if (
+  !isIntegratedReleaseSourceOnlyPostMergeRoute(
+    "github_main_exact_reviewed_merge",
+  ) ||
+  !isIntegratedReleaseSourceOnlyPostMergeRoute(
+    "post_merge_guard_fix_main_merge",
+  ) ||
+  isIntegratedReleaseSourceOnlyPostMergeRoute(
+    "github_pull_request_synthetic_merge",
+  )
+) {
+  failures.push(
+    "Post-merge routes do not share source-only attestation semantics.",
+  );
+}
+expectRoute(
+  "wrong guard-fix review ancestry",
+  { ...guardMergeFacts, reviewHeadParentCommits: ["2".repeat(40)] },
+  guardMainContext,
+  null,
+);
+expectRoute(
+  "divergent guard-fix review tree",
+  { ...guardMergeFacts, reviewHeadTree: "2".repeat(40) },
+  guardMainContext,
+  null,
+);
+
+if (
+  JSON.stringify(integratedReleasePostMergeGuardFixAllowedPaths) !==
+    JSON.stringify(expectedGuardFixPaths) ||
+  integratedReleasePostMergeGuardFixPathListSha256 !==
+    expectedGuardFixPathListSha256
+) {
+  failures.push(
+    "Post-merge guard repair allowlist or anchored path hash drifted.",
+  );
+}
+if (
+  expectedGuardFixPaths.some(
+    (path) =>
+      path.startsWith("artifacts/veroxa-sites/") ||
+      path.startsWith("supabase/"),
+  )
+) {
+  failures.push("Post-merge guard repair allowlist includes runtime source.");
+}
+if (
+  !matchesExactChangedPathContract(
+    expectedGuardFixPaths,
+    [],
+    expectedGuardFixPaths,
+    expectedGuardFixPathListSha256,
+  ) ||
+  matchesExactChangedPathContract(
+    [...expectedGuardFixPaths, "unexpected-path"],
+    [],
+    expectedGuardFixPaths,
+    expectedGuardFixPathListSha256,
+  ) ||
+  matchesExactChangedPathContract(
+    expectedGuardFixPaths.slice(1),
+    [],
+    expectedGuardFixPaths,
+    expectedGuardFixPathListSha256,
+  ) ||
+  matchesExactChangedPathContract(
+    expectedGuardFixPaths,
+    [expectedGuardFixPaths[0]],
+    expectedGuardFixPaths,
+    expectedGuardFixPathListSha256,
+  )
+) {
+  failures.push(
+    "Post-merge guard repair changed-path contract is not fail-closed.",
+  );
 }
 
 const ci = readFileSync(resolve(root, workflows.CI), "utf8");
@@ -45,7 +356,8 @@ for (const marker of [
   "generate-deployment-attestation",
   "actions/upload-artifact@v4",
 ]) {
-  if (!ci.includes(marker)) failures.push(`CI must enforce release marker: ${marker}`);
+  if (!ci.includes(marker))
+    failures.push(`CI must enforce release marker: ${marker}`);
 }
 
 // These two workflows execute the exact-candidate release-manifest guard.
@@ -56,7 +368,11 @@ for (const [name, path] of [
   ["Veroxa Verify", workflows["Veroxa Verify"]],
 ] as const) {
   const source = readFileSync(resolve(root, path), "utf8");
-  if (!/uses:\s*actions\/checkout@v4\s*\n\s*with:\s*\n\s*(?:#[^\n]*\n\s*)*fetch-depth:\s*0\b/m.test(source)) {
+  if (
+    !/uses:\s*actions\/checkout@v4\s*\n\s*with:\s*\n\s*(?:#[^\n]*\n\s*)*fetch-depth:\s*0\b/m.test(
+      source,
+    )
+  ) {
     failures.push(
       `${path} must use fetch-depth: 0 because ${name} runs the exact-candidate release-manifest guard.`,
     );
@@ -70,5 +386,5 @@ if (failures.length) {
 }
 
 console.log(
-  "Four-workflow release policy passed: CI, Sites, Supabase, and Veroxa checks are configured on main pull requests and cannot deploy or activate AI.",
+  "Four-workflow release policy passed: CI, Sites, Supabase, and Veroxa checks cover pull requests, main pushes, and manual verification without deploying or activating AI.",
 );

@@ -24,7 +24,9 @@ import {
   assertIntegratedReleaseCandidate,
   integratedReleaseActorRightsMigration,
   integratedReleaseAuthPreflightMigration,
+  integratedReleaseCandidateBinding,
   integratedReleaseNonceLeaseMigration,
+  isIntegratedReleaseSourceOnlyPostMergeRoute,
   isIntegratedReleaseCandidate,
 } from "./integrated-release-candidate";
 import {
@@ -33,6 +35,9 @@ import {
 } from "./ver45-forward-candidate";
 if (isIntegratedReleaseCandidate()) {
   assertIntegratedReleaseCandidate();
+  const sourceOnlyPostMergeRoute = isIntegratedReleaseSourceOnlyPostMergeRoute(
+    integratedReleaseCandidateBinding().route,
+  );
   const rootDir = resolve(repoRoot, "supabase/migrations");
   const mirrorDir = resolve(
     repoRoot,
@@ -52,7 +57,9 @@ if (isIntegratedReleaseCandidate()) {
     );
   }
   console.log(
-    "PASS: exact mirrored migrations 61 to 63 are pending over production 60; post-green apply is authorized but this checkout claims no database mutation.",
+    sourceOnlyPostMergeRoute
+      ? "PASS: exact route-bound source topology preserves the mirrored 63-file migration source tree without asserting the live ledger."
+      : "PASS: exact mirrored migrations 61 to 63 are pending over production 60; post-green apply is authorized but this checkout claims no database mutation.",
   );
 } else if (isNonceIntegrationCandidate()) {
   assertNonceIntegrationCandidate();
@@ -80,7 +87,10 @@ if (isIntegratedReleaseCandidate()) {
 } else if (isBackendIntegrationCandidate()) {
   assertBackendIntegrationCandidate();
   const rootDir = resolve(repoRoot, "supabase/migrations");
-  const mirrorDir = resolve(repoRoot, "artifacts/veroxa-sites/supabase/migrations");
+  const mirrorDir = resolve(
+    repoRoot,
+    "artifacts/veroxa-sites/supabase/migrations",
+  );
   const rootTree = hashTree(rootDir, { suffix: ".sql" });
   const mirrorTree = hashTree(mirrorDir, { suffix: ".sql" });
   if (
@@ -115,7 +125,10 @@ if (isIntegratedReleaseCandidate()) {
     if (!condition) failures.push(message);
   };
   const rootDir = resolve(repoRoot, "supabase/migrations");
-  const mirrorDir = resolve(repoRoot, "artifacts/veroxa-sites/supabase/migrations");
+  const mirrorDir = resolve(
+    repoRoot,
+    "artifacts/veroxa-sites/supabase/migrations",
+  );
   const names = (directory: string): string[] =>
     readdirSync(directory)
       .filter((name) => name.endsWith(".sql") && !name.startsWith("TEMP_"))
@@ -125,15 +138,23 @@ if (isIntegratedReleaseCandidate()) {
   const rootTree = hashTree(rootDir, { suffix: ".sql" });
   const mirrorTree = hashTree(mirrorDir, { suffix: ".sql" });
   const current = JSON.parse(
-    readFileSync(resolve(repoRoot, "artifacts/veroxa/docs/CURRENT_STATE.json"), "utf8"),
-  ) as Record<string, any>;
-  const closeout = JSON.parse(
     readFileSync(
-      resolve(repoRoot, "artifacts/veroxa/docs/VEROXA_LIVE_STATUS_CLOSEOUT_20260823.json"),
+      resolve(repoRoot, "artifacts/veroxa/docs/CURRENT_STATE.json"),
       "utf8",
     ),
   ) as Record<string, any>;
-  const production = current.production?.supabase as Record<string, any> | undefined;
+  const closeout = JSON.parse(
+    readFileSync(
+      resolve(
+        repoRoot,
+        "artifacts/veroxa/docs/VEROXA_LIVE_STATUS_CLOSEOUT_20260823.json",
+      ),
+      "utf8",
+    ),
+  ) as Record<string, any>;
+  const production = current.production?.supabase as
+    | Record<string, any>
+    | undefined;
   const candidateMigration = current.activeCandidate?.migration as
     | Record<string, any>
     | undefined;
@@ -175,8 +196,10 @@ if (isIntegratedReleaseCandidate()) {
   );
   must(
     candidateMigration?.filename === production?.latestCanonicalMigration &&
-      candidateMigration?.sha256 === production?.latestCanonicalMigrationSha256 &&
-      candidateMigration?.candidateMigrationCount === production?.migrationCount &&
+      candidateMigration?.sha256 ===
+        production?.latestCanonicalMigrationSha256 &&
+      candidateMigration?.candidateMigrationCount ===
+        production?.migrationCount &&
       candidateMigration?.candidateMigrationTreeSha256 ===
         production?.migrationTreeSha256 &&
       candidateMigration?.applied === true,
@@ -212,7 +235,7 @@ if (isIntegratedReleaseCandidate()) {
   if (inReview) {
     must(
       current.production?.github?.observedMainCommit ===
-          "afcbbeacb9fd95acad30fad2a374e5860978710c" &&
+        "afcbbeacb9fd95acad30fad2a374e5860978710c" &&
         current.production?.github?.repairPullRequest === 207,
       "Migration ledger check must preserve PR #206 as production while VER-45 is in review.",
     );
@@ -220,18 +243,21 @@ if (isIntegratedReleaseCandidate()) {
   if (mergedDeploymentPending) {
     must(
       current.production?.github?.observedMainCommit ===
-          "07ceebd328e3452f9a3a299bf15c7a686e99256a" &&
+        "07ceebd328e3452f9a3a299bf15c7a686e99256a" &&
         current.production?.github?.latestMergedPullRequest === 207 &&
         current.production?.github?.repairPullRequestMerged === true &&
-        current.production?.github?.repairMergeTreeMatchesReviewedHead === true &&
+        current.production?.github?.repairMergeTreeMatchesReviewedHead ===
+          true &&
         current.activeCandidate?.requiredGates?.repairSourceMerged === true,
       "Migration ledger check must bind the exact reviewed PR #207 merge after source merge.",
     );
   }
   must(
     current.production?.edge?.repairCandidateDeployed === false &&
-      current.activeCandidate?.requiredGates?.repairExactRuntimeDeployed === false &&
-      current.productBoundary?.runtimeOrPlatformMutationPerformedAfterConsumedProof === false,
+      current.activeCandidate?.requiredGates?.repairExactRuntimeDeployed ===
+        false &&
+      current.productBoundary
+        ?.runtimeOrPlatformMutationPerformedAfterConsumedProof === false,
     "Migration ledger check must deny any VER-45 production deployment or database mutation claim.",
   );
   must(

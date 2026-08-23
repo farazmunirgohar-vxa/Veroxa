@@ -17,6 +17,8 @@ import {
 } from "./nonce-integration-candidate";
 import {
   assertIntegratedReleaseCandidate,
+  integratedReleaseCandidateBinding,
+  isIntegratedReleaseSourceOnlyPostMergeRoute,
   isIntegratedReleaseCandidate,
 } from "./integrated-release-candidate";
 import {
@@ -25,8 +27,13 @@ import {
 } from "./ver45-forward-candidate";
 if (isIntegratedReleaseCandidate()) {
   assertIntegratedReleaseCandidate();
+  const sourceOnlyPostMergeRoute = isIntegratedReleaseSourceOnlyPostMergeRoute(
+    integratedReleaseCandidateBinding().route,
+  );
   console.log(
-    "PASS: exact 257-file Sites and ten-file Edge mirror source is production-bound only after green independent review and merge; Sites v68 and Edge v15 remain observed production now.",
+    sourceOnlyPostMergeRoute
+      ? "PASS: exact route-bound source topology preserves the 257-file Sites and ten-file Edge mirror hashes without asserting current deployment versions."
+      : "PASS: exact 257-file Sites and ten-file Edge mirror source is production-bound only after green independent review and merge; Sites v68 and Edge v15 remain observed production now.",
   );
 } else if (isNonceIntegrationCandidate()) {
   assertNonceIntegrationCandidate();
@@ -99,7 +106,7 @@ if (isIntegratedReleaseCandidate()) {
   if (inReview) {
     must(
       current.production?.github?.observedMainCommit ===
-          "afcbbeacb9fd95acad30fad2a374e5860978710c" &&
+        "afcbbeacb9fd95acad30fad2a374e5860978710c" &&
         current.production?.github?.repairPullRequest === 207 &&
         current.production?.github?.repairPullRequestDraft === true &&
         current.production?.github?.runtimeChangedByPullRequest207 === false &&
@@ -107,7 +114,8 @@ if (isIntegratedReleaseCandidate()) {
       "VER-45 Sites-only guard must preserve PR #206 as production main and PR #207 as an undeployed draft repair.",
     );
     must(
-      current.production?.sites?.matchesObservedGitHubMainRuntimeSubtree === true,
+      current.production?.sites?.matchesObservedGitHubMainRuntimeSubtree ===
+        true,
       "VER-45 in-review Sites checkpoint must still match merged PR #206 runtime.",
     );
   }
@@ -115,21 +123,26 @@ if (isIntegratedReleaseCandidate()) {
   if (mergedDeploymentPending) {
     must(
       current.production?.github?.observedMainCommit ===
-          "07ceebd328e3452f9a3a299bf15c7a686e99256a" &&
+        "07ceebd328e3452f9a3a299bf15c7a686e99256a" &&
         current.production?.github?.latestMergedPullRequest === 207 &&
         current.production?.github?.repairPullRequest === 207 &&
         current.production?.github?.repairPullRequestMerged === true &&
         current.production?.github?.repairPullRequestDraft === false &&
-        current.production?.github?.repairMergeTreeMatchesReviewedHead === true &&
+        current.production?.github?.repairMergeTreeMatchesReviewedHead ===
+          true &&
         current.production?.github?.requiredWorkflowsGreenForRepair === true,
       "VER-45 Sites-only guard must bind the exact reviewed PR #207 merge.",
     );
     must(
-      current.production?.sites?.matchesObservedGitHubMainRuntimeSubtree === false &&
-        current.production?.edge?.allActiveFunctionBundleSourcesMatchObservedGitHubMain === false &&
+      current.production?.sites?.matchesObservedGitHubMainRuntimeSubtree ===
+        false &&
+        current.production?.edge
+          ?.allActiveFunctionBundleSourcesMatchObservedGitHubMain === false &&
         current.activeCandidate?.requiredGates?.repairSourceMerged === true &&
-        current.activeCandidate?.requiredGates?.repairExactRuntimeDeployed === false &&
-        current.activeCandidate?.requiredGates?.repairRuntimeParityProven === false,
+        current.activeCandidate?.requiredGates?.repairExactRuntimeDeployed ===
+          false &&
+        current.activeCandidate?.requiredGates?.repairRuntimeParityProven ===
+          false,
       "VER-45 Sites-only guard must fail closed on runtime parity until the merged repair is deployed.",
     );
   }
@@ -151,14 +164,16 @@ if (isIntegratedReleaseCandidate()) {
   );
   must(
     current.acceptanceBlocker?.proofState === "consumed_safe_failure" &&
-      current.acceptanceBlocker?.lastProofIntendedExpiredSessionRpcRejectionProven === false &&
+      current.acceptanceBlocker
+        ?.lastProofIntendedExpiredSessionRpcRejectionProven === false &&
       current.acceptanceBlocker?.lastProofTemporarySessionRevoked === true &&
       current.acceptanceBlocker?.reusableClientAuthorityAvailable === false &&
       current.activeCandidate?.freshProofAuthorizationAvailable === false,
     "VER-45 Sites-only guard must preserve the consumed proof boundary and forbid authority reuse.",
   );
   must(
-    current.productBoundary?.runtimeOrPlatformMutationPerformedAfterConsumedProof === false &&
+    current.productBoundary
+      ?.runtimeOrPlatformMutationPerformedAfterConsumedProof === false &&
       current.productBoundary?.secondAuthenticationProofPerformed === false &&
       current.productBoundary?.realMomoMediaTouched === false &&
       current.img4257?.authorizedRetriesRemaining === 0,

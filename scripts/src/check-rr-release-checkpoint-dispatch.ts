@@ -1,8 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import {
-  repoRoot,
-} from "./release-manifest";
+import { repoRoot } from "./release-manifest";
 import { isAuthorityCoherenceCandidate } from "./authority-coherence-candidate";
 import { assertCurrentAuthorityCoherence } from "./authority-coherence";
 import {
@@ -19,6 +17,8 @@ import {
 } from "./nonce-integration-candidate";
 import {
   assertIntegratedReleaseCandidate,
+  integratedReleaseCandidateBinding,
+  isIntegratedReleaseSourceOnlyPostMergeRoute,
   isIntegratedReleaseCandidate,
 } from "./integrated-release-candidate";
 import {
@@ -27,6 +27,9 @@ import {
 } from "./ver45-forward-candidate";
 if (isIntegratedReleaseCandidate()) {
   assertIntegratedReleaseCandidate();
+  const sourceOnlyPostMergeRoute = isIntegratedReleaseSourceOnlyPostMergeRoute(
+    integratedReleaseCandidateBinding().route,
+  );
   const raw = readFileSync(
     resolve(repoRoot, "artifacts/veroxa/docs/RR_RELEASE_CHECKPOINT.json"),
     "utf8",
@@ -35,7 +38,9 @@ if (isIntegratedReleaseCandidate()) {
     throw new Error("RR checkpoint contains merge markers");
   }
   console.log(
-    "PASS: integrated candidate preserves immutable RR history while current state binds the conditional post-green deployment sequence and unauthorized Auth/proof boundary.",
+    sourceOnlyPostMergeRoute
+      ? "PASS: exact route-bound source topology preserves immutable RR history without rewriting earlier release or live-state evidence."
+      : "PASS: integrated candidate preserves immutable RR history while current state binds the conditional post-green deployment sequence and unauthorized Auth/proof boundary.",
   );
 } else if (isNonceIntegrationCandidate()) {
   assertNonceIntegrationCandidate();
