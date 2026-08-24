@@ -85,7 +85,8 @@ export function isVer46ForwardCandidate(): boolean {
       "diff", "--find-renames", "--name-only", "--diff-filter=ACM",
       `${VER46_BASE_COMMIT}...${candidate}`, "--",
     ]);
-    return VER46_REQUIRED_PATHS.every((path) => changed.includes(path));
+    return changed.length === VER46_REQUIRED_PATHS.length &&
+      VER46_REQUIRED_PATHS.every((path) => changed.includes(path));
   } catch {
     return false;
   }
