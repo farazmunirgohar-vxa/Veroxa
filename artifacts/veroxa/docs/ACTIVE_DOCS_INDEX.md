@@ -4,6 +4,36 @@ Status: highest-level current source-of-truth index. Read this file before relyi
 
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_BEGIN -->
+## 2026-08-24 — Momo owner confirmation and Veroxa Ready preparation v4
+
+Read in this order:
+
+1. `CURRENT_STATE.json` — current connected baseline and held forward candidate.
+2. `CURRENT_MILESTONE.md` — controlling product and release boundary.
+3. `MOMO_VEROXA_READY_PREPARATION_V4_RELEASE_CANDIDATE_20260824.json` — exact
+   source identity, scope, approval state, and non-claims.
+4. `MOMO_OWNER_READY_WORKFLOW_V3_RELEASE_CANDIDATE_20260824.json` — historical
+   live-v70 predecessor source contract.
+5. `VEROXA_LIVE_STATUS_CLOSEOUT_20260823.json` — older immutable evidence only.
+
+Current checkpoint:
+
+- GitHub main is PR #212 merge `b787cdaf50901b5f9fea4b8802f7b7da7d47ea08`.
+- Sites v70 is live; Supabase is healthy on Pro with 64 migrations; media
+  lifecycle Edge v4 and content lifecycle Edge v16 are active.
+- The reconstructed v4 packet is local only. Public GitHub publication requires
+  Faraz's explicit approval of the final exact local commit.
+- Only the real restaurant owner confirms all restaurant details atomically.
+  Team cannot perform or replace that decision.
+- Veroxa automatically enhances and byte-verifies the image and builds grounded
+  SEO plus Instagram, Facebook, and Google Business variants before Ready.
+- Team first acts at Ready: approve the exact internal scheduling handoff or
+  reject with typed feedback that creates a new immutable Veroxa revision.
+- No external schedule, post, provider write, account connection, message, or
+  publication is authorized or claimed.
+<!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_END -->
+
 <!-- MOMO_OWNER_READY_WORKFLOW_V3_20260824_BEGIN -->
 ## 2026-08-24 — Momo owner truth and Ready decision v3 (current authority)
 

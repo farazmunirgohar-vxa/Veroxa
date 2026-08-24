@@ -27,7 +27,8 @@ import {
 const CANONICAL_WAKE_BODY = '{"schemaVersion":1}';
 const WAKE_CONTEXT =
   "veroxa:momo-content-ai-dispatch-wake:v1\nPOST\n/api/internal/momo/content-ai/dispatch";
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const SHA256 = /^[0-9a-f]{64}$/u;
 const HMAC = /^[0-9a-f]{64}$/u;
 const MAX_WAKE_BYTES = Math.min(1_024, MOMO_CONTENT_AI_MAX_BODY_BYTES);
@@ -129,8 +130,11 @@ async function boundedText(
 ): Promise<string | null> {
   const declaredHeader = request.headers.get("content-length");
   const declared = declaredHeader === null ? null : Number(declaredHeader);
-  if (declared !== null && (!Number.isSafeInteger(declared) || declared < 0 ||
-    declared > maximumBytes)) return null;
+  if (
+    declared !== null &&
+    (!Number.isSafeInteger(declared) || declared < 0 || declared > maximumBytes)
+  )
+    return null;
   if (!request.body) return null;
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -182,10 +186,15 @@ async function verifyWake(
     throw new DispatchRequestError("method_not_allowed", 405);
   }
   const url = new URL(request.url);
-  if (url.pathname !== "/api/internal/momo/content-ai/dispatch" ||
-    url.search || url.hash ||
-    !request.headers.get("content-type")?.toLowerCase()
-      .startsWith("application/json")) {
+  if (
+    url.pathname !== "/api/internal/momo/content-ai/dispatch" ||
+    url.search ||
+    url.hash ||
+    !request.headers
+      .get("content-type")
+      ?.toLowerCase()
+      .startsWith("application/json")
+  ) {
     throw new DispatchRequestError("invalid_request", 400);
   }
   const raw = await boundedText(request, MAX_WAKE_BYTES);
@@ -196,8 +205,11 @@ async function verifyWake(
   } catch {
     throw new DispatchRequestError("invalid_request", 400);
   }
-  if (!isRecord(parsed) || Object.keys(parsed).length !== 1 ||
-    parsed.schemaVersion !== 1) {
+  if (
+    !isRecord(parsed) ||
+    Object.keys(parsed).length !== 1 ||
+    parsed.schemaVersion !== 1
+  ) {
     throw new DispatchRequestError("invalid_request", 400);
   }
   const timestampText =
@@ -206,9 +218,14 @@ async function verifyWake(
   const signature =
     request.headers.get("x-veroxa-dispatch-signature")?.trim() || "";
   const timestamp = Number(timestampText);
-  if (!/^\d{13}$/u.test(timestampText) || !Number.isSafeInteger(timestamp) ||
-    Math.abs(Date.now() - timestamp) > 60_000 || !UUID.test(nonce) ||
-    !HMAC.test(signature) || !HMAC.test(secret)) {
+  if (
+    !/^\d{13}$/u.test(timestampText) ||
+    !Number.isSafeInteger(timestamp) ||
+    Math.abs(Date.now() - timestamp) > 60_000 ||
+    !UUID.test(nonce) ||
+    !HMAC.test(signature) ||
+    !HMAC.test(secret)
+  ) {
     throw new DispatchRequestError("dispatch_access_required", 403);
   }
   try {
@@ -239,11 +256,15 @@ function truthSnapshot(value: unknown): MomoContentTruthSnapshotField[] | null {
   if (!Array.isArray(value)) return null;
   const result: MomoContentTruthSnapshotField[] = [];
   for (const item of value) {
-    if (!isRecord(item) || typeof item.id !== "string" ||
+    if (
+      !isRecord(item) ||
+      typeof item.id !== "string" ||
       typeof item.fieldKey !== "string" ||
       item.evidenceClass !== "real_owner" ||
       typeof item.ownerConfirmedAt !== "string" ||
-      !Object.hasOwn(item, "value")) return null;
+      !Object.hasOwn(item, "value")
+    )
+      return null;
     result.push({
       id: item.id,
       fieldKey: item.fieldKey,
@@ -270,18 +291,27 @@ function dispatchClaim(
     "instagram",
     "google_business",
   ]);
+  const revisionGeneration = row.revision_generation;
+  const revisionFeedback = row.revision_feedback;
+  const revisionFeedbackSha256 = row.revision_feedback_sha256;
   let signedSourceUrl: URL;
   try {
     signedSourceUrl = new URL(String(row.signed_source_url || ""));
-    if (signedSourceUrl.protocol !== "https:" ||
+    if (
+      signedSourceUrl.protocol !== "https:" ||
       signedSourceUrl.origin !== allowedSourceOrigin ||
-      signedSourceUrl.username || signedSourceUrl.password ||
-      signedSourceUrl.hash) throw new Error();
+      signedSourceUrl.username ||
+      signedSourceUrl.password ||
+      signedSourceUrl.hash
+    )
+      throw new Error();
   } catch {
     return null;
   }
-  if (!isMomoContentUuid(row.run_id) ||
-    typeof row.request_hash !== "string" || !SHA256.test(row.request_hash) ||
+  if (
+    !isMomoContentUuid(row.run_id) ||
+    typeof row.request_hash !== "string" ||
+    !SHA256.test(row.request_hash) ||
     !isMomoContentUuid(row.restaurant_id) ||
     !isMomoContentUuid(row.requested_by) ||
     typeof row.source_storage_path !== "string" ||
@@ -292,19 +322,38 @@ function dispatchClaim(
     typeof row.source_content_sha256 !== "string" ||
     !SHA256.test(row.source_content_sha256) ||
     !Number.isSafeInteger(row.source_width) ||
-    !Number.isSafeInteger(row.source_height) || !platforms ||
-    platforms.length < 1 || platforms.length > 3 ||
-    platforms.some((platform) => typeof platform !== "string" ||
-      !allowedPlatforms.has(platform)) || !truth ||
+    !Number.isSafeInteger(row.source_height) ||
+    !platforms ||
+    platforms.length < 1 ||
+    platforms.length > 3 ||
+    platforms.some(
+      (platform) =>
+        typeof platform !== "string" || !allowedPlatforms.has(platform),
+    ) ||
+    !truth ||
     typeof row.truth_snapshot_sha256 !== "string" ||
     !SHA256.test(row.truth_snapshot_sha256) ||
     row.reserved_microusd !== 6_000_000 ||
     !Number.isSafeInteger(row.attempt_count) ||
-    Number(row.attempt_count) < 1 || Number(row.attempt_count) > 8) {
+    Number(row.attempt_count) < 1 ||
+    Number(row.attempt_count) > 8 ||
+    !Number.isSafeInteger(revisionGeneration) ||
+    Number(revisionGeneration) < 0 ||
+    Number(revisionGeneration) > 10 ||
+    (Number(revisionGeneration) === 0 &&
+      (revisionFeedback !== null || revisionFeedbackSha256 !== null)) ||
+    (Number(revisionGeneration) > 0 &&
+      (typeof revisionFeedback !== "string" ||
+        revisionFeedback !== revisionFeedback.trim() ||
+        revisionFeedback.length < 4 ||
+        revisionFeedback.length > 1_000 ||
+        /[\u0000-\u001f\u007f]/u.test(revisionFeedback) ||
+        typeof revisionFeedbackSha256 !== "string" ||
+        !SHA256.test(revisionFeedbackSha256)))
+  ) {
     return null;
   }
-  const signedPathPrefix =
-    "/storage/v1/object/sign/restaurant-media/";
+  const signedPathPrefix = "/storage/v1/object/sign/restaurant-media/";
   let signedStoragePath = "";
   try {
     if (!signedSourceUrl.pathname.startsWith(signedPathPrefix)) return null;
@@ -318,10 +367,14 @@ function dispatchClaim(
   const signedTokens = signedSourceUrl.searchParams.getAll("token");
   const signedDownloads = signedSourceUrl.searchParams.getAll("download");
   const signedToken = signedTokens[0] || "";
-  if (signedStoragePath !== row.source_storage_path ||
-    signedTokens.length !== 1 || signedDownloads.length > 1 ||
-    signedToken.length < 20 || signedToken.length > 4_096 ||
-    signedQueryKeys.some((key) => key !== "token" && key !== "download")) {
+  if (
+    signedStoragePath !== row.source_storage_path ||
+    signedTokens.length !== 1 ||
+    signedDownloads.length > 1 ||
+    signedToken.length < 20 ||
+    signedToken.length > 4_096 ||
+    signedQueryKeys.some((key) => key !== "token" && key !== "download")
+  ) {
     return null;
   }
   return {
@@ -342,10 +395,19 @@ function dispatchClaim(
     requestedBy: row.requested_by,
     signedSourceUrl: signedSourceUrl.toString(),
     attemptCount: Number(row.attempt_count),
+    revisionGeneration: Number(revisionGeneration),
+    revisionFeedback:
+      typeof revisionFeedback === "string" ? revisionFeedback : null,
+    revisionFeedbackSha256:
+      typeof revisionFeedbackSha256 === "string"
+        ? revisionFeedbackSha256
+        : null,
   };
 }
 
-async function boundedSourceBytes(response: Response): Promise<Uint8Array | null> {
+async function boundedSourceBytes(
+  response: Response,
+): Promise<Uint8Array | null> {
   try {
     return await readBoundedResponseBytes(response, {
       maxBytes: MOMO_CONTENT_AI_MAX_SOURCE_BYTES,
@@ -389,8 +451,11 @@ export function createMomoContentAiDispatchHandler(
     } catch {
       return noStore({ error: "dispatch_claim_unavailable" }, 503);
     }
-    if (rawClaim === null || rawClaim === undefined ||
-      (Array.isArray(rawClaim) && rawClaim.length === 0)) {
+    if (
+      rawClaim === null ||
+      rawClaim === undefined ||
+      (Array.isArray(rawClaim) && rawClaim.length === 0)
+    ) {
       return noStore({ status: "idle" }, 200);
     }
     const claim = dispatchClaim(rawClaim, dependencies.allowedSourceOrigin);
@@ -428,18 +493,24 @@ export function createMomoContentAiDispatchHandler(
     });
     if (!controlPreflight.allowed) {
       const recorded = await release("task_preflight_denied", false);
-      return noStore({
-        status: recorded ? "blocked" : "finalization_uncertain",
-        externalWriteAllowed: false,
-      }, recorded ? 422 : 503);
+      return noStore(
+        {
+          status: recorded ? "blocked" : "finalization_uncertain",
+          externalWriteAllowed: false,
+        },
+        recorded ? 422 : 503,
+      );
     }
 
     if (!momoContentAiReservationFitsProviderEnvelope(claim)) {
       const recorded = await release("provider_input_envelope_exceeded", false);
-      return noStore({
-        status: recorded ? "blocked" : "finalization_uncertain",
-        externalWriteAllowed: false,
-      }, recorded ? 422 : 503);
+      return noStore(
+        {
+          status: recorded ? "blocked" : "finalization_uncertain",
+          externalWriteAllowed: false,
+        },
+        recorded ? 422 : 503,
+      );
     }
 
     let sourceResponse: Response;
@@ -447,27 +518,40 @@ export function createMomoContentAiDispatchHandler(
       sourceResponse = await dependencies.fetchSource(claim.signedSourceUrl);
     } catch {
       const recorded = await release("source_download_unavailable", true);
-      return noStore({
-        status: recorded ? "queued" : "finalization_uncertain",
-        externalWriteAllowed: false,
-      }, recorded ? 202 : 503);
+      return noStore(
+        {
+          status: recorded ? "queued" : "finalization_uncertain",
+          externalWriteAllowed: false,
+        },
+        recorded ? 202 : 503,
+      );
     }
-    if (!sourceResponse.ok ||
-      !sourceResponse.headers.get("content-type")?.toLowerCase()
-        .startsWith("image/jpeg")) {
+    if (
+      !sourceResponse.ok ||
+      !sourceResponse.headers
+        .get("content-type")
+        ?.toLowerCase()
+        .startsWith("image/jpeg")
+    ) {
       const recorded = await release("source_download_unavailable", true);
-      return noStore({
-        status: recorded ? "queued" : "finalization_uncertain",
-        externalWriteAllowed: false,
-      }, recorded ? 202 : 503);
+      return noStore(
+        {
+          status: recorded ? "queued" : "finalization_uncertain",
+          externalWriteAllowed: false,
+        },
+        recorded ? 202 : 503,
+      );
     }
     const bytes = await boundedSourceBytes(sourceResponse);
     if (!bytes || !(await verifyMomoContentAiSourceBytes(claim, bytes))) {
       const recorded = await release("source_verification_failed", false);
-      return noStore({
-        status: recorded ? "blocked" : "finalization_uncertain",
-        externalWriteAllowed: false,
-      }, recorded ? 422 : 503);
+      return noStore(
+        {
+          status: recorded ? "blocked" : "finalization_uncertain",
+          externalWriteAllowed: false,
+        },
+        recorded ? 422 : 503,
+      );
     }
 
     let prepared: { rawBody: string; providerRequestSha256: string };
@@ -479,50 +563,69 @@ export function createMomoContentAiDispatchHandler(
       );
     } catch {
       const recorded = await release("provider_request_build_failed", false);
-      return noStore({
-        status: recorded ? "blocked" : "finalization_uncertain",
-        externalWriteAllowed: false,
-      }, recorded ? 422 : 503);
+      return noStore(
+        {
+          status: recorded ? "blocked" : "finalization_uncertain",
+          externalWriteAllowed: false,
+        },
+        recorded ? 422 : 503,
+      );
     }
 
     const dispatchClaimToken = crypto.randomUUID();
     let began: { runId: string; shouldCall: boolean; status: string };
     try {
-      began = await repeatExact(() => dependencies.begin({
-        runId: claim.runId,
-        requestHash: claim.requestHash,
-        leaseToken,
-        dispatchClaimToken,
-        providerRequestSha256: prepared.providerRequestSha256,
-      }));
-    } catch {
-      try {
-        await repeatExact(() => dependencies.cancelBeforePost({
+      began = await repeatExact(() =>
+        dependencies.begin({
           runId: claim.runId,
           requestHash: claim.requestHash,
           leaseToken,
           dispatchClaimToken,
           providerRequestSha256: prepared.providerRequestSha256,
-          errorCode: "dispatch_begin_unconfirmed",
-        }));
-        return noStore({
-          runId: claim.runId,
-          status: "queued",
-          externalWriteAllowed: false,
-        }, 202);
+        }),
+      );
+    } catch {
+      try {
+        await repeatExact(() =>
+          dependencies.cancelBeforePost({
+            runId: claim.runId,
+            requestHash: claim.requestHash,
+            leaseToken,
+            dispatchClaimToken,
+            providerRequestSha256: prepared.providerRequestSha256,
+            errorCode: "dispatch_begin_unconfirmed",
+          }),
+        );
+        return noStore(
+          {
+            runId: claim.runId,
+            status: "queued",
+            externalWriteAllowed: false,
+          },
+          202,
+        );
       } catch {
-        return noStore({
-          status: "finalization_uncertain",
-          externalWriteAllowed: false,
-        }, 503);
+        return noStore(
+          {
+            status: "finalization_uncertain",
+            externalWriteAllowed: false,
+          },
+          503,
+        );
       }
     }
-    if (began.runId !== claim.runId || !began.shouldCall ||
-      began.status !== "provider_running") {
-      return noStore({
-        status: began.status || "in_progress",
-        externalWriteAllowed: false,
-      }, 202);
+    if (
+      began.runId !== claim.runId ||
+      !began.shouldCall ||
+      began.status !== "provider_running"
+    ) {
+      return noStore(
+        {
+          status: began.status || "in_progress",
+          externalWriteAllowed: false,
+        },
+        202,
+      );
     }
 
     let providerResponse: Response;
@@ -530,111 +633,146 @@ export function createMomoContentAiDispatchHandler(
       providerResponse = await dependencies.callOpenAI(prepared.rawBody);
     } catch {
       try {
-        await repeatExact(() => dependencies.reconcile({
-          runId: claim.runId,
-          requestHash: claim.requestHash,
-          leaseToken,
-          dispatchClaimToken,
-          errorCode: "provider_transport_unknown",
-        }));
+        await repeatExact(() =>
+          dependencies.reconcile({
+            runId: claim.runId,
+            requestHash: claim.requestHash,
+            leaseToken,
+            dispatchClaimToken,
+            errorCode: "provider_transport_unknown",
+          }),
+        );
       } catch {
-        return noStore({
-          status: "finalization_uncertain",
-          externalWriteAllowed: false,
-        }, 503);
+        return noStore(
+          {
+            status: "finalization_uncertain",
+            externalWriteAllowed: false,
+          },
+          503,
+        );
       }
-      return noStore({
-        runId: claim.runId,
-        status: "reconciliation_required",
-        externalWriteAllowed: false,
-      }, 202);
+      return noStore(
+        {
+          runId: claim.runId,
+          status: "reconciliation_required",
+          externalWriteAllowed: false,
+        },
+        202,
+      );
     }
 
     const providerStatus = providerResponse.status;
-    const envelope = await boundedMomoContentAiProviderEnvelope(
-      providerResponse,
-    );
+    const envelope =
+      await boundedMomoContentAiProviderEnvelope(providerResponse);
     const payload = envelope?.payload ?? null;
     if (payload && momoContentAiProviderPayloadBelongsToRun(payload, claim)) {
       try {
-        await repeatExact(() => dependencies.bind({
-          runId: claim.runId,
-          requestHash: claim.requestHash,
-          leaseToken,
-          dispatchClaimToken,
-          providerResponseId: payload.id as string,
-        }));
+        await repeatExact(() =>
+          dependencies.bind({
+            runId: claim.runId,
+            requestHash: claim.requestHash,
+            leaseToken,
+            dispatchClaimToken,
+            providerResponseId: payload.id as string,
+          }),
+        );
       } catch {
-        return noStore({
-          runId: claim.runId,
-          status: "finalization_uncertain",
-          externalWriteAllowed: false,
-        }, 503);
+        return noStore(
+          {
+            runId: claim.runId,
+            status: "finalization_uncertain",
+            externalWriteAllowed: false,
+          },
+          503,
+        );
       }
-      return noStore({
-        runId: claim.runId,
-        status: "provider_running",
-        externalWriteAllowed: false,
-      }, 202);
+      return noStore(
+        {
+          runId: claim.runId,
+          status: "provider_running",
+          externalWriteAllowed: false,
+        },
+        202,
+      );
     }
 
-    if (envelope && isMomoContentAiDefinitiveProviderRejection(
-      providerStatus,
-      providerResponse.headers.get("content-type"),
-      envelope.payload,
-    )) {
+    if (
+      envelope &&
+      isMomoContentAiDefinitiveProviderRejection(
+        providerStatus,
+        providerResponse.headers.get("content-type"),
+        envelope.payload,
+      )
+    ) {
       try {
-        await repeatExact(() => dependencies.rejectAfterPost({
+        await repeatExact(() =>
+          dependencies.rejectAfterPost({
+            runId: claim.runId,
+            requestHash: claim.requestHash,
+            leaseToken,
+            dispatchClaimToken,
+            providerRequestSha256: prepared.providerRequestSha256,
+            providerHttpStatus: providerStatus,
+            providerResponseSha256: envelope.responseSha256,
+            providerRequestId: momoContentAiProviderRequestId(providerResponse),
+          }),
+        );
+      } catch {
+        return noStore(
+          {
+            runId: claim.runId,
+            status: "finalization_uncertain",
+            externalWriteAllowed: false,
+          },
+          503,
+        );
+      }
+      return noStore(
+        {
+          runId: claim.runId,
+          status: "failed",
+          externalWriteAllowed: false,
+        },
+        200,
+      );
+    }
+
+    const errorCode =
+      providerStatus === 429
+        ? "provider_rate_limit_unknown"
+        : providerStatus >= 400 && providerStatus < 500
+          ? "provider_http_rejection_unknown"
+          : providerResponse.ok
+            ? "provider_response_unverifiable"
+            : "provider_transport_unknown";
+    try {
+      await repeatExact(() =>
+        dependencies.reconcile({
           runId: claim.runId,
           requestHash: claim.requestHash,
           leaseToken,
           dispatchClaimToken,
-          providerRequestSha256: prepared.providerRequestSha256,
-          providerHttpStatus: providerStatus,
-          providerResponseSha256: envelope.responseSha256,
-          providerRequestId: momoContentAiProviderRequestId(providerResponse),
-        }));
-      } catch {
-        return noStore({
+          errorCode,
+        }),
+      );
+    } catch {
+      return noStore(
+        {
           runId: claim.runId,
           status: "finalization_uncertain",
           externalWriteAllowed: false,
-        }, 503);
-      }
-      return noStore({
-        runId: claim.runId,
-        status: "failed",
-        externalWriteAllowed: false,
-      }, 200);
+        },
+        503,
+      );
     }
-
-    const errorCode = providerStatus === 429
-      ? "provider_rate_limit_unknown"
-      : providerStatus >= 400 && providerStatus < 500
-      ? "provider_http_rejection_unknown"
-      : providerResponse.ok
-      ? "provider_response_unverifiable"
-      : "provider_transport_unknown";
-    try {
-      await repeatExact(() => dependencies.reconcile({
+    return noStore(
+      {
         runId: claim.runId,
-        requestHash: claim.requestHash,
-        leaseToken,
-        dispatchClaimToken,
-        errorCode,
-      }));
-    } catch {
-      return noStore({
-        runId: claim.runId,
-        status: "finalization_uncertain",
+        status: "reconciliation_required",
         externalWriteAllowed: false,
-      }, 503);
-    }
-    return noStore({
-      runId: claim.runId,
-      status: "reconciliation_required",
-      externalWriteAllowed: false,
-    }, 202);
+      },
+      202,
+    );
   };
 }
 

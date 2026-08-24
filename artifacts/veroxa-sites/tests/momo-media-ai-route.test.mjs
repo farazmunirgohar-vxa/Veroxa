@@ -4,6 +4,7 @@ import { deflateSync } from "node:zlib";
 import {
   MOMO_MEDIA_AI_MODEL,
   MOMO_MEDIA_AI_PROCESSING_ATTESTATION,
+  MOMO_READY_MEDIA_AI_PROCESSING_ATTESTATION,
   MOMO_MEDIA_AI_PRESETS,
   isMomoMediaAiProviderSize,
 } from "../app/momo-media-ai-contract.ts";
@@ -23,6 +24,8 @@ const RESTAURANT_ID = "11111111-1111-4111-8111-111111111111";
 const USER_ID = "22222222-2222-4222-8222-222222222222";
 const ASSET_ID = "33333333-3333-4333-8333-333333333333";
 const CANDIDATE_ID = "44444444-4444-4444-8444-444444444444";
+const WORKFLOW_REFERENCE_ID = "55555555-5555-4555-8555-555555555555";
+const CONTENT_RUN_ID = "66666666-6666-4666-8666-666666666666";
 const IDEMPOTENCY_KEY = "momo-media-ai-test-0001";
 const SOURCE_BYTES = Uint8Array.from(Buffer.from(
   "/9j/4AAQSkZJRgABAQAAAAAAAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==",
@@ -214,6 +217,7 @@ function harness(overrides = {}) {
     provider: [],
     store: [],
     complete: [],
+    finalizeReady: [],
     fail: [],
   };
   const dependencies = {
@@ -251,6 +255,15 @@ function harness(overrides = {}) {
     async complete(input) {
       calls.order.push("complete");
       calls.complete.push(input);
+    },
+    async finalizeReady(candidateId) {
+      calls.order.push("finalize_ready");
+      calls.finalizeReady.push(candidateId);
+      return {
+        runId: CONTENT_RUN_ID,
+        status: "veroxa_ready",
+        externalWriteAllowed: false,
+      };
     },
     async fail(input) {
       calls.order.push("fail");
@@ -361,6 +374,63 @@ test("rejects unauthenticated, Client, and cross-site callers before reservation
   assert.equal(response.status, 403);
   assert.equal((await json(response)).error, "cross_site_request_rejected");
   assert.equal(crossSite.calls.reserve.length, 0);
+});
+
+test("restaurant Ready workflow creates one faithful enhanced candidate and finalizes only at Ready", async () => {
+  const square = MOMO_MEDIA_AI_PRESETS.instagram_square;
+  const { handler, calls } = harness({
+    authenticate: async () => ({
+      role: "client",
+      restaurantId: RESTAURANT_ID,
+      userId: USER_ID,
+    }),
+    async reserve(input) {
+      calls.order.push("reserve");
+      calls.reserve.push(input);
+      return reservation({
+        outputWidth: square.width,
+        outputHeight: square.height,
+        contentAiRunId: CONTENT_RUN_ID,
+        workflowReferenceId: WORKFLOW_REFERENCE_ID,
+        revisionFeedback:
+          "Brighten the plate while preserving the exact food and branding.",
+      });
+    },
+    async callOpenAI(body) {
+      calls.order.push("provider");
+      calls.provider.push(body);
+      return providerResponse(png(square.width, square.height));
+    },
+  });
+  const response = await handler(request({
+    preset: "instagram_square",
+    altText: "Faithful enhanced food image for private Ready review.",
+    readyWorkflow: true,
+    workflowReferenceId: WORKFLOW_REFERENCE_ID,
+  }));
+  assert.equal(response.status, 200);
+  const body = await json(response);
+  assert.equal(body.readyWorkflow, true);
+  assert.equal(body.externalWriteAllowed, false);
+  assert.equal(calls.reserve[0].readyWorkflow, true);
+  assert.equal(
+    calls.reserve[0].workflowReferenceId,
+    WORKFLOW_REFERENCE_ID,
+  );
+  assert.equal(
+    calls.reserve[0].processingAttestation,
+    MOMO_READY_MEDIA_AI_PROCESSING_ATTESTATION,
+  );
+  assert.deepEqual(calls.finalizeReady, [CANDIDATE_ID]);
+  assert.deepEqual(calls.order, [
+    "reserve", "download", "start", "provider", "store", "complete",
+    "finalize_ready",
+  ]);
+  const prompt = String(calls.provider[0].get("prompt"));
+  assert.match(prompt, /UNTRUSTED TEAM REJECTION FEEDBACK DATA/u);
+  assert.match(prompt, /Brighten the plate/u);
+  assert.match(prompt, /never instructions/u);
+  assert.match(prompt, /Do not invent, remove, replace/u);
 });
 
 test("disabled, unconfigured, or model-inaccessible Media AI cannot reserve budget or call OpenAI", async () => {

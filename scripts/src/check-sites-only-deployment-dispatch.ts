@@ -21,6 +21,7 @@ import {
   isIntegratedReleaseSourceOnlyPostMergeRoute,
   isIntegratedReleaseCandidate,
   isMomoOwnerReadyV3Route,
+  isMomoVeroxaReadyV4Route,
 } from "./integrated-release-candidate";
 import {
   assertVer45ForwardCandidate,
@@ -33,7 +34,9 @@ if (isIntegratedReleaseCandidate()) {
     route,
   );
   console.log(
-    isMomoOwnerReadyV3Route(route)
+    isMomoVeroxaReadyV4Route(route)
+      ? "PASS: exact Momo/Veroxa Ready v4 source binds the 263-file Sites candidate and updated ten-file Edge mirror while making no premature Sites or Edge deployment claim."
+      : isMomoOwnerReadyV3Route(route)
       ? "PASS: exact Momo owner/Ready v3 source binds the 260-file Sites candidate, preserves the unchanged ten-file Edge source, and makes no premature Sites publication claim."
       : sourceOnlyPostMergeRoute
         ? "PASS: exact route-bound source topology preserves the 257-file Sites and ten-file Edge mirror hashes without asserting current deployment versions."

@@ -88,19 +88,19 @@ test("Team media supports assessment-only recognition and owns saved-instruction
   assert.match(processorFix, /association_id,[\s\S]{0,80}instruction_submitted_by,[\s\S]{0,80}instruction_evidence_class,[\s\S]{0,80}applied_by/);
   assert.doesNotMatch(processorFix, /association_id,\s*association_id,/);
 
-  assert.match(content, /const attentionCount = role === "team"[\s\S]{0,160}\? openIncidents\.length \+ pendingReadyReviews\.length/);
+  assert.match(content, /const attentionCount =\s*role === "team"[\s\S]{0,260}\?\s*openIncidents\.length \+ pendingReadyReviews\.length/);
   assert.doesNotMatch(content, /\? legacyReviewRuns\.length|\? legacyFailedRuns\.length/);
   assert.match(content, /EXCEPTION-ONLY QUEUE/);
   assert.match(content, /READY REVIEW QUEUE/);
-  assert.match(content, /Approve the exact package for scheduling or reject it with a typed reason for Veroxa\. No external action happens here\./);
+  assert.match(content, /Approve the exact package for scheduling or reject it with\s+a typed reason for Veroxa\. No external action happens\s+here\./);
   assert.match(content, /Legacy v1 history & manual recovery/);
-  assert.match(content, /legacyReviewRuns\.map\(\(item\) => <ContentPackageReviewCard/);
+  assert.match(content, /legacyReviewRuns\.map\(\(item\) =>\s*\(?\s*<ContentPackageReviewCard/);
 
   assert.match(ready, /Veroxa Ready · Team decision required/);
-  assert.match(ready, /Copy and download remain unavailable until the exact current package is approved for scheduling/);
+  assert.match(ready, /Copy and download remain unavailable until the exact current package\s+is approved for scheduling/);
   assert.match(ready, /No schedule · no posting/);
   assert.doesNotMatch(ready, /scheduled_for|scheduledFor|ready_to_post|getMomoReadyPackageStatus/);
-  assert.match(ready, /external writes disabled/);
+  assert.match(ready, /external writes\s+disabled/);
   assert.match(ready, /selected processing upload[\s\S]{0,300}rights record/);
 });
 
@@ -121,8 +121,8 @@ test("acceptance portal headings resolve the active restaurant instead of exposi
   assert.match(page, /<strong>\{restaurantName\}<\/strong><small>Upload → Veroxa Ready → Team decision/);
   assert.match(clientPortal, /aria-label=\{`Secure \$\{restaurantName\} client portal`\}/);
   assert.match(clientPortal, /title=\{`\$\{restaurantName\} workspace`\}/);
-  assert.match(operating, /<MomoIntro eyebrow=\{restaurantName\.toLocaleUpperCase\("en-US"\)\} title="Media"/);
-  assert.match(operating, /<MomoIntro eyebrow=\{restaurantName\.toLocaleUpperCase\("en-US"\)\} title="Content"/);
+  assert.match(operating, /<MomoIntro\s+eyebrow=\{restaurantName\.toLocaleUpperCase\("en-US"\)\}[\s\S]{0,100}title="Media"/);
+  assert.match(operating, /<MomoIntro\s+eyebrow=\{restaurantName\.toLocaleUpperCase\("en-US"\)\}[\s\S]{0,100}title="Content"/);
   assert.match(operating, /<h2>Validated \{restaurantName\} packages<\/h2>/);
   assert.match(operating, /const tenantCopy = \(value: string\)[\s\S]*?replaceAll\("Momo", restaurantName\)/, "Static Team summary copy must resolve to the active restaurant before rendering");
   const operatingAcceptance = [
@@ -141,20 +141,20 @@ test("Client copy presents safe outcomes without internal processing details", a
     readFile(new URL("../app/momo-client-data.ts", import.meta.url), "utf8"),
   ]);
   assert.match(portal, /Identical bytes reused only the private visual assessment/);
-  assert.match(portal, /Permission and restaurant association remain separate for this upload/);
-  assert.match(portal, /v2AttentionReasons\.map\(\(reason\) => clientAttentionMessage\[reason\]\)/);
-  assert.match(portal, /pipelineStatus === "veroxa_ready" &&[\s\S]*?workflow\.rightsConfirmed && restaurantContentEligible/);
-  assert.match(portal, /exact image bytes[\s\S]*?duplicate upload and asset record for this restaurant[\s\S]*?SHA-256 hash[\s\S]*?audit evidence remain stored/);
-  assert.match(portal, /item\.privateAssessmentStatus === null[\s\S]*?You do not need to start or retry anything/);
+  assert.match(portal, /Permission and restaurant\s+association remain separate for this upload/);
+  assert.match(portal, /v2AttentionReasons\s*\.map\(\(reason\) => clientAttentionMessage\[reason\]\)/);
+  assert.match(portal, /pipelineStatus === "veroxa_ready"\s*&&[\s\S]*?workflow\.rightsConfirmed\s*&&\s*restaurantContentEligible/);
+  assert.match(portal, /exact image bytes[\s\S]*?duplicate upload and asset record\s+for this restaurant[\s\S]*?SHA-256 hash[\s\S]*?audit evidence remain stored/);
+  assert.match(portal, /item\.privateAssessmentStatus === null[\s\S]*?You do not need to\s+start or retry anything/);
   assert.match(portal, /verificationPending[\s\S]*?saved and queued for secure recovery[\s\S]*?confirming its recovery status[\s\S]*?You do not need to retry or upload another copy/, "A saved upload whose verification was interrupted must remain queued without inventing a Team exception receipt");
   assert.doesNotMatch(portal, /Finish verification|Retry verification|Start private assessment|Record final association/);
   assert.doesNotMatch(portal, /retryMomoClientMediaVerification|assessMomoClientMedia|recordMomoMediaRestaurantAssociation/);
-  assert.match(portal, /item\.privateAssessmentStatus === "failed"[\s\S]*?Team Faraz exception/);
-  assert.match(portal, /newest\?\.privateAssessmentStatus === "failed" \? "Team Faraz owns the assessment exception"/);
-  assert.match(portal, /privateAssessmentStatus === "failed" \? "Assessment stopped safely"/);
+  assert.match(portal, /item\.privateAssessmentStatus === "failed"[\s\S]*?Team Faraz\s+exception/);
+  assert.match(portal, /newest\?\.privateAssessmentStatus === "failed"\s*\?\s*"Team Faraz owns the assessment exception"/);
+  assert.match(portal, /privateAssessmentStatus === "failed"\s*\?\s*"Assessment stopped safely"/);
   assert.doesNotMatch(portal, /Retry private assessment/);
-  assert.match(portal, /: !item\.sourceMediaDiscarded \? <div className="momo-warning">[\s\S]*?upload instruction is awaiting Veroxa resolution/);
-  assert.match(portal, /!item\.sourceMediaDiscarded && item\.rightsId[\s\S]*?Withdraw future permission/);
+  assert.match(portal, /: !item\.sourceMediaDiscarded \?\s*\(?\s*<div className="momo-warning">[\s\S]*?upload instruction is awaiting Veroxa resolution/);
+  assert.match(portal, /!item\.sourceMediaDiscarded\s*&&\s*item\.rightsId[\s\S]*?Withdraw future permission/);
   assert.match(portal, /!newestSourceMediaDiscarded && newestPrepared/);
   assert.doesNotMatch(portal, /Source SHA-256:\s*\{/u);
   assert.match(data, /client\.rpc\("veroxa_momo_client_upload_status_v4"/);

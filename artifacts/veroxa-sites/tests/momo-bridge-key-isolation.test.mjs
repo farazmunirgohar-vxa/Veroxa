@@ -94,7 +94,7 @@ test("each Edge verifier accepts exactly its old and new transition keys", async
     assert.notEqual(current, previous, `${path} transition keys must be distinct`);
     assert.match(
       source,
-      /const BRIDGE_TRANSITION_PUBLIC_KEYS_SPKI_BASE64\s*=\s*\[\s*BRIDGE_PUBLIC_KEY_SPKI_BASE64,\s*BRIDGE_PREVIOUS_PUBLIC_KEY_SPKI_BASE64,\s*\] as const;/u,
+      /const BRIDGE_TRANSITION_PUBLIC_KEYS_SPKI_BASE64\s*=\s*\[\s*BRIDGE_PUBLIC_KEY_SPKI_BASE64,\s*BRIDGE_PREVIOUS_PUBLIC_KEY_SPKI_BASE64,?\s*\] as const;/u,
     );
     assert.match(
       source,

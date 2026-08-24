@@ -20,6 +20,7 @@ import {
   integratedReleaseCandidateBinding,
   isIntegratedReleaseSourceOnlyPostMergeRoute,
   isIntegratedReleaseCandidate,
+  isMomoVeroxaReadyV4Route,
 } from "./integrated-release-candidate";
 import {
   assertVer45ForwardCandidate,
@@ -38,7 +39,9 @@ if (isIntegratedReleaseCandidate()) {
     throw new Error("RR checkpoint contains merge markers");
   }
   console.log(
-    sourceOnlyPostMergeRoute
+    isMomoVeroxaReadyV4Route(integratedReleaseCandidateBinding().route)
+      ? "PASS: exact Momo/Veroxa Ready v4 source preserves immutable RR history and awaits public branch publication plus exact-head review."
+      : sourceOnlyPostMergeRoute
       ? "PASS: exact route-bound source topology preserves immutable RR history without rewriting earlier release or live-state evidence."
       : "PASS: integrated candidate preserves immutable RR history while current state binds the conditional post-green deployment sequence and unauthorized Auth/proof boundary.",
   );

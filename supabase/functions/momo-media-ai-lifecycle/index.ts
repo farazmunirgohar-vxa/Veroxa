@@ -6,9 +6,7 @@ import {
   validMomoMediaAiLifecycleRequest,
   verifyMomoMediaAiBridgeSignature,
 } from "../_shared/momo-media-ai-lifecycle-contract.ts";
-import {
-  verifyExactBridgePublicKeyTransition,
-} from "../_shared/bridge-public-key-transition.ts";
+import { verifyExactBridgePublicKeyTransition } from "../_shared/bridge-public-key-transition.ts";
 
 const BRIDGE_PUBLIC_KEY_SPKI_BASE64 =
   "MCowBQYDK2VwAyEApQwivBwLHZudO4CJIyOHOuvikKrlGwdf26gQJ2MPQDM=";
@@ -83,8 +81,7 @@ function namedEnvironmentKey(
         if (preferred.startsWith(modernPrefix)) return preferred;
         const fallback = Object.values(parsed).find(
           (value) =>
-            typeof value === "string" &&
-            value.trim().startsWith(modernPrefix),
+            typeof value === "string" && value.trim().startsWith(modernPrefix),
         );
         if (typeof fallback === "string") return fallback.trim();
       }
@@ -98,25 +95,30 @@ function namedEnvironmentKey(
 async function rawRequestBody(request: Request): Promise<string | null> {
   const declaredLength = Number(request.headers.get("content-length") || "0");
   if (
-    !request.headers.get("content-type")?.toLowerCase()
+    !request.headers
+      .get("content-type")
+      ?.toLowerCase()
       .startsWith("application/json") ||
     !Number.isSafeInteger(declaredLength) ||
     declaredLength < 0 ||
     declaredLength > MAX_REQUEST_BYTES
-  ) return null;
+  ) {
+    return null;
+  }
   const raw = await request.text();
   if (
     raw.length < 2 ||
     new TextEncoder().encode(raw).byteLength > MAX_REQUEST_BYTES
-  ) return null;
+  ) {
+    return null;
+  }
   return raw;
 }
 
 function parseRequestBody(raw: string): MomoMediaAiLifecycleRequest | null {
   try {
     const parsed = JSON.parse(raw);
-    return isPlainObject(parsed) &&
-        validMomoMediaAiLifecycleRequest(parsed)
+    return isPlainObject(parsed) && validMomoMediaAiLifecycleRequest(parsed)
       ? parsed
       : null;
   } catch {
@@ -127,19 +129,23 @@ function parseRequestBody(raw: string): MomoMediaAiLifecycleRequest | null {
 function jsonEqual(left: unknown, right: unknown): boolean {
   if (left === right) return true;
   if (Array.isArray(left) || Array.isArray(right)) {
-    return Array.isArray(left) &&
+    return (
+      Array.isArray(left) &&
       Array.isArray(right) &&
       left.length === right.length &&
-      left.every((value, index) => jsonEqual(value, right[index]));
+      left.every((value, index) => jsonEqual(value, right[index]))
+    );
   }
   if (!isPlainObject(left) || !isPlainObject(right)) return false;
   const leftKeys = Object.keys(left).sort();
   const rightKeys = Object.keys(right).sort();
-  return leftKeys.length === rightKeys.length &&
+  return (
+    leftKeys.length === rightKeys.length &&
     leftKeys.every(
       (key, index) =>
         key === rightKeys[index] && jsonEqual(left[key], right[key]),
-    );
+    )
+  );
 }
 
 async function exactTerminalReplay(
@@ -166,7 +172,9 @@ async function exactTerminalReplay(
     !candidate ||
     candidate.requested_by !== actorId ||
     candidate.request_hash !== body.requestHash
-  ) return null;
+  ) {
+    return null;
+  }
   if (body.operation === "fail") {
     return candidate.status === "failed" &&
         candidate.provider_error_code === body.errorCode
@@ -192,10 +200,9 @@ Deno.serve(async (request: Request): Promise<Response> => {
     return response({ error: "method_not_allowed" }, 405);
   }
   const authorization = request.headers.get("authorization")?.trim() || "";
-  if (
-    !authorization.startsWith("Bearer ") ||
-    authorization.length > 8_200
-  ) return response({ error: "team_access_required" }, 403);
+  if (!authorization.startsWith("Bearer ") || authorization.length > 8_200) {
+    return response({ error: "team_access_required" }, 403);
+  }
   const accessToken = authorization.slice("Bearer ".length);
   const rawBody = await rawRequestBody(request);
   if (!rawBody) return response({ error: "invalid_request" }, 400);
@@ -209,9 +216,8 @@ Deno.serve(async (request: Request): Promise<Response> => {
         nonce: request.headers.get("x-veroxa-media-ai-nonce")?.trim() || "",
         accessToken,
         body: rawBody,
-        signature: request.headers.get(
-          "x-veroxa-media-ai-signature",
-        )?.trim() || "",
+        signature: request.headers.get("x-veroxa-media-ai-signature")?.trim() ||
+          "",
       }),
   );
   if (!bridgeVerified) {
@@ -251,7 +257,7 @@ Deno.serve(async (request: Request): Promise<Response> => {
     accessToken,
   );
   if (userError || !userData.user || !UUID_PATTERN.test(userData.user.id)) {
-    return response({ error: "team_access_required" }, 403);
+    return response({ error: "momo_access_required" }, 403);
   }
 
   const admin = createClient(supabaseUrl, secretKey, {
@@ -267,9 +273,9 @@ Deno.serve(async (request: Request): Promise<Response> => {
 
   let rpc:
     | "veroxa_momo_media_ai_lifecycle_preflight_v1"
-    | "veroxa_start_momo_media_ai_provider_v1"
-    | "veroxa_complete_momo_media_ai_candidate_v1"
-    | "veroxa_fail_momo_media_ai_candidate_v1";
+    | "veroxa_start_momo_media_ai_provider_v2"
+    | "veroxa_complete_momo_media_ai_candidate_v2"
+    | "veroxa_fail_momo_media_ai_candidate_v2";
   let parameters: JsonObject;
   if (body.operation === "preflight") {
     rpc = "veroxa_momo_media_ai_lifecycle_preflight_v1";
@@ -278,14 +284,14 @@ Deno.serve(async (request: Request): Promise<Response> => {
       p_actor_id: userData.user.id,
     };
   } else if (body.operation === "start") {
-    rpc = "veroxa_start_momo_media_ai_provider_v1";
+    rpc = "veroxa_start_momo_media_ai_provider_v2";
     parameters = {
       p_candidate_id: body.candidateId,
       p_request_hash: body.requestHash,
       p_actor_id: userData.user.id,
     };
   } else if (body.operation === "complete") {
-    rpc = "veroxa_complete_momo_media_ai_candidate_v1";
+    rpc = "veroxa_complete_momo_media_ai_candidate_v2";
     parameters = {
       p_candidate_id: body.candidateId,
       p_request_hash: body.requestHash,
@@ -301,7 +307,7 @@ Deno.serve(async (request: Request): Promise<Response> => {
       p_actor_id: userData.user.id,
     };
   } else if (body.operation === "fail") {
-    rpc = "veroxa_fail_momo_media_ai_candidate_v1";
+    rpc = "veroxa_fail_momo_media_ai_candidate_v2";
     parameters = {
       p_candidate_id: body.candidateId,
       p_request_hash: body.requestHash,

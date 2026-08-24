@@ -1,5 +1,29 @@
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_BEGIN -->
+## 2026-08-24 — Momo owner confirmation and Veroxa Ready preparation v4
+
+- **Authority chain:** `CURRENT_STATE.json` → `CURRENT_MILESTONE.md` →
+  `MOMO_VEROXA_READY_PREPARATION_V4_RELEASE_CANDIDATE_20260824.json` → exact
+  connected-platform readback.
+- **Live baseline:** main is PR #212 merge `b787cdaf…`; Sites v70 is live;
+  Supabase is healthy on Pro with 64 migrations; media lifecycle Edge v4 and
+  content lifecycle Edge v16 are active.
+- **Restaurant authority:** the active real-owner Client confirms/corrects all
+  current restaurant details atomically. Team has no confirmation UI, API, RPC,
+  grant, or policy path.
+- **Veroxa preparation:** after owner-authorized upload, Veroxa owns image
+  enhancement, byte verification, grounded SEO/copy/hashtags/alt text, and
+  Instagram/Facebook/Google Business variants before Ready.
+- **Ready decision:** Team enters only at Ready. Approval is an internal
+  scheduling handoff; typed rejection creates a new immutable Veroxa revision.
+- **Publication hold:** the reconstructed candidate is local. Public GitHub push
+  requires explicit approval of the final exact commit. Migration 65, Edge, and
+  Sites deployment remain separate, unperformed production actions.
+- **No GO:** no provider connection, external schedule, post, publication,
+  message, website write, review reply, Momo GO, or founder GO is created here.
+<!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_END -->
+
 <!-- MOMO_OWNER_READY_WORKFLOW_V3_20260824_BEGIN -->
 ## 2026-08-24 — Momo owner truth and Ready decision v3 (current authority)
 

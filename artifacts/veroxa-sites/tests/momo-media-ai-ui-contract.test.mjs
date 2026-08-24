@@ -569,9 +569,9 @@ test("human decisions remain actor-checked while provider lifecycle RPCs cross o
   assert.match(edgeFunction, /p_actor_id: userData\.user\.id/g);
   for (const rpc of [
     "veroxa_momo_media_ai_lifecycle_preflight_v1",
-    "veroxa_start_momo_media_ai_provider_v1",
-    "veroxa_complete_momo_media_ai_candidate_v1",
-    "veroxa_fail_momo_media_ai_candidate_v1",
+    "veroxa_start_momo_media_ai_provider_v2",
+    "veroxa_complete_momo_media_ai_candidate_v2",
+    "veroxa_fail_momo_media_ai_candidate_v2",
   ]) {
     assert.match(edgeFunction, new RegExp(`"${rpc}"`));
   }

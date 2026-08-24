@@ -31,6 +31,15 @@ const ownerReadyV3Migration = read(
 const ownerReadyV3Tests = read(
   "artifacts/veroxa-sites/tests/momo-owner-ready-workflow-v3.test.mjs",
 );
+const veroxaReadyV4Migration = read(
+  "supabase/migrations/20260824190000_momo_veroxa_ready_preparation_v4.sql",
+);
+const veroxaReadyV4Tests = read(
+  "artifacts/veroxa-sites/tests/momo-veroxa-ready-preparation-v4.test.mjs",
+);
+const mediaLifecycleEdge = read(
+  "supabase/functions/momo-media-ai-lifecycle/index.ts",
+);
 const teamSummary = read("artifacts/veroxa-sites/app/momo-team-summary.ts");
 const page = read("artifacts/veroxa-sites/app/page.tsx");
 const mediaGuidance = read("artifacts/veroxa-sites/app/momo-media-guidance.ts");
@@ -85,6 +94,9 @@ const must = (condition: boolean, message: string) => {
 const mustMatch = (source: string, pattern: RegExp, message: string) => {
   must(pattern.test(source), message);
 };
+const compact = (source: string) => source.replace(/\s+/gu, "");
+const contains = (source: string, marker: string) =>
+  source.includes(marker) || compact(source).includes(compact(marker));
 
 const forbidden = [
   '"team_verified"',
@@ -133,14 +145,14 @@ for (const marker of [
   );
 }
 for (const marker of [
-  "unscheduled Veroxa Ready",
+  "No schedule or posting",
   "Identical bytes reused only the private visual assessment",
-  "Permission and restaurant association remain separate for this upload",
+  "confirm permission and restaurant association",
   "Veroxa Ready · awaiting Team decision.",
   "Nothing was posted, scheduled, or connected",
 ]) {
   must(
-    clientUi.includes(marker),
+    contains(clientUi, marker),
     `Sites v36 Client surface is missing its lineage/safety boundary: ${marker}`,
   );
 }
@@ -266,7 +278,7 @@ for (const marker of [
   "Immutable go / no-go evidence",
 ]) {
   must(
-    ui.includes(marker) || ownerTruthContract.includes(marker),
+    contains(ui, marker) || contains(ownerTruthContract, marker),
     `Sites UI is not aligned to the operating schema: ${marker}`,
   );
 }
@@ -318,7 +330,7 @@ for (const marker of [
   "export function hydrateMomoClientSnapshot",
 ]) {
   must(
-    data.includes(marker),
+    contains(data, marker),
     `Sites data adapter missing a required write contract: ${marker}`,
   );
 }
@@ -659,32 +671,50 @@ for (const marker of [
   "Nothing is scheduled, posted, or connected from this screen.",
 ]) {
   must(
-    clientUi.includes(marker),
+    contains(clientUi, marker),
     `One-step Client rights handoff is missing its fail-closed marker: ${marker}`,
   );
 }
 for (const [source, marker] of [
   [clientUi, "Confirm all restaurant details"],
-  [clientUi, "This is not a Team Veroxa confirmation step"],
   [clientData, '"veroxa_owner_confirm_all_truth_v2"'],
   [data, 'rpc("veroxa_momo_ready_review_status_v3"'],
-  [data, '"veroxa_decide_momo_ready_package_v3"'],
+  [data, '"veroxa_decide_momo_ready_package_v4"'],
   [ui, "Approve for scheduled posting"],
   [ui, "Required rejection reason for Veroxa"],
-  [ui, "the private original remains available"],
+  [ui, "byte-verified enhanced PNG"],
+  [ui, "replacement revision queued"],
   [ownerReadyV3Migration, "active_real_owner_client_required"],
   [ownerReadyV3Migration, "complete_truth_profile_changed_refresh_required"],
   [ownerReadyV3Migration, "lock table public.veroxa_restaurant_truth_fields"],
   [ownerReadyV3Migration, "momo_ready_rejection_reason_required_v3"],
   [ownerReadyV3Migration, "approved_pending_schedule_configuration"],
+  [veroxaReadyV4Migration, "pg_advisory_xact_lock"],
+  [veroxaReadyV4Migration, "momo_ready_images_v4"],
+  [veroxaReadyV4Migration, "momo_ready_revision_requests_v4"],
+  [veroxaReadyV4Migration, "veroxa_decide_momo_ready_package_v4"],
+  [mediaLifecycleEdge, "veroxa_start_momo_media_ai_provider_v2"],
   [ownerReadyV3Tests, "the complete truth action is real-owner-only and transactional"],
   [ownerReadyV3Tests, "rejection is reasoned feedback and does not call the destructive v2 path"],
+  [veroxaReadyV4Tests, "restaurant all-details confirmation is atomic and the single-field bypass is revoked"],
+  [veroxaReadyV4Tests, "typed rejection creates a new immutable revision and is prompt-injection bounded"],
 ] as const) {
   must(
-    source.includes(marker),
+    contains(source, marker),
     `Momo owner/Ready v3 operating contract is missing: ${marker}`,
   );
 }
+mustMatch(
+  clientUi,
+  /This is not a Team Veroxa\s+confirmation step/u,
+  "Restaurant truth confirmation must remain outside Team Veroxa authority",
+);
+must(
+  !veroxaReadyV4Migration.includes(
+    "lock table public.veroxa_restaurant_truth_fields",
+  ),
+  "Ready v4 must use restaurant-scoped advisory locking instead of a relation-wide truth lock",
+);
 must(
   clientData.includes("input.rightsAttested !== true") &&
     clientData.includes('throw new Error("media_rights_attestation_required")'),
@@ -697,7 +727,7 @@ mustMatch(
 );
 mustMatch(
   clientUi,
-  /type="checkbox" checked=\{uploadAttested && selectedFileToken !== null && attestedFileToken === selectedFileToken\}[\s\S]*?required[\s\S]*?current offering from \{restaurantName\}[\s\S]*?Instagram, Facebook, and Google Business content preparation/,
+  /type="checkbox"[\s\S]{0,300}?checked=\{[\s\S]{0,300}?uploadAttested[\s\S]{0,300}?attestedFileToken === selectedFileToken[\s\S]{0,400}?required[\s\S]*?current offering from \{restaurantName\}[\s\S]*?Instagram, Facebook, and Google Business content preparation/,
   "The one-step Client UI must expose one file-bound required rights and current-offering attestation",
 );
 
@@ -747,7 +777,7 @@ must(
 );
 must(
   ui.includes("selected processing upload") &&
-    clientUi.includes("Permission and restaurant association remain separate for this upload"),
+    contains(clientUi, "confirm permission and restaurant association"),
   "Team Ready diagnostics must retain source lineage while the Client surface stays implementation-safe",
 );
 const readyCardStart = ui.indexOf("function VeroxaReadyPackageCard");
@@ -785,12 +815,12 @@ for (const marker of [
 // navigation, not a discoverable sign-out control.
 mustMatch(
   clientUi,
-  /className="client-sign-out"[\s\S]*?onClick=\{signOut\}[\s\S]*?>Sign out<\/button>/,
+  /className="client-sign-out"[\s\S]*?onClick=\{signOut\}[\s\S]*?>\s*Sign out\s*<\/button>/,
   "Client desktop must expose an explicit sign-out action",
 );
 mustMatch(
   clientUi,
-  /className="client-more-sign-out"[\s\S]*?onClick=\{signOut\}[\s\S]*?>Sign out of Veroxa<\/button>/,
+  /className="client-more-sign-out"[\s\S]*?onClick=\{signOut\}[\s\S]*?>\s*Sign out of Veroxa\s*<\/button>/,
   "Client mobile navigation must expose an explicit sign-out action",
 );
 mustMatch(

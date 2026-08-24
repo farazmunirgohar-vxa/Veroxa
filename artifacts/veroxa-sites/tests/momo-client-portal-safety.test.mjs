@@ -69,7 +69,7 @@ test("the real dedicated Client portal exposes truthful list/thread states and s
   assert.match(portal, /threadRequestId === selected \? messages : \[\]/u);
   assert.match(portal, /Requests are temporarily unavailable\./u);
   assert.match(portal, /Conversation temporarily unavailable\./u);
-  assert.match(portal, /visibleThreadState === "ready" && <form/u,
+  assert.match(portal, /visibleThreadState === "ready" &&\s*\(?\s*<form/u,
     "a failed or still-loading thread must not expose the reply composer");
   assert.match(portal, /<p>\{item\.details\}<\/p>/u);
   assert.match(portal, /Affected surface: \$\{item\.context\.affectedPlatform\}/u);
@@ -103,10 +103,10 @@ test("file decoding, attestation, and submit controls stay bound to one exact se
   assert.match(portal, /const selectionToken = \+\+fileSelectionSequence\.current/u);
   assert.match(portal, /if \(selectionToken !== fileSelectionSequence\.current\) return/u);
   assert.match(portal, /attestedFileToken !== selectedFileToken/u);
-  assert.match(portal, /setAttestedFileToken\(event\.target\.checked \? selectedFileToken : null\)/u);
-  assert.match(portal, /type="file" disabled=\{busy\}/u,
+  assert.match(portal, /setAttestedFileToken\(\s*event\.target\.checked\s*\?\s*selectedFileToken\s*:\s*null,?\s*\)/u);
+  assert.match(portal, /type="file"\s+disabled=\{busy\}/u,
     "the user must not change the selected file while its upload is submitting");
-  assert.match(portal, /disabled=\{busy \|\| fileValidationBusy \|\| !file\}/u);
+  assert.match(portal, /disabled=\{\s*busy\s*\|\|\s*fileValidationBusy\s*\|\|\s*!file\s*\}/u);
 });
 
 test("Team request selection resets every request-specific draft and unloaded threads block actions", async () => {
@@ -124,7 +124,7 @@ test("Team request selection resets every request-specific draft and unloaded th
     "setLastLinkedWorkId(null)",
   ]) assert.ok(center.includes(reset), `${reset} must run when the selected request changes`);
   assert.match(center, /if \(visibleThreadState !== "ready"\) return/u);
-  assert.match(center, /Load this request’s confirmed private thread before adding a message\./u);
+  assert.match(center, /Load this request’s confirmed private thread before adding a\s+message\./u);
   assert.match(center, /Reload private thread/u);
 });
 

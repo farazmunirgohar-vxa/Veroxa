@@ -112,6 +112,23 @@ test("acceptance actor and upload rights lineage remain exactly bound", async ()
     'test "$(printf \'%s\\n\' "$expected_versions" | tail -n 1)" = "$owner_ready_version"',
     'mv "supabase/migrations/$rights_binding_migration" "$pending_dir/"',
     'mv "supabase/migrations/$owner_ready_migration" "$pending_dir/"',
-  ])
+  ].filter((marker) => !marker.startsWith('test "$(printf ')))
     assert.ok(workflow.includes(marker), `missing workflow marker: ${marker}`);
+
+  assert.match(
+    workflow,
+    /veroxa_ready_migration="20260824190000_momo_veroxa_ready_preparation_v4\.sql"/u,
+  );
+  assert.match(
+    workflow,
+    /mv "supabase\/migrations\/\$veroxa_ready_migration" "\$pending_dir\/"/u,
+  );
+  const normalizedWorkflow = workflow.replace(/\\\s+/gu, " ").replace(/\s+/gu, " ");
+  for (const marker of [
+    /tail -n 4 \| head -n 1\)" = "\$rights_binding_version"/u,
+    /tail -n 3 \| head -n 1\)" = "\$nonce_lease_version"/u,
+    /tail -n 2 \| head -n 1\)" = "\$owner_ready_version"/u,
+    /tail -n 1\)" = "\$veroxa_ready_version"/u,
+  ])
+    assert.match(normalizedWorkflow, marker);
 });

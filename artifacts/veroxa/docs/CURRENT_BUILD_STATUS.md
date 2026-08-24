@@ -2,6 +2,45 @@
 
 # Veroxa Current Build Status
 
+<!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_BEGIN -->
+## 2026-08-24 — Momo/Veroxa Ready preparation v4 reconstructed candidate
+
+- **Verdict:** RELEASE CANDIDATE, LOCAL ONLY. Canonical main plus preserved v4
+  application source has been reconstructed; public GitHub push requires a new
+  explicit approval after the final local commit and verification report.
+- **Live baseline:** GitHub main is PR #212 merge `b787cdaf…`; Sites v70 is
+  live; Supabase is healthy on Pro at 64 migrations; media lifecycle Edge v4
+  and content lifecycle Edge v16 are active.
+- **Restaurant authority:** only the active real-owner Client confirms the
+  complete restaurant profile. All current fields apply atomically; Team has no
+  owner-confirmation function, and the legacy single-field bypass is revoked.
+- **Veroxa preparation:** the upload starts private Veroxa preparation. Ready
+  requires a storage-read-back, byte-verified enhanced PNG plus grounded SEO,
+  captions, hashtags, alt text, and Instagram/Facebook/Google Business variants.
+- **Team decision:** Team first acts at Ready. Approval records the exact-package
+  internal scheduling handoff. Rejection requires typed feedback and creates a
+  new immutable Veroxa revision; it does not delete the source or evidence.
+- **External boundary:** there is no provider connection, time choice, external
+  schedule, post, publication, message, or other external write.
+- **Exact source:** 51 allowlisted paths; Sites is 263 files at
+  `f9371b50bb9dc5b861f0ba8f6039777cc489c7fd1065473099d7283f1ab36e61`;
+  migrations are 65 exact root/Sites mirrors at `44daf154…`; Edge functions are
+  10 exact root/Sites mirrors at `e9deb968…`.
+- **Local verification:** the production Sites build, Sites lint, Sites and
+  release-script TypeScript checks, all 594 application tests, the four-case
+  private evaluation harness, and all 22 repository release/policy guards pass.
+  The exact 51-path contract and all Sites, migration, and Edge tree hashes
+  match this packet; root/Sites SQL and Edge mirrors are byte-identical.
+- **Environment-held verification:** this sandbox has no Docker, Supabase CLI,
+  Deno, or local Postgres and cannot create pnpm's default store or fetch the
+  remaining monorepo-only dependencies. Hosted pgTAP/Deno/workflow replay and
+  unrelated API/mockup dependency typechecks therefore remain exact-head CI
+  gates after approved publication; no failure in changed source is concealed.
+- **Release boundary:** migration 65, the updated media lifecycle Edge bundle,
+  the next Sites version, and any production mutation remain unapplied and
+  unpublished.
+<!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_END -->
+
 <!-- MOMO_OWNER_READY_WORKFLOW_V3_20260824_BEGIN -->
 ## 2026-08-24 — owner-controlled profile and Ready decision v3 candidate
 
