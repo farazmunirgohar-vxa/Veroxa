@@ -4102,6 +4102,15 @@ begin
       raise exception 'momo_ready_review_run_fixture_missing';
     end if;
 
+    -- These two fixtures intentionally exercise the retained content-only
+    -- Ready compatibility path. The image-bound v4 path has its own complete
+    -- migration test and must not be inferred merely from a column default.
+    update public.veroxa_momo_content_ai_runs run
+    set preparation_contract_version =
+      'momo-ready-original-2026-08-24-v3'
+    where run.id = fixture_run.id
+    returning run.* into fixture_run;
+
     is_historical_v4 := fixture_position = 2;
     if is_historical_v4 then
       update public.veroxa_momo_content_ai_runs run

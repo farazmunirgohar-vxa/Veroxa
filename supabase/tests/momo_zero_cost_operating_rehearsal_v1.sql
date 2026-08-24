@@ -438,6 +438,7 @@ begin
   perform * from public.veroxa_owner_confirm_all_truth_v2(
     v_restaurant_id, v_owner_truth_items
   );
+  execute 'reset role';
   select array_agg(
     application.applied_truth_id
     order by array_position(v_truth_ids, application.submitted_truth_id)
@@ -451,6 +452,7 @@ begin
     raise exception 'Complete owner truth batch lost application lineage';
   end if;
   v_truth_ids := v_applied_truth_ids;
+  execute 'set local role authenticated';
 
   -- Owner reject/needs-help is valid before a step becomes ready for review.
   v_help_confirmation_id := public.veroxa_submit_momo_confirmation_v1(

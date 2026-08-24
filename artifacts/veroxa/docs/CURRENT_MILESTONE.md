@@ -34,7 +34,7 @@ schedule, post, publish, message, or authorize any external write.
 
 ## Held release sequence
 
-1. Reconstruct and verify the exact 50-path packet and all root/Sites mirrors.
+1. Reconstruct and verify the exact 51-path packet and all root/Sites mirrors.
 2. Pass the complete local application and repository release-gate suite.
 3. Commit the verified candidate locally and obtain Faraz's explicit approval
    for publication to the public GitHub repository.

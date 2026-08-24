@@ -22,14 +22,14 @@
   new immutable Veroxa revision; it does not delete the source or evidence.
 - **External boundary:** there is no provider connection, time choice, external
   schedule, post, publication, message, or other external write.
-- **Exact source:** 50 allowlisted paths; Sites is 263 files at
+- **Exact source:** 51 allowlisted paths; Sites is 263 files at
   `f9371b50bb9dc5b861f0ba8f6039777cc489c7fd1065473099d7283f1ab36e61`;
   migrations are 65 exact root/Sites mirrors at `44daf154…`; Edge functions are
   10 exact root/Sites mirrors at `e9deb968…`.
 - **Local verification:** the production Sites build, Sites lint, Sites and
   release-script TypeScript checks, all 594 application tests, the four-case
   private evaluation harness, and all 22 repository release/policy guards pass.
-  The exact 50-path contract and all Sites, migration, and Edge tree hashes
+  The exact 51-path contract and all Sites, migration, and Edge tree hashes
   match this packet; root/Sites SQL and Edge mirrors are byte-identical.
 - **Environment-held verification:** this sandbox has no Docker, Supabase CLI,
   Deno, or local Postgres and cannot create pnpm's default store or fetch the

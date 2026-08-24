@@ -619,13 +619,13 @@ begin
       'notes', 'Owner atomically confirms the complete truth profile.'
     ))
   );
+  execute 'reset role';
   select application.confirmation_id, application.applied_truth_id
     into owner_confirmation_id, applied_truth_id
   from veroxa_private.momo_truth_confirmation_applications application
   where application.restaurant_id = restaurant_id
     and application.submitted_truth_id = submitted_truth_id
     and application.applied_by = owner_id;
-  execute 'reset role';
 
   if snapshot_sha256 !~ '^[0-9a-f]{64}$'
      or applied_truth_id is null

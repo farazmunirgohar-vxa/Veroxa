@@ -44,7 +44,7 @@ const MOMO_VEROXA_READY_V4_BASE_TREE_OBJECT_ID =
 const MOMO_VEROXA_READY_V4_HEAD_REF =
   "fix/momo-veroxa-ready-revision-v4-20260824";
 const MOMO_VEROXA_READY_V4_PATH_LIST_SHA256 =
-  "133bd4762a52eb80dd7dce7bf382ec2fdbdabc51ec774c815437e5ba86b554d1";
+  "25fd48dc9de2bc6511fc8581ceb1dd681e1cea9579ca863dcc14c09fd55a5daa";
 const AUTH_PREFLIGHT_MIGRATION =
   "20260823065000_acceptance_auth_session_preflight_v1.sql";
 const ACTOR_RIGHTS_MIGRATION =
@@ -268,6 +268,7 @@ const MOMO_VEROXA_READY_V4_REQUIRED_PATHS = [
   "supabase/functions/momo-media-ai-lifecycle/index.ts",
   "supabase/migrations/20260824190000_momo_veroxa_ready_preparation_v4.sql",
   "supabase/tests/momo_owner_ready_private_media_controls_v1.sql",
+  "supabase/tests/momo_preconnection_integration.sql",
   "supabase/tests/momo_veroxa_ready_preparation_v4.sql",
   "supabase/tests/momo_zero_cost_operating_rehearsal_v1.sql",
 ] as const;
