@@ -135,6 +135,7 @@ export function isEdgeMirrorParityCandidate(): boolean {
     const context = candidateContext();
     return (
       context !== null &&
+      context.changed.length === EDGE_MIRROR_PARITY_REQUIRED_PATHS.length &&
       EDGE_MIRROR_PARITY_REQUIRED_PATHS.every((path) =>
         context.changed.includes(path),
       )
