@@ -3095,7 +3095,8 @@ revoke all on function
     uuid,text,text,text,bigint,integer,integer,text,bigint,text,jsonb,uuid
   ),
   public.veroxa_fail_momo_media_ai_candidate_v1(uuid,text,text,uuid),
-  public.veroxa_momo_media_ai_lifecycle_preflight_v1(uuid,uuid)
+  public.veroxa_momo_media_ai_lifecycle_preflight_v1(uuid,uuid),
+  public.veroxa_reject_momo_content_ai_run_v1(uuid,text)
   from public, anon, authenticated, service_role;
 savepoint momo_ready_decisions_v2;
 
