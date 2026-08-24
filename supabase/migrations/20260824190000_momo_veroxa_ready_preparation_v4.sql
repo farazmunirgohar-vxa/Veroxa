@@ -1724,10 +1724,12 @@ begin
     raise exception using errcode = '40001',
       message = 'enhanced_ready_image_changed_refresh_required_v4';
   end if;
-  if existing.id is not null and candidate.status is distinct from case
-    when existing.decision = 'approved_for_scheduling' then 'approved'
-    else 'rejected'
-  end then
+  if existing.id is not null and candidate.status is distinct from (
+    case
+      when existing.decision = 'approved_for_scheduling' then 'approved'
+      else 'rejected'
+    end
+  ) then
     raise exception using errcode = '23514',
       message = 'enhanced_ready_image_terminal_state_invalid_v4';
   end if;

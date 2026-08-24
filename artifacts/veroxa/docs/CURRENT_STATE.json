@@ -59,9 +59,9 @@
       "changedPathCount": 50,
       "changedPathListSha256": "133bd4762a52eb80dd7dce7bf382ec2fdbdabc51ec774c815437e5ba86b554d1",
       "sitesFileCount": 263,
-      "sitesTreeSha256": "3428446b75491313d20e01eec53542544cad3c4871d84ac8d83ec68cfb61d28f",
+      "sitesTreeSha256": "582281f07d2357859bf9f978af857b9509d8a544f74dd5aec3ed2e13f48af988",
       "migrationFileCount": 65,
-      "migrationTreeSha256": "1e905b25b7462fc2b0f89e9ae9a5a1d053d2da8aeb3e99c822ff6c7649c60b88",
+      "migrationTreeSha256": "308712b5a7e4294ec0840c7db72099df93a4b71a6dfbe0bb4258fdcf1ea8dd84",
       "edgeFunctionFileCount": 10,
       "edgeFunctionTreeSha256": "c4a4c9fe4902f6534d39b9666d44e979c9c71ad0540b5b66b0f79f38c214944a"
     },
