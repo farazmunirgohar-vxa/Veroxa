@@ -1,7 +1,40 @@
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_BEGIN -->
+## 2026-08-24 — Momo owner confirmation and Veroxa Ready preparation v4 (current authority)
+
+Read `artifacts/veroxa/docs/CURRENT_STATE.json`, then
+`artifacts/veroxa/docs/CURRENT_MILESTONE.md`, then
+`artifacts/veroxa/docs/MOMO_VEROXA_READY_PREPARATION_V4_RELEASE_CANDIDATE_20260824.json`.
+Exact connected GitHub, Sites, Supabase, and Linear readback outranks snapshots.
+
+- **Observed production baseline:** GitHub `main` is PR #212 merge
+  `b787cdaf50901b5f9fea4b8802f7b7da7d47ea08`; Sites v70 is live at
+  `https://veroxasystems.com`; Supabase is `ACTIVE_HEALTHY` with 64 migrations;
+  media lifecycle v4 and content lifecycle v16 are active.
+- **Restaurant authority:** only the active real-owner Client confirms the
+  complete current restaurant truth atomically. Team has no owner-confirmation
+  UI, API, RPC, grant, or policy path.
+- **Veroxa preparation:** an owner-authorized upload starts Veroxa's private
+  image preparation. Ready requires a separately generated, storage-read-back,
+  byte-verified enhanced PNG bound to the exact asset, plus grounded SEO,
+  captions, hashtags, alt text, and Instagram, Facebook, and Google Business
+  variants. A failed enhancement cannot become Ready.
+- **Team decision:** Team acts only at Ready. Approval records an exact-package
+  internal scheduling handoff. Rejection requires typed feedback and creates a
+  new immutable Veroxa revision that must prepare and return as a new Ready
+  package. Changed bytes or package evidence invalidate an older decision.
+- **External boundary:** approval does not choose a time, connect a provider,
+  schedule, post, publish, message, or perform any external write. All provider
+  and external-action locks remain closed.
+- **Release state:** branch `fix/momo-veroxa-ready-revision-v4-20260824` is a
+  source-only forward candidate. Migration 65, the updated media Edge bundle,
+  and the next Sites version are not live facts until exact-head gates, merge,
+  deployment, and connected readback complete. No Momo or founder GO is claimed.
+<!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_END -->
+
 <!-- MOMO_OWNER_READY_WORKFLOW_V3_20260824_BEGIN -->
-## 2026-08-24 — Momo owner truth and Ready decision v3 (current authority)
+## 2026-08-24 — Momo owner truth and Ready decision v3 (historical live baseline)
 
 Read `artifacts/veroxa/docs/CURRENT_STATE.json`, then
 `artifacts/veroxa/docs/CURRENT_MILESTONE.md`, then

@@ -4,6 +4,28 @@ Status: compatibility redirect to the canonical R3 authority.
 
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_BEGIN -->
+## 2026-08-24 — current milestone
+
+The controlling milestone is `CURRENT_MILESTONE.md`; machine-readable scope is
+in `CURRENT_STATE.json`, and the exact candidate record is
+`MOMO_VEROXA_READY_PREPARATION_V4_RELEASE_CANDIDATE_20260824.json`.
+
+- Main is PR #212 merge `b787cdaf50901b5f9fea4b8802f7b7da7d47ea08`;
+  Sites v70 and Supabase migration ledger 64 are the observed live baseline.
+- The restaurant owner confirms every current restaurant detail directly and
+  atomically. This is not a Team Veroxa function.
+- An owner-authorized upload starts Veroxa's image enhancement and grounded SEO
+  plus Instagram/Facebook/Google Business preparation. A byte-verified enhanced
+  PNG is required before Ready.
+- Team enters only at Ready, then approves the exact package for internal
+  scheduling handoff or rejects with typed feedback that creates a new revision.
+- No provider connection, time selection, schedule, post, publication, or
+  external write is included.
+- The packet remains local until Faraz explicitly approves public GitHub push;
+  migration 65, Edge deployment, and Sites publication are not live facts.
+<!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_END -->
+
 <!-- MOMO_OWNER_READY_WORKFLOW_V3_20260824_BEGIN -->
 ## 2026-08-24 — current milestone
 

@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "recordKind": "momo_veroxa_ready_preparation_v4_release_candidate",
+  "recordedAt": "2026-08-24T00:00:00Z",
+  "repository": "farazmunirgohar-vxa/Veroxa",
+  "branch": "fix/momo-veroxa-ready-revision-v4-20260824",
+  "observedCanonicalMain": "b787cdaf50901b5f9fea4b8802f7b7da7d47ea08",
+  "observedCanonicalMainTree": "7973fce86ab679c17f85a96e34877030073488a0",
+  "candidateCommit": null,
+  "candidateTree": null,
+  "pullRequest": null,
+  "mergeCommit": null,
+  "liveBaseline": {
+    "sitesVersion": 70,
+    "sitesUrl": "https://veroxasystems.com",
+    "supabaseProjectRef": "mwqkhsvdezeykdpqhqec",
+    "supabaseHealth": "ACTIVE_HEALTHY",
+    "supabasePlan": "pro",
+    "supabaseMigrationCount": 64,
+    "mediaLifecycleEdgeVersion": 4,
+    "contentLifecycleEdgeVersion": 16
+  },
+  "scope": {
+    "restaurantConfirmsCompleteCurrentTruth": true,
+    "restaurantTruthAppliesAtomically": true,
+    "teamCanApproveRestaurantTruth": false,
+    "uploadStartsVeroxaPreparation": true,
+    "enhancedPngRequiredBeforeReady": true,
+    "enhancedPngDimensions": "2048x2048",
+    "readyPlatforms": [
+      "instagram",
+      "facebook",
+      "google_business"
+    ],
+    "readyRequiresGroundedSeoCaptionsHashtagsAltTextAndVariants": true,
+    "teamFirstActsAtReady": true,
+    "teamReadyDecision": [
+      "approved_for_scheduling",
+      "rejected_with_typed_reason"
+    ],
+    "typedRejectionCreatesImmutableRevision": true,
+    "rejectionDeletesSource": false,
+    "externalWriteAllowed": false
+  },
+  "exactSourceBinding": {
+    "changedPathCount": 50,
+    "changedPathListSha256": "133bd4762a52eb80dd7dce7bf382ec2fdbdabc51ec774c815437e5ba86b554d1",
+    "sitesFileCount": 263,
+    "sitesTreeSha256": "fc259a2699d9ebbae3d1c40fa193eaf67567f1fdc4408829c38606d3d1adb9dd",
+    "migrationFileCount": 65,
+    "migrationTreeSha256": "44daf1549e1cca0bd190b0773bcd2222a276afdaafca09ea18c6457d90d45a05",
+    "edgeFunctionFileCount": 10,
+    "edgeFunctionTreeSha256": "e9deb968b1243c0e5d7698b4b69cb2393c02050e04f575bd5114d81f2f690007",
+    "rootAndSitesMigrationBytesMatch": true,
+    "rootAndSitesEdgeBytesMatch": true
+  },
+  "candidateDeployment": {
+    "forwardMigration": "20260824190000_momo_veroxa_ready_preparation_v4.sql",
+    "expectedMigrationCountAfterApply": 65,
+    "edgeSourceChanged": true,
+    "sitesVersionAfterPublish": null,
+    "productionMutationCompleted": false
+  },
+  "review": {
+    "implementationAndReleaseOwner": "Codex",
+    "exactHeadRepositoryGatesRequired": true,
+    "publicGithubPushApproved": false,
+    "publicGithubPushRequiresExplicitApproval": true
+  },
+  "nonClaims": [
+    "No future merge commit is predicted.",
+    "Migration 65 is not claimed live before connected Supabase readback.",
+    "The updated media lifecycle Edge bundle is not claimed deployed.",
+    "No future Sites version is predicted.",
+    "No provider account is connected by the Ready decision.",
+    "No posting time, external schedule, post, or publication is created.",
+    "No public GitHub branch or pull request is created before explicit owner approval."
+  ]
+}

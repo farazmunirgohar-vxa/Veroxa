@@ -64,8 +64,13 @@ begin
   foreach function_name in array array[
     'public.veroxa_submit_momo_confirmation_v1(uuid,text,uuid,text,text,jsonb,text)',
     'public.veroxa_owner_truth_subject_snapshots_v1(uuid)',
-    'public.veroxa_owner_apply_truth_confirmation_v1(uuid,uuid,text,text,jsonb,text)',
+    'public.veroxa_owner_confirm_all_truth_v2(uuid,jsonb)',
     'public.veroxa_momo_ready_review_status_v2(uuid,uuid)',
+    'public.veroxa_momo_ready_review_status_v3(uuid,uuid)',
+    'public.veroxa_reserve_momo_ready_image_v4(uuid,uuid,uuid,text,text,text,text,text,text,text)',
+    'public.veroxa_finalize_momo_ready_image_v4(uuid)',
+    'public.veroxa_decide_momo_ready_package_v4(uuid,text,text,text,text,text)',
+    'public.veroxa_momo_ready_images_v4(uuid,uuid)',
     'public.veroxa_momo_client_upload_status_v4(uuid)'
   ] loop
     select procedure.prosecdef, procedure.proconfig
@@ -98,7 +103,9 @@ begin
     'public.veroxa_reserve_momo_content_ai_run_v1(uuid,uuid,text,text,text)',
     'public.veroxa_begin_momo_content_ai_dispatch_v1(uuid,text,uuid,uuid,text)',
     'public.veroxa_momo_upload_pipeline_v2(text,jsonb)',
+    'public.veroxa_owner_apply_truth_confirmation_v1(uuid,uuid,text,text,jsonb,text)',
     'public.veroxa_decide_momo_ready_package_v2(uuid,text,text,text,text)',
+    'public.veroxa_decide_momo_ready_package_v3(uuid,text,text,text,text)',
     'public.veroxa_record_momo_ready_disposition_v1(uuid,uuid,text,text,text,text,jsonb)',
     'public.veroxa_momo_team_ready_active_v1(uuid)',
     'public.veroxa_momo_team_ready_evidence_v1(uuid)',
@@ -142,6 +149,29 @@ begin
     raise exception 'Lifecycle finalizer service-role posture mismatch: %',
       function_name;
   end if;
+
+  foreach function_name in array array[
+    'public.veroxa_start_momo_media_ai_provider_v2(uuid,text,uuid)',
+    'public.veroxa_complete_momo_media_ai_candidate_v2(uuid,text,text,text,bigint,integer,integer,text,bigint,text,jsonb,uuid)',
+    'public.veroxa_fail_momo_media_ai_candidate_v2(uuid,text,text,uuid)'
+  ] loop
+    select procedure.prosecdef, procedure.proconfig
+      into function_record
+    from pg_catalog.pg_proc procedure
+    where procedure.oid = to_regprocedure(function_name);
+    if not found
+       or not function_record.prosecdef
+       or not ('search_path=""' = any(
+         coalesce(function_record.proconfig, '{}'::text[])
+       ))
+       or has_function_privilege('anon', function_name, 'execute')
+       or has_function_privilege('authenticated', function_name, 'execute')
+       or not has_function_privilege('service_role', function_name, 'execute')
+    then
+      raise exception 'Ready image worker service-role posture mismatch: %',
+        function_name;
+    end if;
+  end loop;
 
   if not exists (
     select 1
@@ -334,6 +364,17 @@ begin
   function_source := lower(pg_catalog.pg_get_functiondef(to_regprocedure(
     'veroxa_private.momo_materialize_veroxa_ready_v2(jsonb)'
   )));
+  if position('momo_materialize_veroxa_ready_pre_v4' in function_source) = 0
+     or position('momo_ready_images_v4' in function_source) = 0
+     or position('image/png' in function_source) = 0
+     or position('2048' in function_source) = 0
+     or position('enhancedimagecontentsha256' in function_source) = 0 then
+    raise exception
+      'Ready materialization wrapper lost v4 image-bound contract';
+  end if;
+  function_source := lower(pg_catalog.pg_get_functiondef(to_regprocedure(
+    'veroxa_private.momo_materialize_veroxa_ready_pre_v4(jsonb)'
+  )));
   if position('lock_momo_source_media_v1' in function_source) = 0
      or position('momo_source_media_discarded_v1' in function_source) = 0
      or position('source_media_discarded_terminal' in function_source) = 0
@@ -347,7 +388,7 @@ begin
          in function_source
        ) then
     raise exception
-      'Ready materialization wrapper lost source-first delegate order';
+      'Ready pre-v4 delegate lost source-first lock order';
   end if;
   function_source := lower(pg_catalog.pg_get_functiondef(to_regprocedure(
     'veroxa_private.momo_materialize_veroxa_ready_v5_pre_source_lock_v2(jsonb)'

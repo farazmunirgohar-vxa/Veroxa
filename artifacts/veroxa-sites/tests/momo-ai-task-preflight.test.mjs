@@ -81,6 +81,24 @@ test("recognizes the three production-private provider boundaries", () => {
   }
 });
 
+test("allows a scoped Client only at the private media-improvement boundary", () => {
+  const privateImprovement = evaluateMomoAiTaskPreflight(request({
+    taskKind: "media_improvement",
+    actorRole: "client",
+    requestedTools: ["openai.images.edit"],
+    consequence: "private_media_candidate",
+    estimatedMicrousd: 20_000_000,
+  }));
+  assert.equal(privateImprovement.allowed, true);
+  assert.equal(privateImprovement.decision, "allow");
+
+  const research = evaluateMomoAiTaskPreflight(request({
+    actorRole: "client",
+  }));
+  assert.equal(research.allowed, false);
+  assert.ok(research.reasonCodes.includes("actor_role_denied"));
+});
+
 test("production provider boundaries import and enforce the shared preflight", async () => {
   const files = [
     "app/api/internal/momo/content-ai/dispatch/core.ts",

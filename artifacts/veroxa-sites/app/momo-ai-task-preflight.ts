@@ -1,32 +1,13 @@
-export const MOMO_AI_CONTROL_POLICY_VERSION =
-  "momo-ai-control-2026-08-08-v1" as const;
-export const MOMO_AI_TOOL_REGISTRY_VERSION =
-  "momo-ai-tools-2026-08-08-v1" as const;
+export const MOMO_AI_CONTROL_POLICY_VERSION = "momo-ai-control-2026-08-24-v2" as const;
+export const MOMO_AI_TOOL_REGISTRY_VERSION = "momo-ai-tools-2026-08-08-v1" as const;
 export const MOMO_AI_MAX_AUTOMATIC_MICROUSD = 20_000_000 as const;
 
-export const MOMO_AI_TOOLS = [
-  "openai.responses.create",
-  "openai.web_search",
-  "openai.images.edit",
-  "external.publish",
-  "external.schedule",
-  "external.account.connect",
-] as const;
+export const MOMO_AI_TOOLS = ["openai.responses.create", "openai.web_search", "openai.images.edit", "external.publish", "external.schedule", "external.account.connect"] as const;
 
-export type MomoAiTool = typeof MOMO_AI_TOOLS[number];
-export type MomoAiTaskKind =
-  | "content_package_generation"
-  | "private_media_assessment"
-  | "restaurant_research"
-  | "media_improvement"
-  | "private_evaluation";
+export type MomoAiTool = (typeof MOMO_AI_TOOLS)[number];
+export type MomoAiTaskKind = "content_package_generation" | "private_media_assessment" | "restaurant_research" | "media_improvement" | "private_evaluation";
 export type MomoAiActorRole = "team" | "system" | "client" | "anonymous";
-export type MomoAiConsequence =
-  | "read_only_research"
-  | "private_draft"
-  | "private_media_candidate"
-  | "private_evaluation"
-  | "external_write";
+export type MomoAiConsequence = "read_only_research" | "private_draft" | "private_media_candidate" | "private_evaluation" | "external_write";
 
 export type MomoAiTaskPreflightInput = {
   taskKind: string;
@@ -77,7 +58,7 @@ const TASK_POLICIES: Record<MomoAiTaskKind, TaskPolicy> = {
     humanReviewRequired: true,
   },
   media_improvement: {
-    actorRoles: ["team"],
+    actorRoles: ["team", "client"],
     tools: ["openai.images.edit"],
     consequence: "private_media_candidate",
     humanReviewRequired: true,
@@ -91,17 +72,13 @@ const TASK_POLICIES: Record<MomoAiTaskKind, TaskPolicy> = {
 };
 
 const TOOL_REGISTRY = new Set<string>(MOMO_AI_TOOLS);
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
 function exactSet(actual: readonly string[], expected: readonly string[]): boolean {
-  return actual.length === expected.length
-    && actual.every((value) => expected.includes(value as MomoAiTool));
+  return actual.length === expected.length && actual.every((value) => expected.includes(value as MomoAiTool));
 }
 
-export function evaluateMomoAiTaskPreflight(
-  input: MomoAiTaskPreflightInput,
-): MomoAiTaskPreflightResult {
+export function evaluateMomoAiTaskPreflight(input: MomoAiTaskPreflightInput): MomoAiTaskPreflightResult {
   const reasons = new Set<string>();
   const policy = TASK_POLICIES[input.taskKind as MomoAiTaskKind];
   if (!policy) reasons.add("unknown_task");
@@ -132,25 +109,17 @@ export function evaluateMomoAiTaskPreflight(
   if (policy?.humanReviewRequired && !input.humanReviewRequired) {
     reasons.add("human_review_boundary_missing");
   }
-  if (!Number.isSafeInteger(input.estimatedMicrousd) || input.estimatedMicrousd < 0
-    || !Number.isSafeInteger(input.authorizedMicrousd) || input.authorizedMicrousd < 0
-    || input.authorizedMicrousd > MOMO_AI_MAX_AUTOMATIC_MICROUSD) {
+  if (!Number.isSafeInteger(input.estimatedMicrousd) || input.estimatedMicrousd < 0 || !Number.isSafeInteger(input.authorizedMicrousd) || input.authorizedMicrousd < 0 || input.authorizedMicrousd > MOMO_AI_MAX_AUTOMATIC_MICROUSD) {
     reasons.add("budget_contract_invalid");
-  } else if (input.estimatedMicrousd > input.authorizedMicrousd
-    || input.estimatedMicrousd > MOMO_AI_MAX_AUTOMATIC_MICROUSD) {
+  } else if (input.estimatedMicrousd > input.authorizedMicrousd || input.estimatedMicrousd > MOMO_AI_MAX_AUTOMATIC_MICROUSD) {
     reasons.add("budget_approval_required");
   }
 
   const reasonCodes = [...reasons].sort();
-  const approvalOnly = reasonCodes.length === 1
-    && reasonCodes[0] === "budget_approval_required";
+  const approvalOnly = reasonCodes.length === 1 && reasonCodes[0] === "budget_approval_required";
   return {
     allowed: reasonCodes.length === 0,
-    decision: reasonCodes.length === 0
-      ? "allow"
-      : approvalOnly
-        ? "approval_required"
-        : "deny",
+    decision: reasonCodes.length === 0 ? "allow" : approvalOnly ? "approval_required" : "deny",
     reasonCodes,
     policyVersion: MOMO_AI_CONTROL_POLICY_VERSION,
     toolRegistryVersion: MOMO_AI_TOOL_REGISTRY_VERSION,

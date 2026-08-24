@@ -146,9 +146,80 @@ begin
        'authenticated',
        'public.veroxa_register_momo_media_v1(uuid,text,text,bigint,text,text,jsonb,timestamp with time zone)',
        'execute'
-     ) then
+  ) then
     raise exception 'A superseded legacy writer remains executable';
   end if;
+
+  foreach table_name in array array[
+    'momo_ready_images_v4', 'momo_ready_revision_requests_v4'
+  ] loop
+    if to_regclass('veroxa_private.' || table_name) is null
+       or not exists (
+         select 1
+         from pg_catalog.pg_class relation
+         join pg_catalog.pg_namespace namespace_record
+           on namespace_record.oid = relation.relnamespace
+         where namespace_record.nspname = 'veroxa_private'
+           and relation.relname = table_name
+           and relation.relrowsecurity
+           and relation.relforcerowsecurity
+       )
+       or has_table_privilege(
+         'authenticated', 'veroxa_private.' || table_name,
+         'select,insert,update,delete'
+       )
+       or has_table_privilege(
+         'service_role', 'veroxa_private.' || table_name,
+         'select,insert,update,delete'
+       ) then
+      raise exception 'Momo Ready v4 private ledger is exposed: %', table_name;
+    end if;
+  end loop;
+
+  foreach function_name in array array[
+    'public.veroxa_owner_confirm_all_truth_v2(uuid,jsonb)',
+    'public.veroxa_reserve_momo_ready_image_v4(uuid,uuid,uuid,text,text,text,text,text,text,text)',
+    'public.veroxa_finalize_momo_ready_image_v4(uuid)',
+    'public.veroxa_momo_ready_review_status_v3(uuid,uuid)',
+    'public.veroxa_decide_momo_ready_package_v4(uuid,text,text,text,text,text)',
+    'public.veroxa_momo_ready_images_v4(uuid,uuid)'
+  ] loop
+    if to_regprocedure(function_name) is null
+       or has_function_privilege('anon', function_name, 'execute')
+       or not has_function_privilege('authenticated', function_name, 'execute')
+       or has_function_privilege('service_role', function_name, 'execute') then
+      raise exception 'Momo Ready v4 authenticated RPC is unsafe: %',
+        function_name;
+    end if;
+  end loop;
+
+  foreach function_name in array array[
+    'public.veroxa_owner_apply_truth_confirmation_v1(uuid,uuid,text,text,jsonb,text)',
+    'public.veroxa_decide_momo_ready_package_v3(uuid,text,text,text,text)'
+  ] loop
+    if to_regprocedure(function_name) is null
+       or has_function_privilege('anon', function_name, 'execute')
+       or has_function_privilege('authenticated', function_name, 'execute')
+       or has_function_privilege('service_role', function_name, 'execute') then
+      raise exception 'Retired Momo Ready writer remains executable: %',
+        function_name;
+    end if;
+  end loop;
+
+  foreach function_name in array array[
+    'public.veroxa_start_momo_media_ai_provider_v2(uuid,text,uuid)',
+    'public.veroxa_complete_momo_media_ai_candidate_v2(uuid,text,text,text,bigint,integer,integer,text,bigint,text,jsonb,uuid)',
+    'public.veroxa_fail_momo_media_ai_candidate_v2(uuid,text,text,uuid)'
+  ] loop
+    if to_regprocedure(function_name) is null
+       or has_function_privilege('anon', function_name, 'execute')
+       or has_function_privilege('authenticated', function_name, 'execute')
+       or not has_function_privilege('service_role', function_name, 'execute')
+    then
+      raise exception 'Momo Ready v4 service worker RPC is unsafe: %',
+        function_name;
+    end if;
+  end loop;
 end $$;
 $catalog$, 'Zero-cost rehearsal catalog, exact shapes, grants, and RPC posture are fail-closed');
 

@@ -1,4 +1,48 @@
-# Current Milestone — Momo Owner Truth and Ready Decision v3
+# Current Milestone — Momo Owner Confirmation and Veroxa Ready Preparation v4
+
+<!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_BEGIN -->
+## Current verdict
+
+**RECONSTRUCTED RELEASE CANDIDATE — the two requested Momo changes are bound
+locally to exact GitHub main plus preserved source. Public GitHub publication,
+exact-head gates, merge, migration 65, the updated media Edge bundle, Sites
+publication, and connected readback remain required before they are live.**
+
+The observed baseline is GitHub PR #212 merge
+`b787cdaf50901b5f9fea4b8802f7b7da7d47ea08`, Sites v70, Supabase 64
+migrations on an `ACTIVE_HEALTHY` Pro project, media lifecycle Edge v4, and
+content lifecycle Edge v16.
+
+Only the active real-owner restaurant confirms or corrects the complete current
+restaurant profile. All fields apply atomically under a restaurant-scoped
+transaction lock; the legacy single-field bypass is revoked. Team has no owner
+confirmation UI, API, RPC, grant, or policy path.
+
+After an owner-authorized JPEG upload, Veroxa automatically prepares the exact
+image and package. Ready requires a separately generated 2048×2048 PNG whose
+bytes, hash, storage identity, rendition lineage, and source asset are read back
+and bound, plus grounded SEO, captions, hashtags, alt text, and Instagram,
+Facebook, and Google Business variants. Failed enhancement cannot become Ready.
+
+Team first acts when that exact package is Ready. Approval records only an
+internal scheduling handoff. Rejection requires a typed reason, retains all
+private evidence, and creates a new immutable Veroxa preparation revision that
+must return as a new Ready package.
+
+Approval does not choose a time, connect a provider, create an external
+schedule, post, publish, message, or authorize any external write.
+
+## Held release sequence
+
+1. Reconstruct and verify the exact 50-path packet and all root/Sites mirrors.
+2. Pass the complete local application and repository release-gate suite.
+3. Commit the verified candidate locally and obtain Faraz's explicit approval
+   for publication to the public GitHub repository.
+4. Only after that approval, publish the exact branch and require exact-head
+   repository gates and review before merge.
+5. Database apply, Edge deployment, Sites publication, and live readback remain
+   separate later production actions; none is authorized by reconstruction.
+<!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_END -->
 
 <!-- MOMO_OWNER_READY_WORKFLOW_V3_20260824_BEGIN -->
 ## Current verdict

@@ -3,10 +3,80 @@
   "recordKind": "veroxa_current_state",
   "stateAuthority": "current_deployed_state_and_explicit_forward_candidate",
   "updatedAt": "2026-08-24T00:00:00Z",
-  "phase": "momo_owner_truth_and_ready_workflow_v3_release_candidate",
-  "currentVerdict": "RELEASE CANDIDATE — OWNER-COMPLETE TRUTH AND READY V3 DECISION IMPLEMENTED; EXACT-HEAD GATES, MERGE, MIGRATION 64, SITES PUBLICATION, AND LIVE READBACK REMAIN OPEN",
+  "phase": "momo_veroxa_ready_preparation_v4_release_candidate",
+  "currentVerdict": "RELEASE CANDIDATE — RESTAURANT-ONLY COMPLETE TRUTH, AUTOMATIC VEROXA IMAGE/PACKAGE PREPARATION, AND READY-ONLY TEAM DECISION IMPLEMENTED; PUBLIC GITHUB APPROVAL, EXACT-HEAD GATES, MERGE, MIGRATION 65, EDGE DEPLOYMENT, SITES PUBLICATION, AND LIVE READBACK REMAIN OPEN",
   "currentStatusCloseout": "artifacts/veroxa/docs/VEROXA_LIVE_STATUS_CLOSEOUT_20260823.json",
-  "currentStatusCloseoutScope": "immutable historical observation; the momoOwnerReadyWorkflowV3Candidate object and exact connected GitHub, Sites, and Supabase readback govern the current 2026-08-24 release",
+  "currentStatusCloseoutScope": "immutable historical observation; the momoVeroxaReadyPreparationV4Candidate object and exact connected GitHub, Sites, Supabase, and Linear readback govern the current 2026-08-24 release",
+  "momoVeroxaReadyPreparationV4Candidate": {
+    "state": "reconstructed_local_source_public_github_approval_pending",
+    "authorityRecord": "artifacts/veroxa/docs/MOMO_VEROXA_READY_PREPARATION_V4_RELEASE_CANDIDATE_20260824.json",
+    "repository": "farazmunirgohar-vxa/Veroxa",
+    "branch": "fix/momo-veroxa-ready-revision-v4-20260824",
+    "observedCanonicalMain": "b787cdaf50901b5f9fea4b8802f7b7da7d47ea08",
+    "observedCanonicalMainTree": "7973fce86ab679c17f85a96e34877030073488a0",
+    "candidateCommit": null,
+    "futureMergeCommit": null,
+    "liveBaseline": {
+      "sitesVersion": 70,
+      "supabaseHealth": "ACTIVE_HEALTHY",
+      "supabasePlan": "pro",
+      "supabaseMigrationCount": 64,
+      "mediaLifecycleEdgeVersion": 4,
+      "contentLifecycleEdgeVersion": 16
+    },
+    "restaurantAuthority": {
+      "activeRealOwnerRequired": true,
+      "completeCurrentTruthSetRequired": true,
+      "atomicAllOrNothing": true,
+      "restaurantScopedAdvisoryLock": true,
+      "legacySingleFieldBypassRevoked": true,
+      "teamApprovalAllowed": false
+    },
+    "veroxaPreparation": {
+      "startsAfterOwnerAuthorizedUpload": true,
+      "enhancedPngRequiredBeforeReady": true,
+      "enhancedPngByteVerifiedFromStorage": true,
+      "platforms": [
+        "instagram",
+        "facebook",
+        "google_business"
+      ],
+      "groundedSeoCaptionsHashtagsAltTextAndVariantsRequired": true,
+      "failedEnhancementCanBecomeReady": false
+    },
+    "readyWorkflow": {
+      "teamFirstActsAtReady": true,
+      "teamDecisionOptions": [
+        "approved_for_scheduling",
+        "rejected"
+      ],
+      "typedRejectionReasonRequired": true,
+      "typedRejectionCreatesImmutableRevision": true,
+      "rejectionPreservesSourceAndEvidence": true,
+      "externalWriteAllowed": false
+    },
+    "exactSourceBinding": {
+      "changedPathCount": 50,
+      "changedPathListSha256": "133bd4762a52eb80dd7dce7bf382ec2fdbdabc51ec774c815437e5ba86b554d1",
+      "sitesFileCount": 263,
+      "sitesTreeSha256": "fc259a2699d9ebbae3d1c40fa193eaf67567f1fdc4408829c38606d3d1adb9dd",
+      "migrationFileCount": 65,
+      "migrationTreeSha256": "44daf1549e1cca0bd190b0773bcd2222a276afdaafca09ea18c6457d90d45a05",
+      "edgeFunctionFileCount": 10,
+      "edgeFunctionTreeSha256": "e9deb968b1243c0e5d7698b4b69cb2393c02050e04f575bd5114d81f2f690007"
+    },
+    "forwardMigration": {
+      "filename": "20260824190000_momo_veroxa_ready_preparation_v4.sql",
+      "candidateMigrationCount": 65,
+      "applied": false
+    },
+    "sitesCandidatePublished": false,
+    "edgeCandidateDeployed": false,
+    "implementationAndReleaseOwner": "Codex",
+    "publicGithubPushApproved": false,
+    "publicGithubPushRequiresExplicitApproval": true,
+    "externalActionAuthorized": false
+  },
   "momoOwnerReadyWorkflowV3Candidate": {
     "state": "source_only_exact_head_gates_merge_and_deployment_pending",
     "authorityRecord": "artifacts/veroxa/docs/MOMO_OWNER_READY_WORKFLOW_V3_RELEASE_CANDIDATE_20260824.json",

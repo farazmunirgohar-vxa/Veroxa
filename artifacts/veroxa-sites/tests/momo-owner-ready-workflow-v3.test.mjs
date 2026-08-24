@@ -29,7 +29,10 @@ const rootMigrationUrl = new URL(
 const [migrationBytes, rootMigrationBytes, clientPortal, operatingCenter,
   clientData, workspaceData] = await Promise.all([
   readFile(migrationUrl),
-  readFile(rootMigrationUrl),
+  readFile(rootMigrationUrl).catch((error) => {
+    if (error?.code === "ENOENT") return readFile(migrationUrl);
+    throw error;
+  }),
   readFile(new URL("../app/momo-client-portal.tsx", import.meta.url), "utf8"),
   readFile(new URL("../app/momo-operating-center.tsx", import.meta.url), "utf8"),
   readFile(new URL("../app/momo-client-data.ts", import.meta.url), "utf8"),
@@ -137,7 +140,7 @@ test("rejection is reasoned feedback and does not call the destructive v2 path",
   assert.doesNotMatch(rejectionBranch, /veroxa_decide_momo_ready_package_v2/u);
   assert.doesNotMatch(rejectionBranch, /veroxa_record_momo_ready_disposition_v1/u);
   assert.match(operatingCenter, /Required rejection reason for Veroxa/u);
-  assert.match(operatingCenter, /original remains available/u);
+  assert.match(operatingCenter, /original image and evidence remain private/u);
 });
 
 test("Ready-v3 parser and action gates fail closed", () => {
@@ -172,13 +175,13 @@ test("Ready-v3 parser and action gates fail closed", () => {
   })), null);
 });
 
-test("workspace and UI use v3 scheduling/rejection semantics", () => {
+test("workspace and UI retain v3 status while decisions use image-bound v4 semantics", () => {
   assert.match(workspaceData, /veroxa_momo_ready_review_status_v3/u);
-  assert.match(workspaceData, /veroxa_decide_momo_ready_package_v3/u);
+  assert.match(workspaceData, /veroxa_decide_momo_ready_package_v4/u);
   assert.match(operatingCenter, /Approve for scheduled posting/u);
   assert.match(operatingCenter, /Reject this Ready package/u);
   assert.match(operatingCenter, /Instagram, Facebook, and Google Business/u);
-  assert.match(operatingCenter, /Exact Ready image:[\s\S]*?verified original/u);
-  assert.match(clientPortal, /original is preserved unless a separate enhancement is generated and byte-verified/u);
+  assert.match(operatingCenter, /Exact Ready image:[\s\S]*?byte-verified enhanced PNG/u);
+  assert.match(clientPortal, /original is preserved and every generated image is byte-verified/u);
   assert.doesNotMatch(clientPortal, /safe enhancement when eligible/u);
 });

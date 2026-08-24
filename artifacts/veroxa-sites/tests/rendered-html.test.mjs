@@ -433,9 +433,9 @@ test("Team navigation exposes only live daily work while focused routes remain r
   assert.doesNotMatch(center, /Math\.round\([^\n]*verified_count/, "Team readiness must not imply false percentage precision");
 
   assert.match(center, /const waitingForApproval = item\.status === "waiting_approval"/, "Waiting-approval work must have an explicit UI state");
-  assert.match(center, /waitingForApproval[\s\S]{0,900}targetStatus: "in_progress", reason[\s\S]{0,250}Resume after approval/, "Approved work must be resumable with recorded evidence");
-  assert.match(center, /waitingForApproval[\s\S]{0,1300}targetStatus: "blocked", reason[\s\S]{0,250}Block work/, "Waiting work must remain blockable with a reason");
-  assert.match(center, /\["queued", "in_progress", "waiting_approval", "retrying", "blocked"\]\.includes\(item\.status\)/, "Waiting work must remain cancellable");
+  assert.match(center, /role === "team" && waitingForApproval[\s\S]{0,600}targetStatus: "in_progress",\s*reason[\s\S]{0,300}Resume after approval/, "Approved work must be resumable with recorded evidence");
+  assert.match(center, /role === "team" && waitingForApproval[\s\S]{0,1100}targetStatus: "blocked",\s*reason[\s\S]{0,300}Block work/, "Waiting work must remain blockable with a reason");
+  assert.match(center, /\[\s*"queued",\s*"in_progress",\s*"waiting_approval",\s*"retrying",\s*"blocked",?\s*\]\.includes\(item\.status\)/, "Waiting work must remain cancellable");
 
   assert.match(center, /useState<ContentWorkspaceSection>\("attention"\)/, "Content must open on the action-first section");
   assert.match(center, /id="content-tab-attention"[\s\S]{0,500}Needs attention/, "Content must expose a Needs attention tab");
@@ -444,13 +444,13 @@ test("Team navigation exposes only live daily work while focused routes remain r
   assert.match(center, /id="content-tab-ready"[\s\S]{0,500}Veroxa Ready/, "Validated v2 packages must stay reachable behind one unscheduled Veroxa Ready tab");
   assert.match(center, /hidden=\{activeSection !== "attention"\}/, "Inactive content panels must use progressive disclosure");
   assert.match(center, /openIncidents\.map\(\(incident\)/, "Only unresolved consolidated v2 incidents must enter the visible Team attention queue");
-  assert.match(center, /legacyReviewRuns\.map\(\(item\) => <ContentPackageReviewCard/, "Legacy manual review controls must remain available only inside history and recovery");
+  assert.match(center, /legacyReviewRuns\.map\(\(item\) =>\s*\(?\s*<ContentPackageReviewCard/, "Legacy manual review controls must remain available only inside history and recovery");
   assert.match(center, /VEROXA READY · TEAM DECISION/, "Veroxa Ready must expose the Team decision boundary");
-  assert.match(center, /No external action happens automatically\./, "A scheduling approval must explicitly exclude automatic external action");
+  assert.match(center, /No external action\s+happens automatically\./, "A scheduling approval must explicitly exclude automatic external action");
 });
 
 test("Momo operating center uses live tenant data and exact production contracts", async () => {
-  const [page, center, data, clientData, ownerTruthContract, migration, processorMigration, processorFix, acceptanceMigration] = await Promise.all([
+  const [page, center, rawData, clientData, ownerTruthContract, migration, processorMigration, processorFix, acceptanceMigration] = await Promise.all([
     readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/momo-operating-center.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/momo-data.ts", import.meta.url), "utf8"),
@@ -461,6 +461,7 @@ test("Momo operating center uses live tenant data and exact production contracts
     readFile(new URL("../supabase/migrations/20260809232154_momo_media_instruction_team_processor_fix_v1.sql", import.meta.url), "utf8"),
     readFile(new URL("../supabase/migrations/20260815191500_veroxa_preintervention_acceptance_v1.sql", import.meta.url), "utf8"),
   ]);
+  const data = rawData.replace(/\.rpc\(\s*/gu, ".rpc(");
 
   assert.match(page, /<MomoOperatingCenter/, "Protected routes must use the database-backed operating center");
   assert.match(page, /"\/client\/content": "content"/, "Client navigation must expose owner content confirmation");
@@ -496,8 +497,8 @@ test("Momo operating center uses live tenant data and exact production contracts
   assert.match(clientData, /const usageScope = \[\.\.\.new Set\(input\.usageScope\)\]/, "Media rights tokens must be deduplicated before registration");
   assert.match(clientData, /MOMO_CLIENT_MEDIA_SCOPES\.includes/, "Media rights tokens must be allowlisted before registration");
   assert.match(clientData, /p_usage_scope:\s*usageScope/, "Media registration RPC must receive only the validated token array");
-  assert.match(center, /"instagram", "facebook", "google_business"/, "Media rights UI must start from the three supported ready-package providers");
-  assert.doesNotMatch(center, /"instagram", "facebook", "google_business", "website"/, "Website rights must not appear in the upload-to-ready release");
+  assert.match(center, /"instagram",\s*"facebook",\s*"google_business"/, "Media rights UI must start from the three supported ready-package providers");
+  assert.doesNotMatch(center, /"instagram",\s*"facebook",\s*"google_business",\s*"website"/, "Website rights must not appear in the upload-to-ready release");
   assert.match(center, /className="momo-setup-details"/, "Setup Details must use the phone-first information hierarchy");
   assert.match(center, /className="momo-setup-disclosure"/, "Setup Details sections must be progressively disclosed");
   assert.match(center, /currentTruthFields = data\.truth\.filter\(\(item\) => item\.is_current\)/, "Setup Details must keep historical truth outside the current view");
@@ -555,11 +556,11 @@ test("Momo operating center uses live tenant data and exact production contracts
   assert.match(data, /table:\s*"veroxa_activation_decisions"/, "Team readiness reads must include immutable activation decisions");
   assert.match(data, /\.rpc\("veroxa_register_primary_contact_v1"/, "Initial owner contact must use the narrow bootstrap contract");
   assert.match(data, /source:\s*String\(item\.source\)/, "Client truth mapping must preserve the sanitized provenance");
-  assert.match(data, /if \(item\.reviewStatus\) result\.mediaReviews\.push/, "Client media mapping must not invent a pending review");
+  assert.match(data, /if \(item\.reviewStatus\)\s*result\.mediaReviews\.push/, "Client media mapping must not invent a pending review");
   assert.match(data, /display_name:\s*String\(item\.displayFileName/, "Client media mapping must use the safe display filename");
   assert.match(data, /storage_path:\s*item\.storagePath/, "Client media mapping must preserve the scoped object name for signed previews");
   assert.match(data, /approved_at:\s*item\.approvedAt/, "Client report mapping must preserve the approval timestamp");
-  assert.match(data, /rows\(raw\.pendingContentConfirmations\)/, "Client snapshot must expose only sanitized content directions awaiting owner confirmation");
+  assert.match(data, /rows\(\s*raw\.pendingContentConfirmations,?\s*\)/, "Client snapshot must expose only sanitized content directions awaiting owner confirmation");
   assert.match(data, /media_display_file_name:\s*item\.mediaDisplayFileName/, "Owner content confirmation must preserve the sanitized attached-media label");
   assert.match(data, /attestation_version:\s*item\.attestationVersion/, "Owner media history must preserve the safe attestation version");
   assert.match(data, /attestation_sha256/, "Team media reads must use the canonical attestation fingerprint column");
@@ -569,8 +570,8 @@ test("Momo operating center uses live tenant data and exact production contracts
   assert.match(center, /Confirm this content direction/, "Clients must be able to submit an owner content-direction confirmation");
   assert.match(center, /function ContentPackageReviewCard[\s\S]*?approveMomoContentPackage/, "The exact generated package must have a reachable Team-review gate");
   assert.match(center, /mediaRendered[\s\S]*?mediaInspected[\s\S]*?Approve exact package and save plan/, "Team approval must require the exact media to render and be inspected");
-  assert.match(center, /packageInspected[\s\S]*?factual claims, every platform caption, SEO phrases, hashtags, alt text, calls to action[\s\S]*?!packageInspected/, "Team approval must require explicit inspection of every public package component");
-  assert.match(center, /const postText = \[variant\.caption, variant\.call_to_action\.text, variant\.hashtags\.join/, "Ready copy must include the reviewed CTA between caption and hashtags");
+  assert.match(center, /packageInspected[\s\S]*?factual claims, every platform caption, SEO phrases,\s*hashtags, alt text, calls to action[\s\S]*?!packageInspected/, "Team approval must require explicit inspection of every public package component");
+  assert.match(center, /const postText = \[\s*variant\.caption,\s*variant\.call_to_action\.text,\s*variant\.hashtags\.join/, "Ready copy must include the reviewed CTA between caption and hashtags");
   assert.match(center, /subjectType:\s*"report"[\s\S]*?approvalKind:\s*"report_release"/, "Pending reports must have a reachable release review");
   assert.doesNotMatch(center, /approvalKind:\s*item\.requires_owner_confirmation\s*\?\s*"owner_confirmation"/, "Owner content confirmation must not be represented by a Team approval row");
   assert.match(data, /rpc\("veroxa_add_momo_media_tag_v1"/, "Media tagging must preserve provenance through the protected RPC");
@@ -597,20 +598,20 @@ test("Momo operating center uses live tenant data and exact production contracts
   assert.match(center, /This does not connect or publish anything now/, "Owner access authorization must preserve the no-execution boundary");
   assert.match(center, /resolveLatestMomoPresenceConfirmation/, "Team connected state must use the latest URL-bound owner access resolution");
   assert.match(center, /Immutable source \{packageRun\.source_content_sha256\.slice/, "Team must see the exact media fingerprint bound to a generated package");
-  assert.match(center, /Model \{packageRun\.model\} · prompt \{packageRun\.prompt_version\} · immutable output/, "Provider and immutable output provenance must stay reachable in audit details");
+  assert.match(center, /Model \{packageRun\.model\} · prompt \{packageRun\.prompt_version\} ·\s*immutable output/, "Provider and immutable output provenance must stay reachable in audit details");
   assert.match(center, /Immutable go \/ no-go evidence/, "Team must be able to audit activation decisions");
   assert.match(center, /momoLocalDate\(event\.occurred_at\)/, "Report preview counts must use Momo local dates");
   assert.match(center, /Content pillar:/, "Owner content confirmation must display the material pillar context");
   assert.match(center, /"facebook_publish", "instagram_publish"/, "Meta preflight must cover Facebook and Instagram independently");
   assert.match(center, /formatZonedDate\(variant\.scheduled_for, variant\.timezone\)/, "Ready-package display must honor the stored IANA timezone");
   assert.match(center, /resolveMomoContentPackageReadiness\(data, item\.id\)/, "Ready must be recomputed from current rights, media, package, and schedule evidence");
-  assert.match(center, /\.filter\(\(entry\) => entry\.readiness\.ready\)/, "Blocked or stale packages must not appear as Ready");
+  assert.match(center, /\.filter\(\s*\(entry\) => entry\.readiness\.ready,?\s*\)/, "Blocked or stale packages must not appear as Ready");
   assert.match(center, /const workspaceLoadSequence = useRef\(0\)/, "Workspace refreshes must have a monotonic sequence guard");
   assert.match(center, /requestSequence === workspaceLoadSequence\.current/, "An older Ready response must never overwrite a newer blocked readback");
   assert.match(center, /window\.addEventListener\("focus", refreshVisibleWorkspace\)/, "Ready evidence must refresh when the portal regains focus");
   assert.match(center, /document\.addEventListener\("visibilitychange", refreshVisibleWorkspace\)/, "Ready evidence must refresh when the tab becomes visible");
   assert.match(center, /window\.setInterval\(refreshVisibleWorkspace, 45_000\)/, "An open Ready tab must periodically refresh expiring evidence");
-  assert.match(center, /getMomoReadyPackageStatus\(readyPackage\.id\) !== "ready_to_post"[\s\S]*?await reloadWorkspace\(\)/, "Copy and download must recheck authoritative Ready status immediately before use");
+  assert.match(center, /(?:await\s+)?getMomoReadyPackageStatus\(readyPackage\.id\)\)? !== "ready_to_post"[\s\S]*?await reloadWorkspace\(\)/, "Copy and download must recheck authoritative Ready status immediately before use");
   assert.match(center, /runFreshReadyAction\(\(\) => \{[\s\S]*?link\.click\(\)/, "Exact-media download must use the fresh Ready gate");
   assert.match(center, /runFreshReadyAction\(async \(\) => \{[\s\S]*?navigator\.clipboard\.writeText\(postText\)/, "Post-text copy must use the fresh Ready gate");
   assert.match(center, /Plans no longer Ready/, "A latest blocked Ready package must remain visible as a Team action");
@@ -618,7 +619,7 @@ test("Momo operating center uses live tenant data and exact production contracts
   assert.match(center, /replacementContentNeeded/, "A blocked materialized run must not deadlock media regeneration");
   assert.match(center, /mediaQualityPassed/, "The approval control must independently enforce the strict media-quality gate");
   assert.match(await readFile(new URL("../app/api/team/content-ai/approve/core.ts", import.meta.url), "utf8"), /loadReadyStatus\(readyPackageId\)/, "Approval and replay must recompute authoritative Ready status before responding");
-  assert.match(center, /No provider queue or external post exists/, "Ready must explicitly stop before provider execution");
+  assert.match(center, /No provider\s+queue or external post exists/, "Ready must explicitly stop before provider execution");
   assert.doesNotMatch(center, /Prepare dormant queue metadata|queueMomoPublication|Request publishing approval/, "Daily content work must not expose posting or dormant provider-queue controls");
   assert.match(center, /getMomoVerifiedMediaPreviewObjectUrl\([\s\S]*?contentSha256: packageRun\.source_content_sha256/, "Package review must open the exact hash-verified private image");
   assert.match(center, /approved_payload\.masterCaption/, "Ready must render the exact approved package rather than regenerating copy");

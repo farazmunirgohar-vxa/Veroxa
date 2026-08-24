@@ -3,6 +3,7 @@ import {
   inspectMomoImageBytesFully,
   momoBytesSha256,
 } from "../../../../momo-image-bytes";
+import { isMomoMediaAiUuid } from "../../../../momo-media-ai-contract";
 import {
   getMomoMediaAiLifecycleBridgeConfig,
   invokeMomoMediaAiLifecycleBridge,
@@ -29,7 +30,7 @@ const lifecycleBridgeConfig = getMomoMediaAiLifecycleBridgeConfig();
 function firstRow(value: unknown): RpcRow | null {
   const row = Array.isArray(value) ? value[0] : value;
   return typeof row === "object" && row !== null && !Array.isArray(row)
-    ? row as RpcRow
+    ? (row as RpcRow)
     : null;
 }
 
@@ -39,35 +40,48 @@ function candidateReservation(value: unknown): MomoMediaAiReservation {
   const sourceMimeType = row?.source_mime_type;
   const intendedUse = row?.intended_use;
   const evidenceClass = row?.evidence_class;
+  const contentAiRunId = row?.content_ai_run_id;
+  const workflowReferenceId = row?.workflow_reference_id;
+  const revisionFeedback = row?.revision_feedback;
   if (
-    typeof row?.candidate_id !== "string"
-    || ![
+    typeof row?.candidate_id !== "string" ||
+    ![
       "reserved",
       "provider_running",
       "pending_review",
       "approved",
       "rejected",
-    ].includes(String(status))
-    || typeof row.source_storage_path !== "string"
-    || !["image/jpeg", "image/png", "image/webp"].includes(
+    ].includes(String(status)) ||
+    typeof row.source_storage_path !== "string" ||
+    !["image/jpeg", "image/png", "image/webp"].includes(
       String(sourceMimeType),
-    )
-    || typeof row.source_file_size !== "number"
-    || typeof row.source_content_sha256 !== "string"
-    || typeof row.output_width !== "number"
-    || typeof row.output_height !== "number"
-    || !["facebook", "instagram", "google_business", "website"].includes(
+    ) ||
+    typeof row.source_file_size !== "number" ||
+    typeof row.source_content_sha256 !== "string" ||
+    typeof row.output_width !== "number" ||
+    typeof row.output_height !== "number" ||
+    !["facebook", "instagram", "google_business", "website"].includes(
       String(intendedUse),
-    )
-    || !["development_proxy", "real_owner"].includes(String(evidenceClass))
-    || typeof row.reserved_microusd !== "number"
-  ) throw new Error("momo_media_ai_reservation_invalid");
+    ) ||
+    !["development_proxy", "real_owner"].includes(String(evidenceClass)) ||
+    typeof row.reserved_microusd !== "number" ||
+    (contentAiRunId !== undefined && !isMomoMediaAiUuid(contentAiRunId)) ||
+    (workflowReferenceId !== undefined &&
+      !isMomoMediaAiUuid(workflowReferenceId)) ||
+    (revisionFeedback !== undefined &&
+      revisionFeedback !== null &&
+      (typeof revisionFeedback !== "string" ||
+        revisionFeedback !== revisionFeedback.trim() ||
+        revisionFeedback.length < 4 ||
+        revisionFeedback.length > 1_000 ||
+        /[\u0000-\u001f\u007f]/u.test(revisionFeedback)))
+  )
+    throw new Error("momo_media_ai_reservation_invalid");
   return {
     candidateId: row.candidate_id,
     status: status as MomoMediaAiReservation["status"],
     sourceStoragePath: row.source_storage_path,
-    sourceMimeType:
-      sourceMimeType as MomoMediaAiReservation["sourceMimeType"],
+    sourceMimeType: sourceMimeType as MomoMediaAiReservation["sourceMimeType"],
     sourceFileSize: row.source_file_size,
     sourceContentSha256: row.source_content_sha256,
     outputWidth: row.output_width,
@@ -75,6 +89,16 @@ function candidateReservation(value: unknown): MomoMediaAiReservation {
     intendedUse: intendedUse as MomoMediaAiReservation["intendedUse"],
     evidenceClass: evidenceClass as MomoMediaAiReservation["evidenceClass"],
     reservedMicrousd: row.reserved_microusd,
+    contentAiRunId:
+      typeof contentAiRunId === "string"
+        ? contentAiRunId.toLowerCase()
+        : undefined,
+    workflowReferenceId:
+      typeof workflowReferenceId === "string"
+        ? workflowReferenceId.toLowerCase()
+        : undefined,
+    revisionFeedback:
+      typeof revisionFeedback === "string" ? revisionFeedback : null,
   };
 }
 
@@ -82,29 +106,50 @@ async function reserve(
   client: SupabaseClient,
   input: MomoMediaAiReserveInput,
 ): Promise<MomoMediaAiReservation> {
+  if (input.readyWorkflow && !input.workflowReferenceId) {
+    throw new Error("momo_ready_image_workflow_reference_required");
+  }
   const { data, error } = await client.rpc(
-    "veroxa_reserve_momo_media_ai_candidate_v1",
-    {
-      p_restaurant_id: input.restaurantId,
-      p_source_asset_id: input.assetId,
-      p_goal: input.goal,
-      p_preset_key: input.preset,
-      p_quality: input.quality,
-      p_alt_text: input.altText,
-      p_idempotency_hash: input.idempotencyHash,
-      p_request_hash: input.requestHash,
-      p_processing_attestation_text: input.processingAttestation,
-    },
+    input.readyWorkflow
+      ? "veroxa_reserve_momo_ready_image_v4"
+      : "veroxa_reserve_momo_media_ai_candidate_v1",
+    input.readyWorkflow
+      ? {
+          p_restaurant_id: input.restaurantId,
+          p_source_asset_id: input.assetId,
+          p_workflow_reference_id: input.workflowReferenceId,
+          p_goal: input.goal,
+          p_preset_key: input.preset,
+          p_quality: input.quality,
+          p_alt_text: input.altText,
+          p_idempotency_hash: input.idempotencyHash,
+          p_request_hash: input.requestHash,
+          p_processing_attestation_text: input.processingAttestation,
+        }
+      : {
+          p_restaurant_id: input.restaurantId,
+          p_source_asset_id: input.assetId,
+          p_goal: input.goal,
+          p_preset_key: input.preset,
+          p_quality: input.quality,
+          p_alt_text: input.altText,
+          p_idempotency_hash: input.idempotencyHash,
+          p_request_hash: input.requestHash,
+          p_processing_attestation_text: input.processingAttestation,
+        },
   );
   if (error) throw new Error(error.message);
   return candidateReservation(data);
 }
 
-function storageConflict(error: { message?: string; statusCode?: string } | null): boolean {
-  return Boolean(error && (
-    error.statusCode === "409"
-    || /already exists|duplicate|conflict/i.test(error.message || "")
-  ));
+function storageConflict(
+  error: { message?: string; statusCode?: string } | null,
+): boolean {
+  return Boolean(
+    error &&
+    (error.statusCode === "409" ||
+      /already exists|duplicate|conflict/i.test(error.message || "")),
+  );
 }
 
 function requiredRpcId(value: unknown, expected: string): void {
@@ -127,9 +172,9 @@ function dependenciesFor(
     providerConfigured: Boolean(openAiKey && bridgeConfig),
     async verifyProviderAccess() {
       return Boolean(
-        openAiKey
-        && bridgeConfig
-        && await verifyMomoMediaAiOpenAiAccess(openAiKey),
+        openAiKey &&
+        bridgeConfig &&
+        (await verifyMomoMediaAiOpenAiAccess(openAiKey)),
       );
     },
     async authenticate() {
@@ -145,10 +190,7 @@ function dependenciesFor(
       if (error || !data) throw new Error("media_ai_source_download_failed");
       return data;
     },
-    async startProvider(input: {
-      candidateId: string;
-      requestHash: string;
-    }) {
+    async startProvider(input: { candidateId: string; requestHash: string }) {
       if (!bridgeConfig) {
         throw new Error("media_ai_configuration_unavailable");
       }
@@ -163,10 +205,11 @@ function dependenciesFor(
       );
       const row = firstRow(data);
       if (
-        row?.candidate_id !== input.candidateId
-        || typeof row.should_call !== "boolean"
-        || typeof row.candidate_status !== "string"
-      ) throw new Error("momo_media_ai_start_invalid");
+        row?.candidate_id !== input.candidateId ||
+        typeof row.should_call !== "boolean" ||
+        typeof row.candidate_status !== "string"
+      )
+        throw new Error("momo_media_ai_start_invalid");
       return {
         shouldCall: row.should_call,
         status: row.candidate_status,
@@ -201,12 +244,14 @@ function dependenciesFor(
       try {
         const info = await storage.info(input.storagePath);
         if (
-          info.error
-          || !info.data
-          || info.data.size !== input.output.size
-          || String(info.data.contentType || "").split(";", 1)[0].trim()
-            !== "image/png"
-        ) throw new Error("media_ai_candidate_info_failed");
+          info.error ||
+          !info.data ||
+          info.data.size !== input.output.size ||
+          String(info.data.contentType || "")
+            .split(";", 1)[0]
+            .trim() !== "image/png"
+        )
+          throw new Error("media_ai_candidate_info_failed");
         const readback = await storage.download(
           input.storagePath,
           { cacheNonce: input.contentSha256 },
@@ -221,12 +266,13 @@ function dependenciesFor(
         const bytes = new Uint8Array(await readback.data.arrayBuffer());
         const inspection = await inspectMomoImageBytesFully(bytes);
         if (
-          await momoBytesSha256(bytes) !== input.contentSha256
-          || inspection?.mimeType !== "image/png"
-          || inspection.width !== input.width
-          || inspection.height !== input.height
-          || bytes.byteLength !== input.output.size
-        ) throw new Error("media_ai_candidate_readback_mismatch");
+          (await momoBytesSha256(bytes)) !== input.contentSha256 ||
+          inspection?.mimeType !== "image/png" ||
+          inspection.width !== input.width ||
+          inspection.height !== input.height ||
+          bytes.byteLength !== input.output.size
+        )
+          throw new Error("media_ai_candidate_readback_mismatch");
       } catch (error) {
         if (uploadedByThisAttempt) {
           const removed = await storage.remove([input.storagePath]);
@@ -274,6 +320,22 @@ function dependenciesFor(
         },
       );
       requiredRpcId(data, input.candidateId);
+    },
+    async finalizeReady(candidateId: string) {
+      const { data, error } = await client.rpc(
+        "veroxa_finalize_momo_ready_image_v4",
+        { p_candidate_id: candidateId },
+      );
+      const row = firstRow(data);
+      if (
+        error ||
+        !row ||
+        row.externalWriteAllowed !== false ||
+        typeof row.status !== "string"
+      ) {
+        throw new Error("momo_ready_image_finalization_invalid");
+      }
+      return row;
     },
     async fail(input: {
       candidateId: string;
