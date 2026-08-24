@@ -1833,9 +1833,6 @@ $$;
 revoke all on function public.veroxa_claim_momo_content_ai_dispatch_v1(
   uuid, bigint, uuid
 ) from public, anon, authenticated, service_role;
-grant execute on function public.veroxa_claim_momo_content_ai_dispatch_v1(
-  uuid, bigint, uuid
-) to service_role;
 
 create or replace function public.veroxa_momo_ready_images_v4(
   p_restaurant_id uuid,

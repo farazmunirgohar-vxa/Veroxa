@@ -92,6 +92,14 @@ test("restaurant upload starts Veroxa preparation and Team first acts at Ready",
   assert.match(migration, /veroxa_restaurant_media_ready_worker_insert_v4/u);
   assert.match(migration, /veroxa_restaurant_media_ready_worker_select_v4/u);
   assert.match(migration, /veroxa_restaurant_media_ready_worker_delete_v4/u);
+  assert.match(
+    migration,
+    /revoke all on function public\.veroxa_claim_momo_content_ai_dispatch_v1\([\s\S]*?from public, anon, authenticated, service_role/u,
+  );
+  assert.doesNotMatch(
+    migration,
+    /grant execute on function public\.veroxa_claim_momo_content_ai_dispatch_v1\(/u,
+  );
   assert.match(operatingCenter, /Team Faraz enters here for the first\s+time/u);
   assert.match(operatingCenter, /Team Faraz enters\s+only at Ready/u);
 });

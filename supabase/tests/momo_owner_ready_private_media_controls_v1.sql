@@ -609,12 +609,22 @@ begin
   select snapshot.subject_snapshot_sha256 into snapshot_sha256
   from public.veroxa_owner_truth_subject_snapshots_v1(restaurant_id) snapshot
   where snapshot.truth_field_id = submitted_truth_id;
-  select applied.confirmation_id, applied.applied_truth_id
+  perform * from public.veroxa_owner_confirm_all_truth_v2(
+    restaurant_id,
+    jsonb_build_array(jsonb_build_object(
+      'truthFieldId', submitted_truth_id,
+      'expectedSubjectSnapshotSha256', snapshot_sha256,
+      'decision', 'confirm',
+      'proposedValue', null,
+      'notes', 'Owner atomically confirms the complete truth profile.'
+    ))
+  );
+  select application.confirmation_id, application.applied_truth_id
     into owner_confirmation_id, applied_truth_id
-  from public.veroxa_owner_apply_truth_confirmation_v1(
-    restaurant_id, submitted_truth_id, snapshot_sha256,
-    'confirm', null, 'Owner atomically confirms the current fact.'
-  ) applied;
+  from veroxa_private.momo_truth_confirmation_applications application
+  where application.restaurant_id = restaurant_id
+    and application.submitted_truth_id = submitted_truth_id
+    and application.applied_by = owner_id;
   execute 'reset role';
 
   if snapshot_sha256 !~ '^[0-9a-f]{64}$'

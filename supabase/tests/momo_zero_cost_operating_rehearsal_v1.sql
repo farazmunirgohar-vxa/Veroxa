@@ -237,8 +237,8 @@ declare
   v_client_user_id uuid := '71000000-0000-0000-0000-000000000002';
   v_authorizer_user_id uuid := '71000000-0000-0000-0000-000000000003';
   v_truth_ids uuid[];
-  v_applied_truth_ids uuid[] := '{}'::uuid[];
-  v_truth_id uuid;
+  v_applied_truth_ids uuid[];
+  v_owner_truth_items jsonb;
   v_identity_id uuid;
   v_confirmation_id uuid;
   v_old_confirmation_id uuid;
@@ -264,7 +264,6 @@ declare
   v_report_id uuid;
   v_alert_id uuid;
   v_snapshot jsonb;
-  v_subject_snapshot_sha256 text;
   v_preflight record;
   v_no_go record;
   v_claim text;
@@ -422,22 +421,35 @@ begin
     raise exception 'Direct confirmation insert bypassed snapshot RPC';
   exception when insufficient_privilege then null;
   end;
-  foreach v_truth_id in array v_truth_ids loop
-    select snapshot.subject_snapshot_sha256
-      into v_subject_snapshot_sha256
-    from public.veroxa_owner_truth_subject_snapshots_v1(
-      v_restaurant_id
-    ) snapshot
-    where snapshot.truth_field_id = v_truth_id;
-    select applied.confirmation_id, applied.applied_truth_id
-      into v_confirmation_id, v_truth_id
-    from public.veroxa_owner_apply_truth_confirmation_v1(
-      v_restaurant_id, v_truth_id, v_subject_snapshot_sha256,
-      'confirm', null,
-      'Owner confirms and atomically applies canonical rehearsal truth.'
-    ) applied;
-    v_applied_truth_ids := array_append(v_applied_truth_ids, v_truth_id);
-  end loop;
+  select jsonb_agg(
+    jsonb_build_object(
+      'truthFieldId', snapshot.truth_field_id,
+      'expectedSubjectSnapshotSha256',
+        snapshot.subject_snapshot_sha256,
+      'decision', 'confirm',
+      'proposedValue', null,
+      'notes',
+        'Owner confirms the complete canonical rehearsal truth profile.'
+    ) order by snapshot.truth_field_id
+  ) into v_owner_truth_items
+  from public.veroxa_owner_truth_subject_snapshots_v1(
+    v_restaurant_id
+  ) snapshot;
+  perform * from public.veroxa_owner_confirm_all_truth_v2(
+    v_restaurant_id, v_owner_truth_items
+  );
+  select array_agg(
+    application.applied_truth_id
+    order by array_position(v_truth_ids, application.submitted_truth_id)
+  ) into v_applied_truth_ids
+  from veroxa_private.momo_truth_confirmation_applications application
+  where application.restaurant_id = v_restaurant_id
+    and application.submitted_truth_id = any(v_truth_ids)
+    and application.applied_by = v_client_user_id;
+  if coalesce(cardinality(v_applied_truth_ids), 0)
+     <> cardinality(v_truth_ids) then
+    raise exception 'Complete owner truth batch lost application lineage';
+  end if;
   v_truth_ids := v_applied_truth_ids;
 
   -- Owner reject/needs-help is valid before a step becomes ready for review.
