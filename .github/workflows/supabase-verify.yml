@@ -163,28 +163,28 @@ jobs:
 
           script += r'''
 
-test -f "$legacy_lock_hold_dir/$legacy_lock_migration"
-mv "$legacy_lock_hold_dir/$legacy_lock_migration" supabase/migrations/
-rmdir "$legacy_lock_hold_dir"
+          test -f "$legacy_lock_hold_dir/$legacy_lock_migration"
+          mv "$legacy_lock_hold_dir/$legacy_lock_migration" supabase/migrations/
+          rmdir "$legacy_lock_hold_dir"
 
-# Migration 66 is an additive, forward-only security lock. It cannot rewrite
-# the reviewed PR #213 chain and must apply only after all frozen v4 assertions.
-supabase migration up --local --debug
-expected_versions_with_lock="$(
-  printf '%s\n%s\n' "$expected_versions" "$legacy_lock_version" | sort
-)"
-actual_versions_with_lock="$(
-  docker exec -i "$database_container" \
-    psql --tuples-only --no-align --username postgres --dbname postgres \
-    --command 'select version from supabase_migrations.schema_migrations order by version'
-)"
-test "$actual_versions_with_lock" = "$expected_versions_with_lock"
-test "$(printf '%s\n' "$actual_versions_with_lock" | tail -n 1)" \
-  = "$legacy_lock_version"
-test "$(printf '%s\n' "$actual_versions_with_lock" | wc -l)" \
-  -eq "$((candidate_migration_count + 1))"
-git diff --exit-code -- supabase/migrations
-'''
+          # Migration 66 is an additive, forward-only security lock. It cannot rewrite
+          # the reviewed PR #213 chain and must apply only after all frozen v4 assertions.
+          supabase migration up --local --debug
+          expected_versions_with_lock="$(
+            printf '%s\n%s\n' "$expected_versions" "$legacy_lock_version" | sort
+          )"
+          actual_versions_with_lock="$(
+            docker exec -i "$database_container" \
+              psql --tuples-only --no-align --username postgres --dbname postgres \
+              --command 'select version from supabase_migrations.schema_migrations order by version'
+          )"
+          test "$actual_versions_with_lock" = "$expected_versions_with_lock"
+          test "$(printf '%s\n' "$actual_versions_with_lock" | tail -n 1)" \
+            = "$legacy_lock_version"
+          test "$(printf '%s\n' "$actual_versions_with_lock" | wc -l)" \
+            -eq "$((candidate_migration_count + 1))"
+          git diff --exit-code -- supabase/migrations
+          '''
           script_path.write_text(script)
           PY
 
