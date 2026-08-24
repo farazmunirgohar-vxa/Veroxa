@@ -135,6 +135,8 @@ export function isAuthorityCoherenceCandidate(): boolean {
     const context = candidateContext();
     return (
       context !== null &&
+      context.forbidden.length === 0 &&
+      context.changed.length === AUTHORITY_COHERENCE_REQUIRED_PATHS.length &&
       AUTHORITY_COHERENCE_REQUIRED_PATHS.every((path) =>
         context.changed.includes(path),
       )
