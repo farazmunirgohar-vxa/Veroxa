@@ -18,6 +18,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: supabase/setup-cli@v1
         with:
           version: 2.109.1
@@ -46,967 +48,123 @@ jobs:
           do
             deno check --node-modules-dir=auto "$edge_entrypoint"
           done
-      - name: Apply the complete migration chain from its production prerequisite
+      - name: Apply the frozen v4 chain, then the forward-only bypass lock
         shell: bash
         run: |
           set -euo pipefail
 
-          # Migration 17 is intentionally fail-closed: it may only install over
-          # the one already-authorized Momo tenant that existed in production.
-          # Start from migration 1, create deterministic local-only identities
-          # for that exact public tenant UUID, then apply the remaining
-          # byte-identical migration history. This is application data, never
-          # an extra migration or a hosted credential.
-          first_migration="20260712213930_momo_production_foundation_v1.sql"
-          expected_versions="$(
-            find supabase/migrations -maxdepth 1 -type f -name '*.sql' \
-              -printf '%f\n' | sed 's/_.*//' | sort
-          )"
-          candidate_migration_count="$(
-            printf '%s\n' "$expected_versions" | sed '/^$/d' | wc -l
-          )"
-          repair_migration="20260813175640_durable_media_ingestion_path_regex_repair_v1.sql"
-          repair_version="20260813175640"
-          predecessor_version="20260813163534"
-          preflight_migration="20260815090000_media_inspection_preflight_canary_v1.sql"
-          preflight_version="20260815090000"
-          acceptance_migration="20260815191500_veroxa_preintervention_acceptance_v1.sql"
-          acceptance_version="20260815191500"
-          auth_preflight_migration="20260823065000_acceptance_auth_session_preflight_v1.sql"
-          auth_preflight_version="20260823065000"
-          rights_binding_migration="20260823090000_acceptance_actor_rights_binding_v1.sql"
-          rights_binding_version="20260823090000"
-          nonce_lease_migration="20260823110000_acceptance_auth_proof_nonce_lease_v1.sql"
-          nonce_lease_version="20260823110000"
-          owner_ready_migration="20260824120000_momo_owner_truth_and_ready_workflow_v3.sql"
-          owner_ready_version="20260824120000"
-          veroxa_ready_migration="20260824190000_momo_veroxa_ready_preparation_v4.sql"
-          veroxa_ready_version="20260824190000"
-          test "$candidate_migration_count" -gt 1
-          test "$(printf '%s\n' "$expected_versions" | uniq | wc -l)" \
-            -eq "$candidate_migration_count"
-          test -f "supabase/migrations/$repair_migration"
-          test -f "supabase/migrations/$preflight_migration"
-          test -f "supabase/migrations/$acceptance_migration"
-          test -f "supabase/migrations/$auth_preflight_migration"
-          test -f "supabase/migrations/$rights_binding_migration"
-          test -f "supabase/migrations/$nonce_lease_migration"
-          test -f "supabase/migrations/$owner_ready_migration"
-          test -f "supabase/migrations/$veroxa_ready_migration"
-          test "$(printf '%s\n' "$expected_versions" | tail -n 1)" = "$veroxa_ready_version"
-          test "$(printf '%s\n' "$expected_versions" | tail -n 2 | head -n 1)" \
-            = "$owner_ready_version"
-          test "$(printf '%s\n' "$expected_versions" | tail -n 3 | head -n 1)" \
-            = "$nonce_lease_version"
-          test "$(printf '%s\n' "$expected_versions" | tail -n 4 | head -n 1)" \
-            = "$rights_binding_version"
-          test "$(printf '%s\n' "$expected_versions" | tail -n 5 | head -n 1)" \
-            = "$auth_preflight_version"
-          test "$(printf '%s\n' "$expected_versions" | tail -n 6 | head -n 1)" \
-            = "$acceptance_version"
-          test "$(printf '%s\n' "$expected_versions" | tail -n 7 | head -n 1)" \
-            = "$preflight_version"
-          test "$(printf '%s\n' "$expected_versions" | tail -n 8 | head -n 1)" \
-            = "$repair_version"
-          test "$(printf '%s\n' "$expected_versions" | tail -n 9 | head -n 1)" \
-            = "$predecessor_version"
-          pre_repair_expected_versions="$(
-            printf '%s\n' "$expected_versions" \
-              | sed "/^${repair_version}\$/d" \
-              | sed "/^${preflight_version}\$/d" \
-              | sed "/^${acceptance_version}\$/d" \
-              | sed "/^${auth_preflight_version}\$/d" \
-              | sed "/^${rights_binding_version}\$/d" \
-              | sed "/^${nonce_lease_version}\$/d" \
-              | sed "/^${owner_ready_version}\$/d" \
-              | sed "/^${veroxa_ready_version}\$/d"
-          )"
-          canonical_expected_versions="$(
-            printf '%s\n' "$expected_versions" \
-              | sed "/^${auth_preflight_version}\$/d" \
-              | sed "/^${rights_binding_version}\$/d" \
-              | sed "/^${nonce_lease_version}\$/d" \
-              | sed "/^${owner_ready_version}\$/d" \
-              | sed "/^${veroxa_ready_version}\$/d"
-          )"
-          canonical_migration_count="$((candidate_migration_count - 5))"
-          test "$canonical_migration_count" -eq 60
-          pending_migration_count="$((candidate_migration_count - 1))"
-          pending_dir="$(mktemp -d)"
-          migration_checksums="$(mktemp)"
-          test -f "supabase/migrations/$first_migration"
-          find supabase/migrations -maxdepth 1 -type f -name '*.sql' -print0 \
-            | sort -z \
-            | xargs -0 sha256sum > "$migration_checksums"
+          # PR #213's exact migration-1 -> migration-65 rehearsal remains the
+          # reviewed historical contract. Extract and execute that immutable
+          # shell block from its exact merged main commit, while temporarily
+          # holding migration 66. Then restore and apply only the new forward
+          # hardening migration before pgTAP runs.
+          frozen_v4_commit="057ad2a2036b0a178a0da499b3823eabb51d044f"
+          legacy_lock_migration="20260824220000_momo_ready_v4_legacy_decision_bypass_lock.sql"
+          legacy_lock_version="20260824220000"
+          frozen_workflow="$(mktemp)"
+          frozen_script="$(mktemp)"
+          legacy_lock_hold_dir="$(mktemp -d)"
 
-          restore_pending_migrations() {
-            while IFS= read -r -d '' migration; do
-              mv "$migration" supabase/migrations/
-            done < <(find "$pending_dir" -maxdepth 1 -type f -name '*.sql' -print0)
-          }
-          cleanup_interposition() {
-            restore_pending_migrations
-            rm -f "$migration_checksums"
-            rmdir "$pending_dir" 2>/dev/null || true
-          }
-          trap cleanup_interposition EXIT
+          test -f "supabase/migrations/$legacy_lock_migration"
+          git fetch --no-tags --depth=1 origin "$frozen_v4_commit"
+          git show "$frozen_v4_commit:.github/workflows/supabase-verify.yml" \
+            > "$frozen_workflow"
 
-          while IFS= read -r -d '' migration; do
-            mv "$migration" "$pending_dir/"
-          done < <(find supabase/migrations -maxdepth 1 -type f -name '*.sql' \
-            ! -name "$first_migration" -print0)
-          test "$(find supabase/migrations -maxdepth 1 -type f -name '*.sql' | wc -l)" -eq 1
-          test "$(find "$pending_dir" -maxdepth 1 -type f -name '*.sql' | wc -l)" \
-            -eq "$pending_migration_count"
+          python3 - "$frozen_workflow" "$frozen_script" <<'PY'
+          from pathlib import Path
+          import sys
 
-          supabase start
+          workflow_path = Path(sys.argv[1])
+          script_path = Path(sys.argv[2])
+          lines = workflow_path.read_text().splitlines()
+          step_name = "      - name: Apply the complete migration chain from its production prerequisite"
+          try:
+              step_index = lines.index(step_name)
+          except ValueError as error:
+              raise SystemExit("frozen v4 migration step missing") from error
 
-          mapfile -t database_containers < <(
-            docker ps --filter 'name=supabase_db_' --format '{{.ID}}'
+          run_index = step_index + 1
+          while run_index < len(lines) and lines[run_index].strip() != "run: |":
+              run_index += 1
+          if run_index >= len(lines):
+              raise SystemExit("frozen v4 migration run block missing")
+
+          body: list[str] = []
+          for line in lines[run_index + 1 :]:
+              if line.startswith("      - name:"):
+                  break
+              if line and not line.startswith("          "):
+                  raise SystemExit("unexpected frozen v4 run-block indentation")
+              body.append(line[10:] if line else "")
+
+          script = "\n".join(body).rstrip() + "\n"
+          required_markers = (
+              'canonical_migration_count="$((candidate_migration_count - 5))"',
+              "# 61-65 are then exercised as one exact ordered forward chain.",
+              "# Apply exactly 61 -> 62 -> 63 -> 64 -> 65.",
+              "ci_integrated_dirty_auth_fixture_not_3_3",
+              "ci_momo_veroxa_ready_v4_rpc_grants_invalid",
           )
-          test "${#database_containers[@]}" -eq 1
-          database_container="${database_containers[0]}"
+          for marker in required_markers:
+              if marker not in script:
+                  raise SystemExit(f"frozen v4 marker missing: {marker}")
 
-          docker exec -i "$database_container" \
-            psql --set ON_ERROR_STOP=1 --username postgres --dbname postgres <<'SQL'
-          begin;
-          do $fixture$
-          declare
-            fixture_restaurant_id constant uuid :=
-              '6386d7e3-7966-4498-a13e-8736590bd505';
-            fixture_team_id constant uuid :=
-              '10000000-0000-4000-8000-000000000160';
-            fixture_client_id constant uuid :=
-              '10000000-0000-4000-8000-000000000161';
-          begin
-            if (
-              select array_agg(migration.version order by migration.version)
-              from supabase_migrations.schema_migrations migration
-            ) is distinct from array['20260712213930']::text[] then
-              raise exception 'ci_momo_prerequisite_requires_exact_migration_1';
-            end if;
-            if exists (select 1 from public.veroxa_restaurants)
-               or exists (select 1 from public.veroxa_user_profiles)
-               or exists (
-                 select 1
-                 from veroxa_private.operational_restaurant_scope
-               ) then
-              raise exception 'ci_momo_prerequisite_requires_clean_application_data';
-            end if;
+          first_migration_marker = (
+              'first_migration="20260712213930_momo_production_foundation_v1.sql"\n'
+          )
+          if script.count(first_migration_marker) != 1:
+              raise SystemExit("frozen v4 first-migration anchor mismatch")
+          script = script.replace(
+              first_migration_marker,
+              first_migration_marker
+              + 'mv "supabase/migrations/$legacy_lock_migration" '
+              + '"$legacy_lock_hold_dir/"\n',
+              1,
+          )
 
-            insert into public.veroxa_restaurants (
-              id, name, city, state, timezone, status
-            ) values (
-              fixture_restaurant_id,
-              'Momo''s House San Antonio',
-              'San Antonio',
-              'TX',
-              'America/Chicago',
-              'active'
-            );
-            insert into veroxa_private.operational_restaurant_scope (
-              scope_key, restaurant_id, enabled
-            ) values (
-              'momo_house_san_antonio', fixture_restaurant_id, true
-            );
-            insert into veroxa_private.auth_identity_allowlist (
-              email, role, display_name, restaurant_id, enabled
-            ) values
-              (
-                'faraz.munir.gohar@gmail.com', 'team',
-                'CI Momo Team Authorizer', fixture_restaurant_id, true
-              ),
-              (
-                'faraz.munir.gohar@icloud.com', 'client',
-                'CI Momo Development Proxy', fixture_restaurant_id, true
-              );
+          diff_marker = "git diff --exit-code -- supabase/migrations\n"
+          if script.count(diff_marker) != 1:
+              raise SystemExit("frozen v4 migration-diff anchor mismatch")
+          script = script.replace(
+              diff_marker,
+              'git diff --exit-code -- supabase/migrations '
+              '":(exclude)supabase/migrations/$legacy_lock_migration"\n',
+              1,
+          )
 
-            -- UUID-only local Auth rows contain no password, session, API key,
-            -- provider token, or authority outside this disposable database.
-            insert into auth.users (
-              id, instance_id, aud, role, email, email_confirmed_at,
-              raw_app_meta_data, raw_user_meta_data, created_at, updated_at
-            ) values
-              (
-                fixture_team_id,
-                '00000000-0000-0000-0000-000000000000',
-                'authenticated', 'authenticated',
-                'faraz.munir.gohar@gmail.com', now(),
-                '{"provider":"email","providers":["email"]}'::jsonb,
-                '{}'::jsonb, now(), now()
-              ),
-              (
-                fixture_client_id,
-                '00000000-0000-0000-0000-000000000000',
-                'authenticated', 'authenticated',
-                'faraz.munir.gohar@icloud.com', now(),
-                '{"provider":"email","providers":["email"]}'::jsonb,
-                '{}'::jsonb, now(), now()
-              );
+          script += r'''
 
-            if (
-              select count(*)
-              from public.veroxa_restaurant_members member
-              join public.veroxa_user_profiles profile
-                on profile.user_id = member.user_id
-              where member.restaurant_id = fixture_restaurant_id
-                and member.status = 'active'
-                and profile.status = 'active'
-                and member.role = profile.role
-            ) <> 2 then
-              raise exception 'ci_momo_prerequisite_membership_provisioning_failed';
-            end if;
-          end
-          $fixture$;
-          commit;
-          SQL
+test -f "$legacy_lock_hold_dir/$legacy_lock_migration"
+mv "$legacy_lock_hold_dir/$legacy_lock_migration" supabase/migrations/
+rmdir "$legacy_lock_hold_dir"
 
-          restore_pending_migrations
-          mv "supabase/migrations/$repair_migration" "$pending_dir/"
-          mv "supabase/migrations/$preflight_migration" "$pending_dir/"
-          mv "supabase/migrations/$acceptance_migration" "$pending_dir/"
-          mv "supabase/migrations/$auth_preflight_migration" "$pending_dir/"
-          mv "supabase/migrations/$rights_binding_migration" "$pending_dir/"
-          mv "supabase/migrations/$nonce_lease_migration" "$pending_dir/"
-          mv "supabase/migrations/$owner_ready_migration" "$pending_dir/"
-          mv "supabase/migrations/$veroxa_ready_migration" "$pending_dir/"
+# Migration 66 is an additive, forward-only security lock. It cannot rewrite
+# the reviewed PR #213 chain and must apply only after all frozen v4 assertions.
+supabase migration up --local --debug
+expected_versions_with_lock="$(
+  printf '%s\n%s\n' "$expected_versions" "$legacy_lock_version" | sort
+)"
+actual_versions_with_lock="$(
+  docker exec -i "$database_container" \
+    psql --tuples-only --no-align --username postgres --dbname postgres \
+    --command 'select version from supabase_migrations.schema_migrations order by version'
+)"
+test "$actual_versions_with_lock" = "$expected_versions_with_lock"
+test "$(printf '%s\n' "$actual_versions_with_lock" | tail -n 1)" \
+  = "$legacy_lock_version"
+test "$(printf '%s\n' "$actual_versions_with_lock" | wc -l)" \
+  -eq "$((candidate_migration_count + 1))"
+git diff --exit-code -- supabase/migrations
+'''
+          script_path.write_text(script)
+          PY
 
-          # Applying the predecessor chain is allowed only in this
-          # disposable local database. Production must stage 20260808001210,
-          # deploy and verify Sites v2, then apply 20260808001842; never
-          # bulk-apply retire-v1 before the Sites v2 cutover is verified.
-          supabase migration up --local --debug
-
-          pre_repair_actual_versions="$(
-            docker exec -i "$database_container" \
-              psql --tuples-only --no-align --username postgres --dbname postgres \
-              --command 'select version from supabase_migrations.schema_migrations order by version'
-          )"
-          test "$pre_repair_actual_versions" = "$pre_repair_expected_versions"
-          test "$(printf '%s\n' "$pre_repair_actual_versions" | tail -n 1)" \
-            = "$predecessor_version"
-
-          # Seed a canonical upload while only the predecessor is present.
-          # The zero-receipt assertion proves the repair's backfill branch,
-          # rather than merely exercising the post-repair registration trigger.
-          docker exec -i "$database_container" \
-            psql --set ON_ERROR_STOP=1 --username postgres --dbname postgres <<'SQL'
-          begin;
-          select set_config(
-            'request.jwt.claim.sub',
-            '10000000-0000-4000-8000-000000000161',
-            true
-          );
-          select set_config('request.jwt.claim.role', 'authenticated', true);
-          do $seed_pre_repair_upload$
-          declare
-            fixture_restaurant_id constant uuid :=
-              '6386d7e3-7966-4498-a13e-8736590bd505';
-            fixture_client_id constant uuid :=
-              '10000000-0000-4000-8000-000000000161';
-            fixture_asset_id constant uuid :=
-              '30000000-0000-4000-8000-000000000162';
-            fixture_storage_path constant text :=
-              'restaurants/6386d7e3-7966-4498-a13e-8736590bd505/uploads/2026/08/40000000-0000-4000-8000-000000000162.jpg';
-          begin
-            if not veroxa_private.momo_actor_has_operational_membership_v1(
-              fixture_restaurant_id, fixture_client_id
-            ) then
-              raise exception 'ci_pre_repair_fixture_membership_invalid';
-            end if;
-            if (
-              select count(*)
-              from pg_catalog.pg_constraint constraint_record
-              where constraint_record.conrelid =
-                'veroxa_private.momo_media_ingestion_outbox_v1'::regclass
-                and constraint_record.conname =
-                  'momo_media_ingestion_outbox_v1_check'
-                and constraint_record.contype = 'c'
-            ) <> 1 then
-              raise exception 'ci_pre_repair_constraint_missing';
-            end if;
-            if exists (
-              select 1
-              from vault.secrets secret
-              where secret.name = 'momo_media_ingestion_recovery_endpoint_v1'
-            ) then
-              raise exception 'ci_pre_repair_recovery_endpoint_forbidden';
-            end if;
-
-            insert into public.veroxa_media_assets (
-              id, restaurant_id, storage_path, original_file_name, mime_type,
-              file_size, uploaded_by, status
-            ) values (
-              fixture_asset_id, fixture_restaurant_id, fixture_storage_path,
-              'ci-pre-repair-upload.jpg', 'image/jpeg', 12000,
-              fixture_client_id, 'uploaded'
-            );
-
-            if (
-              select count(*)
-              from public.veroxa_media_assets asset
-              where asset.id = fixture_asset_id
-                and asset.restaurant_id = fixture_restaurant_id
-                and asset.uploaded_by = fixture_client_id
-                and asset.storage_path = fixture_storage_path
-                and asset.status = 'uploaded'
-            ) <> 1 then
-              raise exception 'ci_pre_repair_asset_seed_failed';
-            end if;
-            if exists (
-              select 1
-              from public.veroxa_private_media_assessment_intakes_v1 intake
-              where intake.asset_id = fixture_asset_id
-            ) then
-              raise exception 'ci_pre_repair_intake_must_be_absent';
-            end if;
-            if exists (
-              select 1
-              from veroxa_private.momo_media_ingestion_outbox_v1 receipt
-              where receipt.asset_id = fixture_asset_id
-            ) then
-              raise exception 'ci_pre_repair_receipt_must_be_absent';
-            end if;
-          end
-          $seed_pre_repair_upload$;
-          commit;
-          SQL
-
-          restore_pending_migrations
-          mv "supabase/migrations/$auth_preflight_migration" "$pending_dir/"
-          mv "supabase/migrations/$rights_binding_migration" "$pending_dir/"
-          mv "supabase/migrations/$nonce_lease_migration" "$pending_dir/"
-          mv "supabase/migrations/$owner_ready_migration" "$pending_dir/"
-          mv "supabase/migrations/$veroxa_ready_migration" "$pending_dir/"
-
-          # First converge the disposable database to the historical
-          # production-60 checkpoint used by the dirty-Auth fixture. Migrations
-          # 61-65 are then exercised as one exact ordered forward chain.
-          supabase migration up --local --debug
-
-          canonical_actual_versions="$(
-            docker exec -i "$database_container" \
-              psql --tuples-only --no-align --username postgres --dbname postgres \
-              --command 'select version from supabase_migrations.schema_migrations order by version'
-          )"
-          test "$canonical_actual_versions" = "$canonical_expected_versions"
-          test "$(printf '%s\n' "$canonical_actual_versions" | wc -l)" \
-            -eq "$canonical_migration_count"
-          test "$(printf '%s\n' "$canonical_actual_versions" | tail -n 1)" \
-            = "$acceptance_version"
-
-          docker exec -i "$database_container" \
-            psql --set ON_ERROR_STOP=1 --username postgres --dbname postgres <<'SQL'
-          begin;
-          do $production_shaped_dirty_auth$
-          declare
-            acceptance_client_id constant uuid :=
-              '94ebed31-b137-4835-a53e-df4478dc815a';
-          begin
-            if exists (
-              select 1 from auth.users where id = acceptance_client_id
-            ) then
-              raise exception 'ci_integrated_dirty_auth_requires_clean_target';
-            end if;
-            insert into auth.users (
-              id, instance_id, aud, role, email, encrypted_password,
-              email_confirmed_at, raw_app_meta_data, raw_user_meta_data,
-              created_at, updated_at
-            ) values (
-              acceptance_client_id,
-              '00000000-0000-0000-0000-000000000000',
-              'authenticated', 'authenticated',
-              'veroxa-acceptance-client1-4f70e4cce0ffb98e@example.invalid',
-              'ci-production-shaped-password-credential',
-              now(), '{"provider":"email","providers":["email"]}'::jsonb,
-              '{}'::jsonb, now(), now()
-            );
-            insert into auth.identities (
-              provider_id, user_id, identity_data, provider,
-              last_sign_in_at, created_at, updated_at
-            ) values (
-              'ci-integrated-production-shaped-acceptance-identity',
-              acceptance_client_id,
-              pg_catalog.jsonb_build_object(
-                'sub', acceptance_client_id::text,
-                'email',
-                  'veroxa-acceptance-client1-4f70e4cce0ffb98e@example.invalid'
-              ),
-              'email', now(), now(), now()
-            );
-            insert into auth.sessions (id, user_id, created_at, updated_at)
-            values
-              (
-                '46300000-0000-4000-8000-000000000001',
-                acceptance_client_id, now(), now()
-              ),
-              (
-                '46300000-0000-4000-8000-000000000002',
-                acceptance_client_id, now(), now()
-              ),
-              (
-                '46300000-0000-4000-8000-000000000003',
-                acceptance_client_id, now(), now()
-              );
-            insert into auth.refresh_tokens (
-              instance_id, token, user_id, revoked,
-              created_at, updated_at, session_id
-            ) values
-              (
-                '00000000-0000-0000-0000-000000000000',
-                'ci-integrated-dirty-auth-refresh-1',
-                acceptance_client_id::text, false, now(), now(),
-                '46300000-0000-4000-8000-000000000001'
-              ),
-              (
-                '00000000-0000-0000-0000-000000000000',
-                'ci-integrated-dirty-auth-refresh-2',
-                acceptance_client_id::text, false, now(), now(),
-                '46300000-0000-4000-8000-000000000002'
-              ),
-              (
-                '00000000-0000-0000-0000-000000000000',
-                'ci-integrated-dirty-auth-refresh-3',
-                acceptance_client_id::text, false, now(), now(),
-                '46300000-0000-4000-8000-000000000003'
-              );
-            if (
-              select count(*) from auth.sessions
-              where user_id = acceptance_client_id
-            ) <> 3 or (
-              select count(*) from auth.refresh_tokens
-              where user_id = acceptance_client_id::text
-                and revoked is not true
-            ) <> 3 then
-              raise exception 'ci_integrated_dirty_auth_fixture_not_3_3';
-            end if;
-          end
-          $production_shaped_dirty_auth$;
-          commit;
-          SQL
-
-          # Migration 62 is intentionally fail-closed. Read the exact legacy
-          # alias invariant immediately before the quiet local apply; never
-          # weaken or bypass the migration's own locked re-check.
-          cross_actor_alias_mismatch_count="$(
-            docker exec -i "$database_container" \
-              psql --tuples-only --no-align --username postgres --dbname postgres \
-              --command "select count(*) from veroxa_private.media_upload_session_aliases_v1 alias_record join veroxa_private.media_upload_sessions_v1 session_record on session_record.id = alias_record.upload_session_id and session_record.restaurant_id = alias_record.restaurant_id where alias_record.actor_id is distinct from session_record.created_by_actor_id"
-          )"
-          test "$cross_actor_alias_mismatch_count" -eq 0
-
-          restore_pending_migrations
-          trap - EXIT
-          rmdir "$pending_dir"
-          test "$(find supabase/migrations -maxdepth 1 -type f -name '*.sql' | wc -l)" \
-            -eq "$candidate_migration_count"
-          sha256sum --check --quiet "$migration_checksums"
-          rm "$migration_checksums"
-          git diff --exit-code -- supabase/migrations
-
-          # Apply exactly 61 -> 62 -> 63 -> 64 -> 65. Dirty Auth is a runtime
-          # precondition that must make proof admission fail closed, never a
-          # DDL bypass; migration 65 adds only owner-confirmation and Veroxa
-          # image/package preparation authority behind the same external locks.
-          supabase migration up --local --debug
-
-          actual_versions="$(
-            docker exec -i "$database_container" \
-              psql --tuples-only --no-align --username postgres --dbname postgres \
-              --command 'select version from supabase_migrations.schema_migrations order by version'
-          )"
-          test "$actual_versions" = "$expected_versions"
-
-          docker exec -i "$database_container" \
-            psql --set ON_ERROR_STOP=1 \
-              --set candidate_migration_count="$candidate_migration_count" \
-              --username postgres --dbname postgres <<'SQL'
-          select set_config(
-            'veroxa.ci_candidate_migration_count',
-            :'candidate_migration_count',
-            false
-          );
-
-          do $assert_complete_chain$
-          declare
-            fixture_restaurant_id constant uuid :=
-              '6386d7e3-7966-4498-a13e-8736590bd505';
-            fixture_client_id constant uuid :=
-              '10000000-0000-4000-8000-000000000161';
-            fixture_asset_id constant uuid :=
-              '30000000-0000-4000-8000-000000000162';
-            fixture_storage_path constant text :=
-              'restaurants/6386d7e3-7966-4498-a13e-8736590bd505/uploads/2026/08/40000000-0000-4000-8000-000000000162.jpg';
-            acceptance_client_id constant uuid :=
-              '94ebed31-b137-4835-a53e-df4478dc815a';
-            dirty_auth_claim_nonce constant uuid :=
-              '46300000-0000-4000-8000-000000000010';
-            preflight record;
-            claim record;
-            private_table text;
-            function_signature text;
-          begin
-            if (select count(*) from supabase_migrations.schema_migrations) <>
-               current_setting('veroxa.ci_candidate_migration_count')::integer then
-              raise exception 'ci_complete_migration_ledger_invalid';
-            end if;
-            if not exists (
-              select 1
-              from pg_catalog.pg_class relation
-              where relation.oid =
-                'veroxa_private.media_inspection_preflight_runs_v1'::regclass
-                and relation.relrowsecurity and relation.relforcerowsecurity
-            ) or pg_catalog.has_table_privilege(
-              'anon',
-              'veroxa_private.media_inspection_preflight_runs_v1',
-              'select,insert,update,delete'
-            ) or pg_catalog.has_table_privilege(
-              'authenticated',
-              'veroxa_private.media_inspection_preflight_runs_v1',
-              'select,insert,update,delete'
-            ) or pg_catalog.has_table_privilege(
-              'service_role',
-              'veroxa_private.media_inspection_preflight_runs_v1',
-              'select,insert,update,delete'
-            ) then
-              raise exception 'ci_media_inspection_preflight_private_table_invalid';
-            end if;
-            if not pg_catalog.has_function_privilege(
-              'service_role',
-              'public.veroxa_claim_media_inspection_preflight_v1(uuid,bigint)',
-              'execute'
-            ) or not pg_catalog.has_function_privilege(
-              'service_role',
-              'public.veroxa_complete_media_inspection_preflight_v1(uuid,text,text,jsonb,text)',
-              'execute'
-            ) or pg_catalog.has_function_privilege(
-              'anon',
-              'public.veroxa_claim_media_inspection_preflight_v1(uuid,bigint)',
-              'execute'
-            ) or pg_catalog.has_function_privilege(
-              'authenticated',
-              'public.veroxa_claim_media_inspection_preflight_v1(uuid,bigint)',
-              'execute'
-            ) or pg_catalog.has_function_privilege(
-              'anon',
-              'public.veroxa_complete_media_inspection_preflight_v1(uuid,text,text,jsonb,text)',
-              'execute'
-            ) or pg_catalog.has_function_privilege(
-              'authenticated',
-              'public.veroxa_complete_media_inspection_preflight_v1(uuid,text,text,jsonb,text)',
-              'execute'
-            ) then
-              raise exception 'ci_media_inspection_preflight_rpc_grants_invalid';
-            end if;
-            if pg_catalog.has_function_privilege(
-              'anon',
-              'veroxa_private.media_inspection_preflight_runtime_secret_v1(text)',
-              'execute'
-            ) or pg_catalog.has_function_privilege(
-              'authenticated',
-              'veroxa_private.media_inspection_preflight_runtime_secret_v1(text)',
-              'execute'
-            ) or pg_catalog.has_function_privilege(
-              'service_role',
-              'veroxa_private.media_inspection_preflight_runtime_secret_v1(text)',
-              'execute'
-            ) then
-              raise exception 'ci_media_inspection_preflight_secret_accessor_grants_invalid';
-            end if;
-            if veroxa_private.media_inspection_preflight_runtime_secret_v1(
-              'veroxa_media_inspection_preflight_endpoint_v1'
-            ) is not null then
-              raise exception 'ci_media_inspection_preflight_endpoint_must_be_absent';
-            end if;
-            perform veroxa_private.deliver_media_inspection_preflight_v1();
-            if not exists (
-              select 1
-              from veroxa_private.media_inspection_preflight_runs_v1 preflight_run
-              where preflight_run.state = 'delivery_failed'
-                and preflight_run.failure_code =
-                  'media_inspection_preflight_configuration_unavailable'
-            ) then
-              raise exception 'ci_media_inspection_preflight_environment_fail_closed';
-            end if;
-            if exists (select 1 from net.http_request_queue)
-               or exists (select 1 from net._http_response) then
-              raise exception 'ci_media_inspection_preflight_must_not_send_without_endpoint';
-            end if;
-            if (
-              select count(*)
-              from veroxa_private.operational_restaurant_scope scope
-              where scope.scope_key = 'momo_house_san_antonio'
-                and scope.restaurant_id = fixture_restaurant_id
-                and scope.enabled
-            ) <> 1 then
-              raise exception 'ci_momo_operational_scope_invalid';
-            end if;
-            if not exists (
-              select 1
-              from veroxa_private.momo_ai_budget_controls budget
-              join public.veroxa_restaurant_members member
-                on member.restaurant_id = budget.restaurant_id
-               and member.user_id = budget.authorized_by
-              join public.veroxa_user_profiles profile
-                on profile.user_id = budget.authorized_by
-              where budget.restaurant_id = fixture_restaurant_id
-                and budget.enabled
-                and budget.authorization_cap_microusd = 100000000
-                and budget.scope_key = 'momo-upload-to-ready-v1'
-                and not budget.external_publishing_authorized
-                and member.role = 'team' and member.status = 'active'
-                and profile.role = 'team' and profile.status = 'active'
-            ) then
-              raise exception 'ci_momo_budget_authorizer_invalid';
-            end if;
-            if not exists (
-              select 1
-              from public.veroxa_momo_runtime_controls runtime
-              where runtime.restaurant_id = fixture_restaurant_id
-                and not runtime.ai_live_calls
-                and not runtime.provider_writes
-                and not runtime.review_replies
-                and not runtime.website_writes
-                and not runtime.external_scheduling
-            ) then
-              raise exception 'ci_momo_runtime_controls_invalid';
-            end if;
-            if not exists (
-              select 1
-              from veroxa_private.momo_media_ai_wallets wallet
-              where wallet.restaurant_id = fixture_restaurant_id
-                and wallet.enabled
-                and wallet.standing_automation_authorized
-                and wallet.automatic_authorization_threshold_microusd = 20000000
-            ) then
-              raise exception 'ci_momo_media_wallet_invalid';
-            end if;
-            if exists (
-              select 1
-              from pg_catalog.pg_constraint constraint_record
-              where constraint_record.conrelid =
-                'veroxa_private.momo_media_ingestion_outbox_v1'::regclass
-                and constraint_record.conname =
-                  'momo_media_ingestion_outbox_v1_check'
-            ) or (
-              select count(*)
-              from pg_catalog.pg_constraint constraint_record
-              where constraint_record.conrelid =
-                'veroxa_private.momo_media_ingestion_outbox_v1'::regclass
-                and constraint_record.conname =
-                  'momo_media_ingestion_outbox_storage_path_v2_check'
-                and constraint_record.contype = 'c'
-            ) <> 1 then
-              raise exception 'ci_media_ingestion_path_constraint_invalid';
-            end if;
-            if (
-              select count(*)
-              from veroxa_private.momo_media_ingestion_outbox_v1 receipt
-              where receipt.asset_id = fixture_asset_id
-                and receipt.restaurant_id = fixture_restaurant_id
-                and receipt.actor_id = fixture_client_id
-                and receipt.storage_path = fixture_storage_path
-                and receipt.declared_mime_type = 'image/jpeg'
-                and receipt.declared_file_size = 12000
-                and receipt.state = 'pending'
-                and receipt.attempt_count = 0
-                and receipt.max_attempts = 5
-                and receipt.next_attempt_at is null
-                and receipt.lease_token is null
-                and receipt.lease_expires_at is null
-                and receipt.correlation_id is not null
-                and not receipt.external_write_allowed
-            ) <> 1 then
-              raise exception 'ci_media_ingestion_path_backfill_invalid';
-            end if;
-            if (
-              select count(*)
-              from public.veroxa_media_assets asset
-              where asset.id = fixture_asset_id
-                and asset.status = 'uploaded'
-            ) <> 1 or exists (
-              select 1
-              from public.veroxa_private_media_assessment_intakes_v1 intake
-              where intake.asset_id = fixture_asset_id
-            ) then
-              raise exception 'ci_media_ingestion_path_backfill_mutated_asset';
-            end if;
-            if exists (select 1 from public.veroxa_publish_queue)
-               or exists (select 1 from public.veroxa_publish_attempts)
-               or exists (select 1 from public.veroxa_content_calendar)
-               or exists (select 1 from net.http_request_queue)
-               or exists (select 1 from net._http_response)
-               or exists (
-                 select 1
-                 from vault.secrets secret
-                 where secret.name in (
-                   'momo_content_ai_dispatch_endpoint_v1',
-                   'momo_content_ai_recovery_endpoint_v1',
-                   'momo_content_ai_internal_hmac_v1',
-                   'momo_media_ingestion_recovery_endpoint_v1',
-                   'veroxa_media_inspection_preflight_endpoint_v1'
-                 )
-               ) then
-              raise exception 'ci_external_write_or_runtime_secret_fixture_forbidden';
-            end if;
-            if (select count(*) from public.veroxa_restaurants) <> 1 then
-              raise exception 'ci_fixture_cleanup_scope_ambiguous';
-            end if;
-
-            if not pg_catalog.has_function_privilege(
-              'service_role',
-              'public.veroxa_acceptance_auth_session_preflight_v1()',
-              'execute'
-            ) or pg_catalog.has_function_privilege(
-              'anon',
-              'public.veroxa_acceptance_auth_session_preflight_v1()',
-              'execute'
-            ) or pg_catalog.has_function_privilege(
-              'authenticated',
-              'public.veroxa_acceptance_auth_session_preflight_v1()',
-              'execute'
-            ) then
-              raise exception 'ci_acceptance_auth_session_preflight_grants_invalid';
-            end if;
-            select * into strict preflight
-            from public.veroxa_acceptance_auth_session_preflight_v1();
-            if preflight.user_id is distinct from acceptance_client_id
-               or preflight.user_exists is distinct from true
-               or preflight.session_count <> 3
-               or preflight.renewable_session_count <> 3
-               or preflight.unrevoked_refresh_token_count <> 3
-               or preflight.safe_to_mint is distinct from false then
-              raise exception 'ci_integrated_dirty_auth_preflight_not_fail_closed';
-            end if;
-            if veroxa_private.acceptance_auth_proof_identity_exact_v1()
-                 is distinct from false
-               or veroxa_private.acceptance_auth_proof_auth_zero_v1()
-                 is distinct from false then
-              raise exception 'ci_integrated_dirty_auth_predicates_not_false';
-            end if;
-
-            foreach private_table in array array[
-              'acceptance_auth_proof_nonce_ledger_v1',
-              'acceptance_auth_proof_active_lease_v1',
-              'momo_ready_workflow_decisions_v3',
-              'momo_ready_images_v4',
-              'momo_ready_revision_requests_v4'
-            ] loop
-              if not exists (
-                select 1
-                from pg_catalog.pg_class relation
-                join pg_catalog.pg_namespace namespace_record
-                  on namespace_record.oid = relation.relnamespace
-                where namespace_record.nspname = 'veroxa_private'
-                  and relation.relname = private_table
-                  and relation.relrowsecurity
-                  and relation.relforcerowsecurity
-              ) or pg_catalog.has_table_privilege(
-                'anon', 'veroxa_private.' || private_table,
-                'select,insert,update,delete'
-              ) or pg_catalog.has_table_privilege(
-                'authenticated', 'veroxa_private.' || private_table,
-                'select,insert,update,delete'
-              ) or pg_catalog.has_table_privilege(
-                'service_role', 'veroxa_private.' || private_table,
-                'select,insert,update,delete'
-              ) then
-                raise exception 'ci_integrated_nonce_table_security_invalid:%',
-                  private_table;
-              end if;
-            end loop;
-
-            if not pg_catalog.has_function_privilege(
-              'authenticated',
-              'public.veroxa_owner_confirm_all_truth_v2(uuid,jsonb)',
-              'execute'
-            ) or not pg_catalog.has_function_privilege(
-              'authenticated',
-              'public.veroxa_momo_ready_review_status_v3(uuid,uuid)',
-              'execute'
-            ) or not pg_catalog.has_function_privilege(
-              'authenticated',
-              'public.veroxa_decide_momo_ready_package_v4(uuid,text,text,text,text,text)',
-              'execute'
-            ) or not pg_catalog.has_function_privilege(
-              'authenticated',
-              'public.veroxa_momo_ready_images_v4(uuid,uuid)',
-              'execute'
-            ) or pg_catalog.has_function_privilege(
-              'anon',
-              'public.veroxa_owner_confirm_all_truth_v2(uuid,jsonb)',
-              'execute'
-            ) or pg_catalog.has_function_privilege(
-              'anon',
-              'public.veroxa_momo_ready_review_status_v3(uuid,uuid)',
-              'execute'
-            ) or pg_catalog.has_function_privilege(
-              'anon',
-              'public.veroxa_decide_momo_ready_package_v4(uuid,text,text,text,text,text)',
-              'execute'
-            ) or pg_catalog.has_function_privilege(
-              'anon',
-              'public.veroxa_momo_ready_images_v4(uuid,uuid)',
-              'execute'
-            ) or pg_catalog.has_function_privilege(
-              'authenticated',
-              'public.veroxa_owner_apply_truth_confirmation_v1(uuid,uuid,text,text,jsonb,text)',
-              'execute'
-            ) or pg_catalog.has_function_privilege(
-              'authenticated',
-              'public.veroxa_decide_momo_ready_package_v3(uuid,text,text,text,text)',
-              'execute'
-            ) or pg_catalog.has_function_privilege(
-              'authenticated',
-              'public.veroxa_decide_momo_ready_package_v2(uuid,text,text,text,text)',
-              'execute'
-            ) or pg_catalog.has_function_privilege(
-              'authenticated',
-              'public.veroxa_record_momo_ready_disposition_v1(uuid,uuid,text,text,text,text,jsonb)',
-              'execute'
-            ) then
-              raise exception 'ci_momo_veroxa_ready_v4_rpc_grants_invalid';
-            end if;
-
-            foreach function_signature in array array[
-              'public.veroxa_start_momo_media_ai_provider_v2(uuid,text,uuid)',
-              'public.veroxa_complete_momo_media_ai_candidate_v2(uuid,text,text,text,bigint,integer,integer,text,bigint,text,jsonb,uuid)',
-              'public.veroxa_fail_momo_media_ai_candidate_v2(uuid,text,text,uuid)'
-            ] loop
-              if not pg_catalog.has_function_privilege(
-                'service_role', function_signature, 'execute'
-              ) or pg_catalog.has_function_privilege(
-                'anon', function_signature, 'execute'
-              ) or pg_catalog.has_function_privilege(
-                'authenticated', function_signature, 'execute'
-              ) then
-                raise exception 'ci_momo_veroxa_ready_v4_worker_grants_invalid:%',
-                  function_signature;
-              end if;
-            end loop;
-
-            foreach function_signature in array array[
-              'public.veroxa_acceptance_auth_proof_claim_v1(uuid)',
-              'public.veroxa_acceptance_auth_proof_authorize_mint_v1(uuid)',
-              'public.veroxa_acceptance_auth_proof_confirm_v1(uuid,uuid)',
-              'public.veroxa_acceptance_auth_proof_complete_v1(uuid)'
-            ] loop
-              if not pg_catalog.has_function_privilege(
-                'service_role', function_signature, 'execute'
-              ) or pg_catalog.has_function_privilege(
-                'anon', function_signature, 'execute'
-              ) or pg_catalog.has_function_privilege(
-                'authenticated', function_signature, 'execute'
-              ) then
-                raise exception 'ci_integrated_nonce_rpc_grants_invalid:%',
-                  function_signature;
-              end if;
-            end loop;
-
-            select * into strict claim
-            from public.veroxa_acceptance_auth_proof_claim_v1(
-              dirty_auth_claim_nonce
-            );
-            if claim.claim_accepted is distinct from false
-               or claim.lease_token is not null
-               or claim.lease_expires_at is not null
-               or exists (
-                 select 1
-                 from veroxa_private.acceptance_auth_proof_active_lease_v1
-               )
-               or exists (
-                 select 1
-                 from veroxa_private.momo_ready_workflow_decisions_v3
-               )
-               or not exists (
-                 select 1
-                 from veroxa_private.acceptance_auth_proof_nonce_ledger_v1
-                 where nonce = dirty_auth_claim_nonce
-                   and state = 'rejected'
-                   and failure_code = 'identity_or_auth_not_safe'
-               ) then
-              raise exception 'ci_integrated_dirty_auth_claim_not_rejected';
-            end if;
-
-            delete from veroxa_private.acceptance_auth_proof_nonce_ledger_v1
-            where nonce = dirty_auth_claim_nonce;
-            delete from auth.refresh_tokens
-            where user_id = acceptance_client_id::text;
-            delete from auth.sessions
-            where user_id = acceptance_client_id;
-            delete from auth.identities
-            where user_id = acceptance_client_id;
-            delete from auth.users
-            where id = acceptance_client_id;
-          end
-          $assert_complete_chain$;
-
-          -- The full chain has now proved the production-shaped dirty Auth
-          -- state remains a proof blocker. Remove only deterministic fixtures
-          -- so each rollback-only pgTAP file starts from clean data.
-          truncate table public.veroxa_restaurants cascade;
-          delete from auth.users
-          where id in (
-            '10000000-0000-4000-8000-000000000160'::uuid,
-            '10000000-0000-4000-8000-000000000161'::uuid
-          );
-
-          do $assert_clean_test_state$
-          begin
-            if exists (select 1 from public.veroxa_restaurants)
-               or exists (select 1 from public.veroxa_user_profiles)
-               or exists (select 1 from public.veroxa_restaurant_members)
-               or exists (
-                 select 1
-                 from veroxa_private.operational_restaurant_scope
-               )
-               or exists (
-                 select 1
-                 from veroxa_private.auth_identity_allowlist
-               )
-               or exists (select 1 from public.veroxa_restaurant_truth_fields)
-               or exists (select 1 from public.veroxa_media_assets)
-               or exists (
-                 select 1
-                 from veroxa_private.momo_media_ingestion_outbox_v1
-               )
-               or exists (select 1 from public.veroxa_momo_runtime_controls)
-               or exists (
-                 select 1
-                 from veroxa_private.momo_media_ai_wallets
-               )
-               or exists (
-                 select 1
-                 from veroxa_private.momo_ai_budget_controls
-               )
-               or exists (
-                 select 1
-                 from auth.users auth_user
-                 where auth_user.id in (
-                   '10000000-0000-4000-8000-000000000160'::uuid,
-                   '10000000-0000-4000-8000-000000000161'::uuid
-                 )
-               )
-               or exists (
-                 select 1
-                 from auth.users auth_user
-                 where auth_user.id = '94ebed31-b137-4835-a53e-df4478dc815a'::uuid
-               )
-               or exists (
-                 select 1
-                 from veroxa_private.acceptance_auth_proof_nonce_ledger_v1
-               )
-               or exists (
-                 select 1
-                 from veroxa_private.acceptance_auth_proof_active_lease_v1
-               )
-               or (select count(*) from supabase_migrations.schema_migrations) <>
-                  current_setting('veroxa.ci_candidate_migration_count')::integer then
-              raise exception 'ci_momo_fixture_cleanup_failed';
-            end if;
-          end
-          $assert_clean_test_state$;
-          SQL
+          bash -n "$frozen_script"
+          legacy_lock_migration="$legacy_lock_migration" \
+          legacy_lock_version="$legacy_lock_version" \
+          legacy_lock_hold_dir="$legacy_lock_hold_dir" \
+            bash "$frozen_script"
+          rm -f "$frozen_workflow" "$frozen_script"
       - name: Run database tests
         run: supabase test db
       - name: Verify tests queued no outbound database request
@@ -1017,7 +175,7 @@ jobs:
             docker ps --filter 'name=supabase_db_' --format '{{.ID}}'
           )
           test "${#database_containers[@]}" -eq 1
-          test "$(
+          test "$(`
             docker exec -i "${database_containers[0]}" \
               psql --tuples-only --no-align --username postgres --dbname postgres \
               --command 'select (select count(*) from net.http_request_queue) + (select count(*) from net._http_response)'
