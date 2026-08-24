@@ -21,9 +21,14 @@ import {
   integratedReleaseImmutableTrackerSha256,
   integratedReleaseMirrorCommit,
   integratedReleaseMigrationTreeSha256,
+  integratedReleaseMomoOwnerReadyV3LocalBaseCommit,
+  integratedReleaseMomoOwnerReadyV3Migration,
+  integratedReleaseMomoOwnerReadyV3MigrationTreeSha256,
+  integratedReleaseMomoOwnerReadyV3SitesTreeSha256,
   integratedReleaseNonceLeaseMigration,
   integratedReleaseSitesTreeSha256,
   isIntegratedReleaseSourceOnlyPostMergeRoute,
+  isMomoOwnerReadyV3Route,
 } from "./integrated-release-candidate";
 import {
   deploymentManifestPath,
@@ -44,18 +49,24 @@ if (!/^[a-f0-9]{40}$/u.test(githubSha)) {
 }
 assertIntegratedReleaseAttestableCheckout(githubSha);
 const candidate = integratedReleaseCandidateBinding();
+const momoOwnerReadyV3 = isMomoOwnerReadyV3Route(candidate.route);
 const syntheticMergeExecution =
   candidate.route === "github_pull_request_synthetic_merge" ||
-  candidate.route === "post_merge_guard_fix_pull_request_merge";
+  candidate.route === "post_merge_guard_fix_pull_request_merge" ||
+  candidate.route === "momo_owner_ready_v3_pull_request_merge";
 const mainRouteCheckout =
   candidate.route === "github_main_exact_reviewed_merge" ||
-  candidate.route === "post_merge_guard_fix_main_merge";
+  candidate.route === "post_merge_guard_fix_main_merge" ||
+  candidate.route === "momo_owner_ready_v3_main_merge";
 const guardFixExecution = candidate.route.startsWith("post_merge_guard_fix_");
 const sourceOnlyPostMergeExecution =
   isIntegratedReleaseSourceOnlyPostMergeRoute(candidate.route);
 const connectorProjectionReview =
   candidate.route === "main_pinned_connector_projection" ||
   candidate.route === "github_pull_request_synthetic_merge";
+const momoOwnerReadyV3ProjectionReview =
+  candidate.route === "momo_owner_ready_v3_projection" ||
+  candidate.route === "momo_owner_ready_v3_pull_request_merge";
 
 const manifest = readDeploymentManifest();
 const sitesTree = hashTree(resolve(repoRoot, manifest.source.root), {
@@ -74,13 +85,22 @@ const sitesMigrationTree = hashTree(
   { suffix: ".sql" },
 );
 if (
-  sitesTree.fileCount !== 257 ||
-  sitesTree.sha256 !== integratedReleaseSitesTreeSha256 ||
+  sitesTree.fileCount !== (momoOwnerReadyV3 ? 260 : 257) ||
+  sitesTree.sha256 !==
+    (momoOwnerReadyV3
+      ? integratedReleaseMomoOwnerReadyV3SitesTreeSha256
+      : integratedReleaseSitesTreeSha256) ||
   rootFunctionsTree.sha256 !== integratedReleaseEdgeFunctionTreeSha256 ||
   sitesFunctionsTree.sha256 !== integratedReleaseEdgeFunctionTreeSha256 ||
-  rootMigrationTree.fileCount !== 63 ||
-  rootMigrationTree.sha256 !== integratedReleaseMigrationTreeSha256 ||
-  sitesMigrationTree.sha256 !== integratedReleaseMigrationTreeSha256
+  rootMigrationTree.fileCount !== (momoOwnerReadyV3 ? 64 : 63) ||
+  rootMigrationTree.sha256 !==
+    (momoOwnerReadyV3
+      ? integratedReleaseMomoOwnerReadyV3MigrationTreeSha256
+      : integratedReleaseMigrationTreeSha256) ||
+  sitesMigrationTree.sha256 !==
+    (momoOwnerReadyV3
+      ? integratedReleaseMomoOwnerReadyV3MigrationTreeSha256
+      : integratedReleaseMigrationTreeSha256)
 ) {
   throw new Error("Integrated release attestation source hashes drifted");
 }
@@ -93,7 +113,7 @@ const source = {
     generatedPathExclusions: [...manifest.source.generatedPathExclusions],
     ...(sourceOnlyPostMergeExecution
       ? {
-          changedByCandidate: !guardFixExecution,
+          changedByCandidate: momoOwnerReadyV3 || !guardFixExecution,
           liveDeploymentStateReverifiedByThisAttestation: false,
         }
       : { deployed: false }),
@@ -107,7 +127,7 @@ const source = {
     exactMirrors: true,
     ...(sourceOnlyPostMergeExecution
       ? {
-          changedByCandidate: !guardFixExecution,
+          changedByCandidate: !guardFixExecution && !momoOwnerReadyV3,
           liveDeploymentStateReverifiedByThisAttestation: false,
         }
       : {
@@ -134,8 +154,11 @@ const source = {
             integratedReleaseAuthPreflightMigration,
             integratedReleaseActorRightsMigration,
             integratedReleaseNonceLeaseMigration,
+            ...(momoOwnerReadyV3
+              ? [integratedReleaseMomoOwnerReadyV3Migration]
+              : []),
           ],
-          changedByCandidate: !guardFixExecution,
+          changedByCandidate: momoOwnerReadyV3 || !guardFixExecution,
           liveLedgerReverifiedByThisAttestation: false,
         }
       : {
@@ -163,12 +186,16 @@ const output = resolve(
 );
 mkdirSync(ensureParentPath(output), { recursive: true });
 writeJson(output, {
-  schemaVersion: sourceOnlyPostMergeExecution ? 9 : 8,
-  recordKind: sourceOnlyPostMergeExecution
-    ? "veroxa_ci_source_topology_attestation"
+  schemaVersion: momoOwnerReadyV3 ? 10 : sourceOnlyPostMergeExecution ? 9 : 8,
+  recordKind: momoOwnerReadyV3
+    ? "momo_owner_ready_v3_ci_source_attestation"
+    : sourceOnlyPostMergeExecution
+      ? "veroxa_ci_source_topology_attestation"
     : "veroxa_ci_deployment_attestation",
-  attestationScope: sourceOnlyPostMergeExecution
-    ? "exact_ci_source_and_merge_topology_without_live_deployment_state_claim"
+  attestationScope: momoOwnerReadyV3
+    ? "exact_momo_owner_truth_and_ready_v3_source_and_merge_topology_without_live_deployment_state_claim"
+    : sourceOnlyPostMergeExecution
+      ? "exact_ci_source_and_merge_topology_without_live_deployment_state_claim"
     : "exact_ci_integrated_release_tree_route_bound_production_only_after_green_review_and_merge",
   generatedAt: new Date().toISOString(),
   repository: manifest.canonicalRepository,
@@ -178,15 +205,20 @@ writeJson(output, {
   historicalManifestSha256: sha256File(deploymentManifestPath),
   historicalManifestSchemaVersion: manifest.schemaVersion,
   candidateBinding: {
-    packet: guardFixExecution
-      ? "post_merge_release_guard_maintenance"
+    packet: momoOwnerReadyV3
+      ? "momo_owner_truth_and_ready_workflow_v3"
+      : guardFixExecution
+        ? "post_merge_release_guard_maintenance"
       : "integrated_authority_portal_backend_nonce_edge_mirror",
-    packetBaseCommit: guardFixExecution
-      ? candidate.diffBaseCommit
+    packetBaseCommit: momoOwnerReadyV3
+      ? integratedReleaseMomoOwnerReadyV3LocalBaseCommit
+      : guardFixExecution
+        ? candidate.diffBaseCommit
       : integratedReleaseBaseCommit,
-    mirrorPacketSource: guardFixExecution
-      ? null
-      : integratedReleaseMirrorCommit,
+    mirrorPacketSource:
+      guardFixExecution || momoOwnerReadyV3
+        ? null
+        : integratedReleaseMirrorCommit,
     semanticSourceLineage: sourceOnlyPostMergeExecution
       ? {
           exactDiffBase: candidate.diffBaseCommit,
@@ -213,6 +245,8 @@ writeJson(output, {
         ? "main_pinned_connector_projection"
         : candidate.route === "post_merge_guard_fix_pull_request_merge"
           ? "post_merge_guard_fix_projection"
+          : candidate.route === "momo_owner_ready_v3_pull_request_merge"
+            ? "momo_owner_ready_v3_projection"
           : candidate.route,
     commitDiffBase: candidate.diffBaseCommit,
     exactParentCommits: candidate.parentCommits,
@@ -237,6 +271,7 @@ writeJson(output, {
     localTwoParentIntegrationRoute:
       candidate.route === "local_two_parent_integration_merge",
     mainPinnedConnectorProjectionRoute: connectorProjectionReview,
+    momoOwnerReadyV3ProjectionRoute: momoOwnerReadyV3ProjectionReview,
     postMergeGuardMaintenanceRoute: guardFixExecution,
     exactMainRouteCheckout: mainRouteCheckout,
     exactCandidateSha: candidate.reviewHeadCommit,
@@ -259,10 +294,21 @@ writeJson(output, {
   },
   source,
   currentProductionObservation: sourceOnlyPostMergeExecution
-    ? {
-        liveStateReverifiedByThisAttestation: false,
-        productionMutationProvenByThisAttestation: false,
-      }
+    ? momoOwnerReadyV3
+      ? {
+          githubMainAtPacketStart:
+            "06e41af2fa5ff19dbd0f8d677853bf7fabead844",
+          sitesVersion: 69,
+          sitesFileCount: 257,
+          edgeContentLifecycleVersion: 16,
+          migrationCount: 63,
+          liveStateReverifiedByThisAttestation: false,
+          productionMutationProvenByThisAttestation: false,
+        }
+      : {
+          liveStateReverifiedByThisAttestation: false,
+          productionMutationProvenByThisAttestation: false,
+        }
     : {
         githubMainAtPacketStart: "4e724606eb96cbf7b5ad338d8c23383a493dbca4",
         sitesVersion: 68,
@@ -274,17 +320,27 @@ writeJson(output, {
         productionMutationProvenByThisAttestation: false,
       },
   reviewAndMergeGate: sourceOnlyPostMergeExecution
-    ? {
-        exactHeadChecksRequired: true,
-        independentReviewRequired: true,
-        independentReviewProvenByThisAttestation: false,
-        unresolvedReviewThreadsRequired: 0,
-        exactTwoParentReviewedTreeRequiredOnMain: true,
-      }
+    ? momoOwnerReadyV3
+      ? {
+          exactHeadChecksRequired: true,
+          copilotUsed: false,
+          copilotRequired: false,
+          userReviewRequired: false,
+          unresolvedReviewThreadsRequired: 0,
+          exactReviewedTreeRequiredOnMain: true,
+        }
+      : {
+          exactHeadChecksRequired: true,
+          independentReviewRequired: true,
+          independentReviewProvenByThisAttestation: false,
+          unresolvedReviewThreadsRequired: 0,
+          exactTwoParentReviewedTreeRequiredOnMain: true,
+        }
     : integratedReleaseReviewAndMergeGate,
   authorization: sourceOnlyPostMergeExecution
     ? {
         sourceGuardMaintenanceOnly: guardFixExecution,
+        userAuthorizedBuildAndDeploySequence: momoOwnerReadyV3,
         sitesDeploymentAuthorizedByThisAttestation: false,
         databaseMutationAuthorizedByThisAttestation: false,
         authCleanupAuthorizedByThisAttestation: false,
@@ -293,8 +349,9 @@ writeJson(output, {
     : integratedReleaseAuthorization,
   productionClaims: sourceOnlyPostMergeExecution
     ? {
-        runtimeSourceChanged: !guardFixExecution,
-        migrationSourceChanged: !guardFixExecution,
+        sitesRuntimeSourceChanged: momoOwnerReadyV3 || !guardFixExecution,
+        edgeRuntimeSourceChanged: !guardFixExecution && !momoOwnerReadyV3,
+        migrationSourceChanged: momoOwnerReadyV3 || !guardFixExecution,
         liveStateReverified: false,
         productionMutationProven: false,
       }
@@ -319,11 +376,15 @@ writeJson(output, {
     : integratedReleaseDeploymentOrder,
   rollbackPolicy: sourceOnlyPostMergeExecution
     ? {
-        scope: guardFixExecution
-          ? "source_guard_only"
+        scope: momoOwnerReadyV3
+          ? "momo_owner_ready_v3_source_candidate"
+          : guardFixExecution
+            ? "source_guard_only"
           : "integrated_source_checkout",
-        strategy: guardFixExecution
-          ? "revert_the_exact_route_bound_guard_commit"
+        strategy: momoOwnerReadyV3
+          ? "forward_only_database_repair_and_republish_a_compatible_exact_sites_source"
+          : guardFixExecution
+            ? "revert_the_exact_route_bound_guard_commit"
           : "use_the_separately_authorized_release_rollback_plan",
       }
     : integratedReleaseRollbackPolicy,

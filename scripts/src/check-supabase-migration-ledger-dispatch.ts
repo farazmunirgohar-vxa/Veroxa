@@ -25,9 +25,11 @@ import {
   integratedReleaseActorRightsMigration,
   integratedReleaseAuthPreflightMigration,
   integratedReleaseCandidateBinding,
+  integratedReleaseMomoOwnerReadyV3Migration,
   integratedReleaseNonceLeaseMigration,
   isIntegratedReleaseSourceOnlyPostMergeRoute,
   isIntegratedReleaseCandidate,
+  isMomoOwnerReadyV3Route,
 } from "./integrated-release-candidate";
 import {
   assertVer45ForwardCandidate,
@@ -35,9 +37,11 @@ import {
 } from "./ver45-forward-candidate";
 if (isIntegratedReleaseCandidate()) {
   assertIntegratedReleaseCandidate();
+  const route = integratedReleaseCandidateBinding().route;
   const sourceOnlyPostMergeRoute = isIntegratedReleaseSourceOnlyPostMergeRoute(
-    integratedReleaseCandidateBinding().route,
+    route,
   );
+  const momoOwnerReadyV3 = isMomoOwnerReadyV3Route(route);
   const rootDir = resolve(repoRoot, "supabase/migrations");
   const mirrorDir = resolve(
     repoRoot,
@@ -46,19 +50,29 @@ if (isIntegratedReleaseCandidate()) {
   const rootTree = hashTree(rootDir, { suffix: ".sql" });
   const mirrorTree = hashTree(mirrorDir, { suffix: ".sql" });
   if (
-    rootTree.fileCount !== 63 ||
+    rootTree.fileCount !== (momoOwnerReadyV3 ? 64 : 63) ||
     rootTree.sha256 !== mirrorTree.sha256 ||
-    rootTree.files.at(-3) !== integratedReleaseAuthPreflightMigration ||
-    rootTree.files.at(-2) !== integratedReleaseActorRightsMigration ||
-    rootTree.files.at(-1) !== integratedReleaseNonceLeaseMigration
+    (momoOwnerReadyV3
+      ? rootTree.files.at(-4) !== integratedReleaseAuthPreflightMigration ||
+        rootTree.files.at(-3) !== integratedReleaseActorRightsMigration ||
+        rootTree.files.at(-2) !== integratedReleaseNonceLeaseMigration ||
+        rootTree.files.at(-1) !==
+          integratedReleaseMomoOwnerReadyV3Migration
+      : rootTree.files.at(-3) !== integratedReleaseAuthPreflightMigration ||
+        rootTree.files.at(-2) !== integratedReleaseActorRightsMigration ||
+        rootTree.files.at(-1) !== integratedReleaseNonceLeaseMigration)
   ) {
     throw new Error(
-      "Integrated release must contain the exact mirrored 63-migration candidate tail",
+      momoOwnerReadyV3
+        ? "Momo owner/Ready v3 must contain the exact mirrored 64-migration candidate tail"
+        : "Integrated release must contain the exact mirrored 63-migration candidate tail",
     );
   }
   console.log(
-    sourceOnlyPostMergeRoute
-      ? "PASS: exact route-bound source topology preserves the mirrored 63-file migration source tree without asserting the live ledger."
+    momoOwnerReadyV3
+      ? "PASS: exact route-bound Momo owner/Ready v3 source carries one mirrored forward migration over the observed live 63-migration ledger without claiming it is applied."
+      : sourceOnlyPostMergeRoute
+        ? "PASS: exact route-bound source topology preserves the mirrored 63-file migration source tree without asserting the live ledger."
       : "PASS: exact mirrored migrations 61 to 63 are pending over production 60; post-green apply is authorized but this checkout claims no database mutation.",
   );
 } else if (isNonceIntegrationCandidate()) {

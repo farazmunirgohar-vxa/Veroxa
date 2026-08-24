@@ -1,6 +1,9 @@
 import { createBrowserClient } from "@supabase/ssr";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { isMomoContentUuid } from "./momo-content-ai-contract.ts";
+import {
+  isMomoContentHash,
+  isMomoContentUuid,
+} from "./momo-content-ai-contract.ts";
 import {
   finalizeMomoMediaUpload,
   finalizeMomoMediaUploadSession,
@@ -46,6 +49,18 @@ export type MomoClientDecision = {
   submittedAt: string;
   reviewedAt: string | null;
 };
+
+export type MomoOwnerTruthSubjectSnapshot = {
+  truthFieldId: string;
+  subjectSnapshotSha256: string;
+};
+
+export type MomoOwnerTruthConfirmationItem =
+  MomoOwnerTruthSubjectSnapshot & {
+    decision: "confirm" | "correct";
+    proposedValue: unknown | null;
+    notes: string | null;
+  };
 
 export type MomoClientSnapshot = {
   mediaReadbackAvailable: boolean;
@@ -1056,6 +1071,96 @@ export async function submitMomoClientDecision(input: {
     p_notes: input.notes?.trim() || null,
   });
   if (error || !data) throw new Error("decision_save_failed");
+}
+
+export async function loadMomoOwnerTruthSubjectSnapshots(
+  restaurantId: string,
+): Promise<MomoOwnerTruthSubjectSnapshot[]> {
+  if (!isMomoContentUuid(restaurantId)) {
+    throw new Error("owner_truth_snapshots_unavailable");
+  }
+  const { data, error } = await requiredClient().rpc(
+    "veroxa_owner_truth_subject_snapshots_v1",
+    { p_restaurant_id: restaurantId.toLowerCase() },
+  );
+  if (error || !Array.isArray(data)) {
+    throw new Error("owner_truth_snapshots_unavailable");
+  }
+  const result = data.map((value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new Error("owner_truth_snapshots_unavailable");
+    }
+    const row = value as Record<string, unknown>;
+    if (
+      Object.keys(row).sort().join(",") !==
+        "subject_snapshot_sha256,truth_field_id"
+      || !isMomoContentUuid(row.truth_field_id)
+      || !isMomoContentHash(row.subject_snapshot_sha256)
+    ) throw new Error("owner_truth_snapshots_unavailable");
+    return {
+      truthFieldId: row.truth_field_id.toLowerCase(),
+      subjectSnapshotSha256: row.subject_snapshot_sha256,
+    };
+  });
+  if (
+    result.length < 1
+    || new Set(result.map((item) => item.truthFieldId)).size !== result.length
+  ) throw new Error("owner_truth_snapshots_unavailable");
+  return result;
+}
+
+export async function confirmAllMomoOwnerTruth(input: {
+  restaurantId: string;
+  items: MomoOwnerTruthConfirmationItem[];
+}): Promise<{ batchId: string; confirmationsApplied: number }> {
+  if (
+    !isMomoContentUuid(input.restaurantId)
+    || input.items.length < 1
+    || input.items.length > 128
+    || new Set(input.items.map((item) => item.truthFieldId)).size !==
+      input.items.length
+    || input.items.some((item) =>
+      !isMomoContentUuid(item.truthFieldId)
+      || !isMomoContentHash(item.subjectSnapshotSha256)
+      || !["confirm", "correct"].includes(item.decision)
+      || (item.decision === "confirm" && item.proposedValue !== null)
+      || (item.decision === "correct" && item.proposedValue === null)
+      || (item.notes !== null && item.notes.length > 2000)
+    )
+  ) throw new Error("owner_truth_confirmation_invalid");
+
+  const { data, error } = await requiredClient().rpc(
+    "veroxa_owner_confirm_all_truth_v2",
+    {
+      p_restaurant_id: input.restaurantId.toLowerCase(),
+      p_items: input.items.map((item) => ({
+        truthFieldId: item.truthFieldId.toLowerCase(),
+        expectedSubjectSnapshotSha256: item.subjectSnapshotSha256,
+        decision: item.decision,
+        proposedValue: item.proposedValue,
+        notes: item.notes?.trim() || null,
+      })),
+    },
+  );
+  if (error) throw new Error("owner_truth_confirmation_failed");
+  const raw = Array.isArray(data) ? data[0] : data;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("owner_truth_confirmation_failed");
+  }
+  const row = raw as Record<string, unknown>;
+  if (
+    Object.keys(row).sort().join(",") !==
+      "batch_id,completed_at,confirmations_applied"
+    || !isMomoContentUuid(row.batch_id)
+    || !Number.isSafeInteger(row.confirmations_applied)
+    || row.confirmations_applied !== input.items.length
+    || typeof row.completed_at !== "string"
+    || Number.isNaN(Date.parse(row.completed_at))
+  ) throw new Error("owner_truth_confirmation_failed");
+  return {
+    batchId: row.batch_id.toLowerCase(),
+    confirmationsApplied: row.confirmations_applied as number,
+  };
 }
 
 const MOMO_CLIENT_MIN_MEDIA_BYTES =

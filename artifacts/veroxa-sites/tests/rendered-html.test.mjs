@@ -445,15 +445,17 @@ test("Team navigation exposes only live daily work while focused routes remain r
   assert.match(center, /hidden=\{activeSection !== "attention"\}/, "Inactive content panels must use progressive disclosure");
   assert.match(center, /openIncidents\.map\(\(incident\)/, "Only unresolved consolidated v2 incidents must enter the visible Team attention queue");
   assert.match(center, /legacyReviewRuns\.map\(\(item\) => <ContentPackageReviewCard/, "Legacy manual review controls must remain available only inside history and recovery");
-  assert.match(center, /VEROXA READY · UNSCHEDULED/, "Veroxa Ready must explicitly exclude scheduling and posting");
+  assert.match(center, /VEROXA READY · TEAM DECISION/, "Veroxa Ready must expose the Team decision boundary");
+  assert.match(center, /No external action happens automatically\./, "A scheduling approval must explicitly exclude automatic external action");
 });
 
 test("Momo operating center uses live tenant data and exact production contracts", async () => {
-  const [page, center, data, clientData, migration, processorMigration, processorFix, acceptanceMigration] = await Promise.all([
+  const [page, center, data, clientData, ownerTruthContract, migration, processorMigration, processorFix, acceptanceMigration] = await Promise.all([
     readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/momo-operating-center.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/momo-data.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/momo-client-data.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/momo-owner-truth-contract.ts", import.meta.url), "utf8"),
     readFile(new URL("../supabase/migrations/20260716035027_momo_preconnection_foundation.sql", import.meta.url), "utf8"),
     readFile(new URL("../supabase/migrations/20260809231409_momo_media_instruction_team_processing_v1.sql", import.meta.url), "utf8"),
     readFile(new URL("../supabase/migrations/20260809232154_momo_media_instruction_team_processor_fix_v1.sql", import.meta.url), "utf8"),
@@ -485,8 +487,9 @@ test("Momo operating center uses live tenant data and exact production contracts
     "claims.dietary", "claims.halal", "brand.voice", "brand.positioning",
     "goals.primary", "goals.audience", "goals.customer_action",
   ]) {
-    assert.match(center, new RegExp(field.replace(".", "\\.")), `${field} must use the database field-key contract`);
+    assert.match(ownerTruthContract, new RegExp(field.replace(".", "\\.")), `${field} must use the shared database field-key contract`);
   }
+  assert.match(center, /MOMO_OWNER_TRUTH_FIELD_INPUTS/, "The operating center must consume the shared owner-truth contract");
 
   assert.doesNotMatch(center + data, /"team_verified"|"google_business_profile"|"content_variants"|"owner_content_approval"|"team_content_approval"|"needs_better_version"|status:\s*"scheduled"|status:\s*"draft"|RLS protected/, "Invalid enum values and implementation jargon must stay out");
   assert.match(clientData, /usageScope:\s*string\[\]/, "Media rights scope input must be an explicit token array");

@@ -20,6 +20,7 @@ import {
   integratedReleaseCandidateBinding,
   isIntegratedReleaseSourceOnlyPostMergeRoute,
   isIntegratedReleaseCandidate,
+  isMomoOwnerReadyV3Route,
 } from "./integrated-release-candidate";
 import {
   assertVer45ForwardCandidate,
@@ -27,12 +28,15 @@ import {
 } from "./ver45-forward-candidate";
 if (isIntegratedReleaseCandidate()) {
   assertIntegratedReleaseCandidate();
+  const route = integratedReleaseCandidateBinding().route;
   const sourceOnlyPostMergeRoute = isIntegratedReleaseSourceOnlyPostMergeRoute(
-    integratedReleaseCandidateBinding().route,
+    route,
   );
   console.log(
-    sourceOnlyPostMergeRoute
-      ? "PASS: exact route-bound source topology preserves the 257-file Sites and ten-file Edge mirror hashes without asserting current deployment versions."
+    isMomoOwnerReadyV3Route(route)
+      ? "PASS: exact Momo owner/Ready v3 source binds the 260-file Sites candidate, preserves the unchanged ten-file Edge source, and makes no premature Sites publication claim."
+      : sourceOnlyPostMergeRoute
+        ? "PASS: exact route-bound source topology preserves the 257-file Sites and ten-file Edge mirror hashes without asserting current deployment versions."
       : "PASS: exact 257-file Sites and ten-file Edge mirror source is production-bound only after green independent review and merge; Sites v68 and Edge v15 remain observed production now.",
   );
 } else if (isNonceIntegrationCandidate()) {

@@ -4,6 +4,29 @@ Status: compatibility redirect to the canonical R3 authority.
 
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- MOMO_OWNER_READY_WORKFLOW_V3_20260824_BEGIN -->
+## 2026-08-24 — current milestone
+
+The controlling milestone is `CURRENT_MILESTONE.md`; machine-readable scope is
+in `CURRENT_STATE.json` and the candidate record is
+`MOMO_OWNER_READY_WORKFLOW_V3_RELEASE_CANDIDATE_20260824.json`.
+
+- Main is PR #211 merge `06e41af2fa5ff19dbd0f8d677853bf7fabead844`;
+  Sites v69 and Supabase migration ledger 63 are the observed live baseline.
+- Momo now confirms every current restaurant truth field directly and
+  atomically. Team cannot approve that restaurant decision.
+- Veroxa prepares the exact verified image and the complete Instagram,
+  Facebook, and Google Business content/SEO package before Ready. The routine
+  package labels the verified original and never implies an unbound image
+  enhancement.
+- Team then approves the exact package for internal scheduling handoff or
+  rejects it with a typed reason for Veroxa. Neither path performs an external
+  action; rejection is non-destructive.
+- Migration 64 and the next Sites version remain candidate facts until exact
+  merge, deployment, and connected-platform readback.
+- Copilot is not used; Codex owns the authorized release sequence.
+<!-- MOMO_OWNER_READY_WORKFLOW_V3_20260824_END -->
+
 <!-- CURRENT_AUTHORITY_COHERENCE_20260823_BEGIN -->
 ## 2026-08-23 — PR #208 authority coherence; production held
 

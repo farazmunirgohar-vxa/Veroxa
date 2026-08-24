@@ -1,5 +1,43 @@
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- MOMO_OWNER_READY_WORKFLOW_V3_20260824_BEGIN -->
+## 2026-08-24 — Momo owner truth and Ready decision v3 (current authority)
+
+Read `artifacts/veroxa/docs/CURRENT_STATE.json`, then
+`artifacts/veroxa/docs/CURRENT_MILESTONE.md`, then
+`artifacts/veroxa/docs/MOMO_OWNER_READY_WORKFLOW_V3_RELEASE_CANDIDATE_20260824.json`.
+Connected GitHub, Sites, and Supabase readback outrank written snapshots.
+
+- **Observed live baseline:** GitHub `main` is PR #211 merge
+  `06e41af2fa5ff19dbd0f8d677853bf7fabead844`; Sites v69 is live at
+  `https://veroxasystems.com`; Supabase is `ACTIVE_HEALTHY` on Pro with 63
+  migrations; content lifecycle Edge v16 is active.
+- **Current candidate:** branch
+  `fix/restaurant-authority-ready-decision-20260824` is a source-only forward
+  candidate. Until its exact reviewed tree is merged and read back, migration
+  64 and the next Sites version are not production facts.
+- **Restaurant authority:** the active real-owner Client confirms or corrects
+  every current restaurant truth field in one atomic operation. All fields
+  apply or none do. Team Faraz cannot approve, replace, or partially apply this
+  restaurant decision.
+- **Ready boundary:** Veroxa privately verifies the exact image and prepares
+  grounded copy, SEO, hashtags, alt text, and Instagram, Facebook, and Google
+  Business variants. The routine v3 package binds the verified original; it
+  does not claim a pixel enhancement unless a separately generated,
+  byte-verified rendition is explicitly bound and shown.
+- **Team decision:** only after the exact package is Veroxa Ready may Team
+  approve it for Veroxa's internal scheduling handoff or reject it with a typed
+  reason retained as preparation feedback. Rejection preserves the private
+  source and evidence. Neither decision chooses a time, connects a provider,
+  schedules, posts, publishes, or authorizes an external write.
+- **Release sequence:** Codex owns implementation, verification, push, PR,
+  merge, Supabase apply, Sites publish, and live readback for this authorized
+  task. Copilot is out of credits and must not be invoked or treated as a gate.
+- **Safety:** external publishing, provider writes, account connection,
+  messaging, review replies, website writes, and external scheduling remain
+  locked. No founder or Momo GO is claimed by this workflow release.
+<!-- MOMO_OWNER_READY_WORKFLOW_V3_20260824_END -->
+
 <!-- CURRENT_AUTHORITY_COHERENCE_20260823_BEGIN -->
 ## 2026-08-23 — PR #208 authority coherence; production held (current authority)
 

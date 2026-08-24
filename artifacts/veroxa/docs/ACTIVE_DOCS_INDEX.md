@@ -4,6 +4,42 @@ Status: highest-level current source-of-truth index. Read this file before relyi
 
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- MOMO_OWNER_READY_WORKFLOW_V3_20260824_BEGIN -->
+## 2026-08-24 — Momo owner truth and Ready decision v3 (current authority)
+
+Read in this order:
+
+1. `CURRENT_STATE.json` — current connected baseline and forward candidate.
+2. `CURRENT_MILESTONE.md` — controlling workflow and release sequence.
+3. `MOMO_OWNER_READY_WORKFLOW_V3_RELEASE_CANDIDATE_20260824.json` — exact
+   candidate scope and non-claims.
+4. `VEROXA_LIVE_STATUS_CLOSEOUT_20260823.json` — immutable historical
+   pre-PR #211 evidence only.
+5. `SUPABASE_PRO_CAPACITY_AND_WORKFLOW_DIRECTION.md` — Pro governance.
+
+Current checkpoint:
+
+- GitHub `main` is PR #211 merge
+  `06e41af2fa5ff19dbd0f8d677853bf7fabead844`; its tree is
+  `6b59106a90e47793253bacb552c6a84069ca5ae1`.
+- Sites v69 is live at `https://veroxasystems.com`; production Supabase is
+  healthy on Pro with 63 migrations; content lifecycle Edge v16 is active.
+- The v3 branch is source-only until exact-head gates, merge, Supabase apply,
+  Sites publish, and readback complete. It must not preclaim migration 64 or a
+  future Sites version.
+- The restaurant confirms all current business details directly and
+  atomically. Team has no restaurant-truth approval function.
+- Veroxa prepares the verified image plus grounded SEO and three platform
+  variants before Ready. The routine package binds the verified original and
+  does not misrepresent a separate pixel enhancement.
+- Team's only routine Ready action is to approve the exact current package for
+  internal scheduling handoff or reject it with a required typed reason.
+  Rejection is non-destructive. No external schedule, post, provider action, or
+  account connection is created.
+- Copilot is not used for this release. Codex performs the authorized review,
+  fixes, release operations, and production verification.
+<!-- MOMO_OWNER_READY_WORKFLOW_V3_20260824_END -->
+
 <!-- CURRENT_AUTHORITY_COHERENCE_20260823_BEGIN -->
 ## 2026-08-23 — PR #208 authority coherence; production held (current authority)
 

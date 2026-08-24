@@ -3,9 +3,10 @@
 /* Signed private Blob URLs cannot use the Next image optimizer. */
 /* eslint-disable @next/next/no-img-element */
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   appendMomoClientMessage,
+  confirmAllMomoOwnerTruth,
   configureMomoClient,
   createMomoClientRequest,
   decideMomoClientAction,
@@ -13,6 +14,7 @@ import {
   loadMomoClientMessages,
   loadMomoClientRequests,
   loadMomoClientSnapshot,
+  loadMomoOwnerTruthSubjectSnapshots,
   revokeMomoClientMediaRights,
   revokeMomoClientAction,
   signOutMomoClient,
@@ -26,6 +28,11 @@ import {
   type MomoClientRequest,
   type MomoClientSnapshot,
 } from "./momo-client-data";
+import {
+  MOMO_OWNER_TRUTH_FIELD_INPUTS,
+  momoOwnerTruthEditableValue,
+  momoOwnerTruthStoredValue,
+} from "./momo-owner-truth-contract";
 import type { MomoMediaFinalizeFailureReceipt } from
   "./momo-media-finalize-contract";
 import { resolveMomoMediaWorkflow } from "./momo-media-guidance";
@@ -495,10 +502,110 @@ export function MomoClientRequests({ restaurantId, busy }: { restaurantId: strin
 }
 
 function Setup({ snapshot, restaurantName, restaurantId, busy, run }: { snapshot: MomoClientSnapshot; restaurantName: string; restaurantId: string; busy: boolean; run: MomoClientRun }) {
-  const [notes, setNotes] = useState<Record<string, string>>({});
+  const currentValues = useMemo(() => Object.fromEntries(
+    snapshot.profile.truthFields.map((item) => [
+      item.id, momoOwnerTruthEditableValue(item.value),
+    ]),
+  ), [snapshot.profile.truthFields]);
+  const truthSignature = useMemo(() => snapshot.profile.truthFields
+    .map((item) => `${item.id}:${item.updatedAt || ""}`)
+    .sort()
+    .join("|"), [snapshot.profile.truthFields]);
+  const [draft, setDraft] = useState<{
+    signature: string;
+    values: Record<string, string>;
+  }>({ signature: truthSignature, values: currentValues });
+  const values = draft.signature === truthSignature
+    ? draft.values
+    : currentValues;
+  const setValues = (
+    update: (current: Record<string, string>) => Record<string, string>,
+  ) => setDraft((current) => ({
+    signature: truthSignature,
+    values: update(
+      current.signature === truthSignature ? current.values : currentValues,
+    ),
+  }));
+  const [ownerSnapshotLoad, setOwnerSnapshotLoad] = useState<{
+    signature: string;
+    state: "ready" | "error";
+    snapshots: Record<string, string>;
+  }>({ signature: "", state: "error", snapshots: {} });
+  const ownerSnapshots = ownerSnapshotLoad.signature === truthSignature
+    ? ownerSnapshotLoad.snapshots
+    : {};
+  const ownerSnapshotState = ownerSnapshotLoad.signature === truthSignature
+    ? ownerSnapshotLoad.state
+    : "loading";
   const pendingFor = (subjectId: string) => snapshot.decisions.some((item) => item.subjectId === subjectId && ["pending", "in_review"].includes(item.status));
-  return <div className="view"><Intro eyebrow="RESTAURANT SETUP" title={`Review ${restaurantName} details`} description="Confirm accurate details, flag an issue, or ask Veroxa for help. Your decision is reviewed before the record changes." />
-    <section className="momo-panel"><div className="momo-panel-heading"><div><p className="eyebrow">BUSINESS DETAILS</p><h2>Restaurant profile</h2></div><span>{snapshot.profile.truthFields.length}</span></div>{snapshot.profile.truthFields.length === 0 ? <Empty title="No business details are ready." detail="Veroxa will add reviewable details here first." /> : <div className="momo-record-list">{snapshot.profile.truthFields.map((item) => { const pending = pendingFor(item.id); return <article key={item.id}><div><strong>{label(item.fieldKey)}</strong><p>{compactValue(item.value)}</p><small>{label(item.status)}</small></div><Status value={pending ? "pending" : item.status} /><label>Optional note<input value={notes[item.id] || ""} onChange={(event) => setNotes((current) => ({ ...current, [item.id]: event.target.value }))} placeholder="Add context or describe a correction" /></label><div className="momo-decision"><button disabled={busy || pending} onClick={() => void run(() => submitMomoClientDecision({ restaurantId, subjectType: "truth_field", subjectId: item.id, kind: "business_truth", decision: "confirm", proposedValue: item.value, notes: notes[item.id] }), "Your confirmation was submitted for review.")}>Confirm accurate</button><button disabled={busy || pending || (notes[item.id] || "").trim().length < 3} onClick={() => void run(() => submitMomoClientDecision({ restaurantId, subjectType: "truth_field", subjectId: item.id, kind: "business_truth", decision: "needs_help", notes: notes[item.id] }), "Veroxa was asked to help with this detail.")}>Needs attention</button></div></article>; })}</div>}</section>
+
+  useEffect(() => {
+    let active = true;
+    void loadMomoOwnerTruthSubjectSnapshots(restaurantId)
+      .then((items) => {
+        if (!active) return;
+        setOwnerSnapshotLoad({
+          signature: truthSignature,
+          state: "ready",
+          snapshots: Object.fromEntries(items.map((item) => [
+            item.truthFieldId, item.subjectSnapshotSha256,
+          ])),
+        });
+      })
+      .catch(() => {
+        if (!active) return;
+        setOwnerSnapshotLoad({
+          signature: truthSignature,
+          state: "error",
+          snapshots: {},
+        });
+      });
+    return () => { active = false; };
+  }, [restaurantId, truthSignature]);
+
+  const changedCount = snapshot.profile.truthFields.filter((item) =>
+    (values[item.id] || "").trim() !== (currentValues[item.id] || "").trim()
+  ).length;
+  const completeProfile = snapshot.profile.truthFields.length > 0
+    && snapshot.profile.truthFields.every((item) =>
+      Boolean(ownerSnapshots[item.id] && (values[item.id] || "").trim())
+    );
+  const confirmCompleteProfile = async (): Promise<string> => {
+    if (!completeProfile) throw new Error("owner_truth_confirmation_invalid");
+    const result = await confirmAllMomoOwnerTruth({
+      restaurantId,
+      items: snapshot.profile.truthFields.map((item) => {
+        const raw = values[item.id].trim();
+        const corrected = raw !== (currentValues[item.id] || "").trim();
+        return {
+          truthFieldId: item.id,
+          subjectSnapshotSha256: ownerSnapshots[item.id],
+          decision: corrected ? "correct" as const : "confirm" as const,
+          proposedValue: corrected
+            ? momoOwnerTruthStoredValue(item.fieldKey, raw)
+            : null,
+          notes: corrected
+            ? `${restaurantName} corrected ${item.fieldKey} while confirming the complete restaurant profile.`
+            : null,
+        };
+      }),
+    });
+    return `${result.confirmationsApplied} restaurant details were confirmed directly by ${restaurantName}.`;
+  };
+
+  return <div className="view"><Intro eyebrow="RESTAURANT SETUP" title={`Confirm ${restaurantName} details`} description="Review every business detail, correct anything that is wrong, then confirm the complete restaurant profile directly." />
+    <section className="momo-boundary"><strong>The restaurant owns these facts</strong><span>Your complete confirmation applies directly as owner-confirmed business truth. Team Faraz cannot approve, replace, or partially apply it.</span><em>Restaurant decision</em></section>
+    <section className="momo-panel"><div className="momo-panel-heading"><div><p className="eyebrow">BUSINESS DETAILS</p><h2>Complete restaurant profile</h2></div><span>{snapshot.profile.truthFields.length}</span></div>{snapshot.profile.truthFields.length === 0 ? <Empty title="No business details are ready." detail="Veroxa will add the complete reviewable profile here first." /> : <div className="momo-record-list">{snapshot.profile.truthFields.map((item) => {
+      const definition = MOMO_OWNER_TRUTH_FIELD_INPUTS.find(([key]) => key === item.fieldKey);
+      const inputType = definition?.[3] || "textarea";
+      const raw = values[item.id] || "";
+      const changed = raw.trim() !== (currentValues[item.id] || "").trim();
+      const update = (value: string) => setValues((current) => ({ ...current, [item.id]: value }));
+      return <article key={item.id}><div><strong>{definition?.[2] || label(item.fieldKey)}</strong>{inputType === "textarea" ? <textarea rows={2} required value={raw} onChange={(event) => update(event.target.value)} /> : inputType === "halal_select" ? <select required value={raw} onChange={(event) => update(event.target.value)}><option value="">Select the restaurant’s status</option><option value="yes">Yes</option><option value="no">No</option></select> : <input type={inputType} required value={raw} onChange={(event) => update(event.target.value)} />}<small>{changed ? "Your correction will replace the current value." : label(item.status)}</small></div><Status value={changed ? "restaurant_correction" : item.status} /></article>;
+    })}</div>}
+      {ownerSnapshotState === "error" && <p className="momo-warning" role="alert">The exact profile version could not be verified. Refresh before confirming; no details were changed.</p>}
+      {snapshot.profile.truthFields.length > 0 && <><div className="momo-review-save-status" aria-live="polite"><strong>{changedCount > 0 ? `${changedCount} restaurant correction${changedCount === 1 ? "" : "s"}` : "All shown values are unchanged"}</strong><span>All details apply together or none do. This is not a Team Veroxa confirmation step.</span></div><div className="momo-decision"><button className="primary-button" disabled={busy || ownerSnapshotState !== "ready" || !completeProfile} onClick={() => void run(confirmCompleteProfile, `All restaurant details were confirmed directly by ${restaurantName}.`)}>{busy ? "Confirming complete profile…" : "Confirm all restaurant details"}</button><a className="secondary-button" href={clientRoutes.requests}>Ask Veroxa for help</a></div></>}
+    </section>
     <section className="momo-panel"><div className="momo-panel-heading"><div><p className="eyebrow">SETUP CHECKLIST</p><h2>Items for your review</h2></div><span>{snapshot.profile.steps.length}</span></div>{snapshot.profile.steps.map((step) => { const pending = pendingFor(step.id); return <article className="momo-mini" key={step.id}><span><strong>{step.title}</strong><small>{label(step.status)}</small></span><Status value={pending ? "pending" : step.status} /><div className="momo-decision"><button disabled={busy || pending || step.status !== "ready_for_review"} onClick={() => void run(() => submitMomoClientDecision({ restaurantId, subjectType: "onboarding_step", subjectId: step.id, kind: "onboarding", decision: "confirm", proposedValue: { stepKey: step.stepKey } }), "This setup item was submitted as complete.")}>Confirm complete</button><button disabled={busy || pending} onClick={() => void run(() => submitMomoClientDecision({ restaurantId, subjectType: "onboarding_step", subjectId: step.id, kind: "onboarding", decision: "needs_help", notes: `Help requested for ${step.title}.` }), "Veroxa was asked to help with this setup item.")}>Need help</button></div></article>; })}</section>
   </div>;
 }
@@ -673,10 +780,10 @@ function Media({ snapshot, restaurantName, restaurantId, busy, run }: { snapshot
     : newestWorkflow.improvementReady;
 
   const readbackUnavailable = Boolean(newest && newestWorkflow.reviewApproved && !snapshot.mediaReadbackAvailable);
-  return <div className="view"><Intro eyebrow="PRIVATE MEDIA" title="Share any food image for private assessment" description="Veroxa examines only what is visibly present, creates confidence-aware tags, and keeps dish or ingredient identity uncertain unless the owner confirms it separately. Nothing is posted from this screen." />
+  return <div className="view"><Intro eyebrow="PRIVATE MEDIA" title="Upload once; Veroxa prepares the complete package" description="After your upload, Veroxa handles private assessment, image-quality verification, factual copy, SEO, hashtags, alt text, and Instagram, Facebook, and Google Business variants. The original is preserved unless a separate enhancement is generated and byte-verified. Nothing is posted from this screen." />
     <section className="momo-media-journey" aria-label="Media workflow">
-      <div><p className="eyebrow">WHAT HAPPENS NEXT</p><h2>{newestSourceMediaDiscarded ? "Your newest image is excluded from future Ready use" : newestReady ? "Your newest image is Veroxa Ready" : newestV2Attention ? "Team Faraz owns the current exception" : newest?.privateAssessmentStatus === "failed" ? "Team Faraz owns the assessment exception" : newest?.privateAssessmentStatus === "completed" ? "Your newest image has private visual tags" : newest ? "Veroxa is handling your newest upload" : "Your first upload starts here"}</h2><p>{newest && !snapshot.mediaAssessmentReadbackAvailable ? "Your original remains private and unchanged while Veroxa restores the status readback. No action is needed from you." : newestSourceMediaDiscarded ? "Team discarded these exact image bytes from future content and Veroxa Ready for this restaurant. Every duplicate upload and asset record with the same SHA-256 hash is excluded; the immutable original and audit evidence remain stored." : newest && !newestAssessable ? "This earlier original remains private. Team Faraz will contact you only if a replacement is genuinely needed." : newestV2Attention ? "Preparation stopped safely and is in Team Faraz’s exception queue. You do not need to retry or upload another copy." : newest?.privateAssessmentStatus === "failed" ? "The private assessment stopped safely and is now a Team Faraz exception. You do not need to do anything." : newest?.assessmentReusedFromId ? "Veroxa reused only the identical-byte visual assessment. Permissions and restaurant association remain separate for this upload." : newestV2Ready ? "This image is evidence-complete and unscheduled. Team approval is still separate; nothing was posted or connected." : newest?.privateAssessmentStatus === "completed" && !newestRestaurantContentEligible ? "Neutral tags are ready. Team Faraz will resolve any remaining rights or restaurant-fact gate and contact you only if needed." : newestV2Preparing ? "This eligible image is being prepared privately using its current owner records." : newestV2Verified ? "Private checks passed; Veroxa is handling the remaining owner-rights and association gates." : readbackUnavailable ? "Legacy rendition status is temporarily unavailable. Your original remains private and unchanged." : newestWorkflow.nextAction === "confirm_rights" ? "Team Faraz will contact you if the permission record needs to be renewed." : newest ? "Your upload is saved and Veroxa is handling it." : "Choose a JPEG or PNG for private assessment."}</p></div>
-      <ol><li className={newestWorkflow.uploaded ? "done" : "current"}><b>1</b><span><strong>Uploaded</strong><small>{newestWorkflow.uploaded ? "Private original saved" : "Choose a file"}</small></span></li><li className={newest?.privateAssessmentStatus === "completed" ? "done" : newestWorkflow.uploaded ? "current" : ""}><b>2</b><span><strong>Assess privately</strong><small>{newest?.privateAssessmentStatus === "completed" ? "Neutral tags ready" : newest?.privateAssessmentStatus === "failed" ? "Assessment stopped safely" : "Visible evidence only"}</small></span></li><li className={!newestSourceMediaDiscarded && newestPrepared ? newestV2Ready ? "done" : "current" : !newestSourceMediaDiscarded && newestVerified ? "current" : ""}><b>3</b><span><strong>Prepare content</strong><small>{newestV2Ready ? "Claims and copy validated" : newestSourceMediaDiscarded ? "Permanently excluded" : "Owner rights + association required"}</small></span></li><li className={newestReady ? "done" : ""}><b>4</b><span><strong>Veroxa Ready</strong><small>{newestReady ? "Evidence complete · unscheduled" : newestSourceMediaDiscarded ? "Future use excluded" : "No schedule or posting"}</small></span></li></ol>
+      <div><p className="eyebrow">WHAT HAPPENS NEXT</p><h2>{newestSourceMediaDiscarded ? "Your newest image is excluded from future Ready use" : newestReady ? "Your newest image is Veroxa Ready" : newestV2Attention ? "Team Faraz owns the current exception" : newest?.privateAssessmentStatus === "failed" ? "Team Faraz owns the assessment exception" : newest?.privateAssessmentStatus === "completed" ? "Veroxa is preparing your platform package" : newest ? "Veroxa is handling your newest upload" : "Your first upload starts here"}</h2><p>{newest && !snapshot.mediaAssessmentReadbackAvailable ? "Your original remains private and unchanged while Veroxa restores the status readback. No action is needed from you." : newestSourceMediaDiscarded ? "Team discarded these exact image bytes from future content and Veroxa Ready for this restaurant. Every duplicate upload and asset record with the same SHA-256 hash is excluded; the immutable original and audit evidence remain stored." : newest && !newestAssessable ? "This earlier original remains private. Team Faraz will contact you only if a replacement is genuinely needed." : newestV2Attention ? "Preparation stopped safely and is in Team Faraz’s exception queue. You do not need to retry or upload another copy." : newest?.privateAssessmentStatus === "failed" ? "The private assessment stopped safely and is now a Team Faraz exception. You do not need to do anything." : newest?.assessmentReusedFromId ? "Veroxa reused only the identical-byte visual assessment. Permissions and restaurant association remain separate for this upload." : newestV2Ready ? "Image quality, factual copy, SEO, hashtags, alt text, and Instagram, Facebook, and Google Business variants are evidence-complete. Team’s Ready decision is separate; nothing was scheduled, posted, or connected." : newest?.privateAssessmentStatus === "completed" && !newestRestaurantContentEligible ? "Neutral tags are ready. Team Faraz will resolve any remaining rights or restaurant-fact gate and contact you only if needed." : newestV2Preparing ? "Veroxa is verifying image quality and preparing all three platform packages from current owner-confirmed facts. The original remains unchanged unless a separate enhancement is generated and verified." : newestV2Verified ? "Private checks passed; Veroxa is handling the remaining owner-rights and association gates." : readbackUnavailable ? "Legacy rendition status is temporarily unavailable. Your original remains private and unchanged." : newestWorkflow.nextAction === "confirm_rights" ? "Team Faraz will contact you if the permission record needs to be renewed." : newest ? "Your upload is saved and Veroxa is handling it." : "Choose a JPEG or PNG. Veroxa will preserve the original and use it unchanged whenever alteration is unnecessary or unsafe."}</p></div>
+      <ol><li className={newestWorkflow.uploaded ? "done" : "current"}><b>1</b><span><strong>Uploaded</strong><small>{newestWorkflow.uploaded ? "Private original saved" : "Choose a file"}</small></span></li><li className={newest?.privateAssessmentStatus === "completed" ? "done" : newestWorkflow.uploaded ? "current" : ""}><b>2</b><span><strong>Assess privately</strong><small>{newest?.privateAssessmentStatus === "completed" ? "Neutral tags ready" : newest?.privateAssessmentStatus === "failed" ? "Assessment stopped safely" : "Visible evidence only"}</small></span></li><li className={!newestSourceMediaDiscarded && newestPrepared ? newestV2Ready ? "done" : "current" : !newestSourceMediaDiscarded && newestVerified ? "current" : ""}><b>3</b><span><strong>Improve + package</strong><small>{newestV2Ready ? "Image, SEO, and 3 platforms ready" : newestSourceMediaDiscarded ? "Permanently excluded" : "Veroxa handles preparation"}</small></span></li><li className={newestReady ? "done" : ""}><b>4</b><span><strong>Veroxa Ready</strong><small>{newestReady ? "Awaiting Team decision" : newestSourceMediaDiscarded ? "Future use excluded" : "No schedule or posting"}</small></span></li></ol>
       <em>Private · no posting</em>
     </section>
     <form id="client-media-upload" className="momo-panel momo-form client-media-upload" onSubmit={(event) => { event.preventDefault(); if (!file || !uploadAttested) return; if (selectedFileToken === null || attestedFileToken !== selectedFileToken) return; void run(submitUpload, "Your image and upload instruction were saved privately."); }}>
@@ -684,7 +791,7 @@ function Media({ snapshot, restaurantName, restaurantId, busy, run }: { snapshot
       <label className="client-file-picker">Food image<input key={uploadKey} type="file" disabled={busy} accept="image/jpeg,image/png,.jpg,.jpeg,.png" onChange={(event) => void chooseFile(event.target.files?.[0] || null)} /><span>{fileValidationBusy ? "Checking image…" : file ? file.name : "Choose from your phone or computer"}</span></label>
       {uploadError && <p className="momo-warning" role="alert">{uploadError}</p>}
       <label className="momo-check client-rights-check"><input type="checkbox" checked={uploadAttested && selectedFileToken !== null && attestedFileToken === selectedFileToken} disabled={busy || fileValidationBusy || !file} onChange={(event) => { setUploadAttested(event.target.checked); setAttestedFileToken(event.target.checked ? selectedFileToken : null); }} required /><span>I confirm I own this image or have permission to provide it, and that it depicts a current offering from {restaurantName}, for Instagram, Facebook, and Google Business content preparation. This attestation applies only to this upload and does not authorize posting or connect any account.</span></label>
-      <p className="momo-form-note">Choose the image, confirm permission and restaurant association, and stop there. Veroxa and Team Faraz handle the private checks and processing; they will contact you only if a specific restaurant fact is genuinely needed. Nothing is posted or connected from this screen.</p>
+      <p className="momo-form-note">Choose the image, confirm permission and restaurant association, and stop there. Veroxa handles image-quality verification, SEO, and all three platform packages. A separate enhancement is represented only after its generated file is byte-verified. Team Faraz sees the completed package after Veroxa Ready, unless a specific exception needs attention. Nothing is scheduled, posted, or connected from this screen.</p>
       <button className="primary-button" disabled={busy || !file || !uploadAttested}>{busy ? "Saving your upload…" : "Confirm and upload"}</button>
     </form>
     {!snapshot.mediaPipelineReadbackAvailable && snapshot.media.length > 0 && <p className="momo-warning client-readback-warning" role="status">Preparation status is temporarily unavailable. Originals and permissions remain safe; refresh this page to check again.</p>}
@@ -768,8 +875,8 @@ function ClientMediaCard({
     {!item.sourceMediaDiscarded && item.privateAssessmentStatus === "failed" && <p className="momo-warning">The private assessment stopped safely and is now a Team Faraz exception. You do not need to retry or upload another copy. Nothing was posted or connected.</p>}
     {item.privateAssessmentStatus === "completed" && item.rightsId && item.sourceContentSha256 && (item.associationId ? <details className="client-media-permission"><summary><span>Restaurant association</span><strong>{label(item.restaurantAssociation || "not_for_restaurant")}</strong></summary><p>{item.sourceMediaDiscarded ? `This immutable association remains stored as evidence from ${when(item.associationRecordedAt)}. It cannot change the terminal exclusion from future content and Ready.` : <>This decision was recorded for the exact image bytes and permission record on {when(item.associationRecordedAt)}. It is immutable. To correct it, create a new permission record or <a href={clientRoutes.requests}>ask Veroxa for help</a>.</>}</p><small>Media rights and restaurant association remain separate. This record does not authorize posting, scheduling, or account connection.</small></details> : !item.sourceMediaDiscarded ? <div className="momo-warning"><strong>Your upload instruction is awaiting Veroxa resolution.</strong><p>Veroxa is confirming the remaining association record and will contact you only if restaurant facts or permission are genuinely needed.</p></div> : null)}
     {v2Attention && <p className="momo-warning">Preparation stopped safely. {v2AttentionReasons.length ? v2AttentionReasons.map((reason) => clientAttentionMessage[reason]).join(" ") : "Team Faraz is reviewing it and will ask if you need to act."}</p>}
-    {v2Preparing && restaurantContentEligible && <p className="momo-form-note">Eligible owner-associated JPEG · private factual preparation is in progress.</p>}
-    {v2Ready && <p className="momo-callout"><strong>Veroxa Ready · unscheduled.</strong> This image is evidence-complete. Nothing was posted, scheduled, or connected.</p>}
+    {v2Preparing && restaurantContentEligible && <p className="momo-form-note">Veroxa is verifying the exact image and preparing factual copy, SEO, hashtags, alt text, and Instagram, Facebook, and Google Business variants. The original remains unchanged unless a separate enhancement is generated and byte-verified.</p>}
+    {v2Ready && <p className="momo-callout"><strong>Veroxa Ready · awaiting Team decision.</strong> The image workflow and all three platform packages are evidence-complete. Nothing was posted, scheduled, or connected.</p>}
     {!item.sourceMediaDiscarded && !v2Known && workflow.nextAction === "team_review" && <p className="momo-form-note">Private assessment may continue, but restaurant content stays blocked until current real-owner rights and association are available.</p>}
     {!item.sourceMediaDiscarded && !v2Known && workflow.nextAction === "confirm_rights" && <p className="momo-warning">Permission is missing, expired, or withdrawn. <a href={clientRoutes.requests}>Ask Veroxa to help renew or replace this image.</a></p>}
     {!item.sourceMediaDiscarded && !v2Known && workflow.nextAction === "improve" && (readbackAvailable ? <p className="momo-callout">This legacy item is approved for a separate private rendition. Its unchanged original remains preserved.</p> : <p className="momo-warning">Veroxa cannot verify the legacy rendition status right now. Refresh this page before taking action.</p>)}

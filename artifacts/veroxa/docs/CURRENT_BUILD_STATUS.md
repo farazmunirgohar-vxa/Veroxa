@@ -2,6 +2,41 @@
 
 # Veroxa Current Build Status
 
+<!-- MOMO_OWNER_READY_WORKFLOW_V3_20260824_BEGIN -->
+## 2026-08-24 — owner-controlled profile and Ready decision v3 candidate
+
+- **Verdict:** RELEASE CANDIDATE. Local build, lint, focused workflow tests,
+  migration parsing, mirror checks, full tests, and hosted gates must all pass
+  on the final exact head before merge or production mutation.
+- **Live baseline:** GitHub main is PR #211 merge
+  `06e41af2fa5ff19dbd0f8d677853bf7fabead844`; Sites v69 is live; Supabase is
+  healthy on Pro at 63 migrations; content lifecycle Edge v16 is active.
+- **Restaurant profile:** one real-owner-only RPC applies the complete current
+  truth set transactionally. The UI loads exact subject snapshots and submits
+  all current fields, including future fields, as one owner decision.
+- **Ready package:** Veroxa validates the exact private image, owner truth,
+  rights, claims, copy, SEO, hashtags, alt text, and Instagram, Facebook, and
+  Google Business variants. The current routine package binds the verified
+  original and clearly labels that fact; no unbound enhancement is claimed.
+- **Team decision:** v3 status and decision RPCs are Team-only and bind the
+  exact current review snapshot. Approval creates only an internal
+  `approved_pending_schedule_configuration` handoff. Rejection requires 4–1000
+  typed characters, stores feedback for future Veroxa preparation, and does
+  not discard or delete the source.
+- **External boundary:** every v3 row has `external_write_allowed=false`.
+  Provider connection, posting time, external schedule, publication, and all
+  provider writes remain outside this release.
+- **Release boundary:** the new migration is unapplied and the Sites candidate
+  is unpublished until exact-head gates and merge complete. Edge source is
+  unchanged. Copilot is out of credits and is neither invoked nor a release
+  dependency.
+- **Exact source:** 29 allowlisted paths; Sites is 260 files at
+  `812bf4045c1a285ebd2855127d84970ca92afe513520fca624fd509b18a406f8`;
+  root/Sites migrations are 64 exact mirrors at
+  `8846cb6444c92c93bb4a52b76e0632b4447ea251e22346be9729a5b874982570`;
+  the unchanged ten-file Edge tree remains `a85b28f3…`.
+<!-- MOMO_OWNER_READY_WORKFLOW_V3_20260824_END -->
+
 <!-- CURRENT_AUTHORITY_COHERENCE_20260823_BEGIN -->
 ## 2026-08-23 — integrated tree; connector publication and review pending
 
