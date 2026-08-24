@@ -39,6 +39,73 @@ revoke all on function public.veroxa_reject_momo_content_ai_run_legacy_v1(
   uuid, text
 ) from public, anon, authenticated, service_role;
 
+-- The aggregate budget guard predates workflow_mode and previously required
+-- real-owner evidence for every candidate. Preserve its verified-intake and
+-- aggregate-budget checks while binding each workflow to its intended evidence
+-- class: development proxies for the legacy Team candidate path and real-owner
+-- uploads for the Ready v4 path.
+create or replace function
+  veroxa_private.guard_momo_media_ai_aggregate_budget_v1()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  control veroxa_private.momo_ai_budget_controls%rowtype;
+begin
+  select * into control
+  from veroxa_private.momo_ai_budget_controls
+  where restaurant_id = new.restaurant_id
+  for update;
+  if not found
+     or not control.enabled
+     or veroxa_private.momo_ai_committed_microusd_v1(new.restaurant_id)
+        + new.reserved_microusd > control.authorization_cap_microusd then
+    raise exception using errcode = '23514',
+      message = 'momo_ai_aggregate_budget_exhausted';
+  end if;
+
+  if new.workflow_mode = 'team_candidate_v1' then
+    if new.evidence_class is distinct from 'development_proxy' then
+      raise exception using errcode = '23514',
+        message = 'momo_legacy_media_ai_development_proxy_required';
+    end if;
+  elsif new.workflow_mode = 'veroxa_ready_v4' then
+    if new.evidence_class is distinct from 'real_owner' then
+      raise exception using errcode = '23514',
+        message = 'momo_media_ai_verified_real_owner_source_required';
+    end if;
+  else
+    raise exception using errcode = '23514',
+      message = 'momo_media_ai_workflow_mode_required';
+  end if;
+
+  if new.source_mime_type <> 'image/jpeg'
+     or new.source_file_size not between 10240 and 5242880
+     or not exists (
+       select 1
+       from public.veroxa_momo_media_intake_verifications intake
+       where intake.restaurant_id = new.restaurant_id
+         and intake.asset_id = new.source_asset_id
+         and intake.status = 'verified'
+         and intake.storage_path = new.source_storage_path
+         and intake.storage_object_id = new.source_storage_object_id
+         and intake.storage_object_version = new.source_storage_object_version
+         and intake.detected_mime_type = new.source_mime_type
+         and intake.file_size = new.source_file_size
+         and intake.content_sha256 = new.source_content_sha256
+     ) then
+    raise exception using errcode = '23514',
+      message = 'momo_media_ai_verified_real_owner_source_required';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function
+  veroxa_private.guard_momo_media_ai_aggregate_budget_v1()
+  from public, anon, authenticated, service_role;
+
 -- Real-owner media must follow the automatic upload-to-Ready v4 route. The
 -- historical Team candidate route is retained only for development-proxy work.
 create or replace function public.veroxa_reserve_momo_media_ai_candidate_v1(
@@ -404,5 +471,15 @@ begin
      ) = 0
      or strpos(function_source, 'real_owner') = 0 then
     raise exception 'real-owner upload legacy reserve lock missing';
+  end if;
+
+  function_source := lower(pg_get_functiondef(to_regprocedure(
+    'veroxa_private.guard_momo_media_ai_aggregate_budget_v1()'
+  )));
+  if strpos(function_source, 'workflow_mode = ''team_candidate_v1''') = 0
+     or strpos(function_source, 'development_proxy') = 0
+     or strpos(function_source, 'workflow_mode = ''veroxa_ready_v4''') = 0
+     or strpos(function_source, 'real_owner') = 0 then
+    raise exception 'workflow evidence binding missing from Media AI budget guard';
   end if;
 end $$;

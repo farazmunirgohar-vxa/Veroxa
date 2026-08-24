@@ -101,8 +101,26 @@ begin
       raise exception 'Ready v4 decision lock missing: %', function_name;
     end if;
   end loop;
+
+  function_source := pg_catalog.lower(pg_catalog.pg_get_functiondef(
+    to_regprocedure(
+      'veroxa_private.guard_momo_media_ai_aggregate_budget_v1()'
+    )
+  ));
+  if pg_catalog.strpos(
+       function_source,
+       'workflow_mode = ''team_candidate_v1'''
+     ) = 0
+     or pg_catalog.strpos(function_source, 'development_proxy') = 0
+     or pg_catalog.strpos(
+       function_source,
+       'workflow_mode = ''veroxa_ready_v4'''
+     ) = 0
+     or pg_catalog.strpos(function_source, 'real_owner') = 0 then
+    raise exception 'Media AI workflow evidence binding is missing';
+  end if;
 end $$;
-$source$, 'Real-owner uploads and v4 decisions are locked to the Ready package path');
+$source$, 'Media AI evidence and v4 decisions are locked to their workflow paths');
 
 select lives_ok($queue$
 do $$

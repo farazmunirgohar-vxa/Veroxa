@@ -5842,6 +5842,8 @@ declare
   legacy_object_id uuid := gen_random_uuid();
   legacy_path text := 'restaurants/' || target_restaurant_id::text
     || '/uploads/2000/01/' || legacy_asset_id::text || '.jpg';
+  legacy_verification_snapshot jsonb;
+  legacy_verification_canonical text;
 begin
   perform set_config('request.jwt.claim.sub', proxy_user_id::text, true);
   perform set_config('request.jwt.claim.role', 'authenticated', true);
@@ -5869,6 +5871,55 @@ begin
     proxy_user_id, asset.status, asset.content_sha256, asset.width, asset.height
   from public.veroxa_media_assets asset
   where asset.id = source_asset_id;
+
+  select pg_catalog.jsonb_build_object(
+    'schemaVersion', 1,
+    'verifierVersion', intake.verifier_version,
+    'restaurantId', target_restaurant_id,
+    'assetId', legacy_asset_id,
+    'storagePath', legacy_path,
+    'storageObjectId', legacy_object_id,
+    'storageObjectVersion', 'rr-media-ai-development-proxy-v1',
+    'detectedMime', intake.detected_mime_type,
+    'fileSize', intake.file_size,
+    'width', intake.width,
+    'height', intake.height,
+    'contentSha256', intake.content_sha256
+  )
+  into legacy_verification_snapshot
+  from public.veroxa_momo_media_intake_verifications intake
+  where intake.restaurant_id = target_restaurant_id
+    and intake.asset_id = source_asset_id
+    and intake.status = 'verified';
+  if not found then
+    raise exception 'momo_legacy_media_ai_source_intake_missing';
+  end if;
+  legacy_verification_canonical :=
+    veroxa_private.momo_canonical_json_v1(legacy_verification_snapshot);
+
+  insert into public.veroxa_momo_media_intake_verifications (
+    restaurant_id, asset_id, storage_path, storage_object_id,
+    storage_object_version, declared_mime_type, detected_mime_type,
+    file_size, width, height, content_sha256, verifier_version,
+    verification_snapshot, verification_canonical, verification_sha256,
+    idempotency_hash, status, initiated_by
+  )
+  select target_restaurant_id, legacy_asset_id, legacy_path, legacy_object_id,
+    'rr-media-ai-development-proxy-v1', intake.declared_mime_type,
+    intake.detected_mime_type, intake.file_size, intake.width, intake.height,
+    intake.content_sha256, intake.verifier_version,
+    legacy_verification_snapshot, legacy_verification_canonical,
+    pg_catalog.encode(extensions.digest(pg_catalog.convert_to(
+      legacy_verification_canonical, 'UTF8'
+    ), 'sha256'), 'hex'),
+    pg_catalog.encode(extensions.digest(pg_catalog.convert_to(
+      'rr-media-ai-development-proxy:' || legacy_asset_id::text, 'UTF8'
+    ), 'sha256'), 'hex'),
+    'verified', proxy_user_id
+  from public.veroxa_momo_media_intake_verifications intake
+  where intake.restaurant_id = target_restaurant_id
+    and intake.asset_id = source_asset_id
+    and intake.status = 'verified';
 
   insert into public.veroxa_media_rights (
     restaurant_id, asset_id, rights_status, usage_scope,
@@ -5901,6 +5952,11 @@ begin
         and rights.asset_id = legacy_asset_id
         and rights.rights_status = 'confirmed'
         and rights.evidence_class = 'development_proxy') <> 1
+    or (select count(*)
+        from public.veroxa_momo_media_intake_verifications intake
+        where intake.restaurant_id = target_restaurant_id
+          and intake.asset_id = legacy_asset_id
+          and intake.status = 'verified') <> 1
     or exists (
       select 1 from public.veroxa_media_restaurant_associations_v1 association
       where association.restaurant_id = target_restaurant_id
