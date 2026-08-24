@@ -175,10 +175,10 @@ git diff --exit-code -- supabase/migrations
             docker ps --filter 'name=supabase_db_' --format '{{.ID}}'
           )
           test "${#database_containers[@]}" -eq 1
-          test "$(`
+          test "$([
             docker exec -i "${database_containers[0]}" \
               psql --tuples-only --no-align --username postgres --dbname postgres \
               --command 'select (select count(*) from net.http_request_queue) + (select count(*) from net._http_response)'
-          )" -eq 0
+          ])" -eq 0
       - name: Lint database functions
         run: supabase db lint --level error --fail-on error
