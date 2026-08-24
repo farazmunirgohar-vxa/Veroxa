@@ -23,7 +23,7 @@
 - **External boundary:** there is no provider connection, time choice, external
   schedule, post, publication, message, or other external write.
 - **Exact source:** 50 allowlisted paths; Sites is 263 files at
-  `fc259a2699d9ebbae3d1c40fa193eaf67567f1fdc4408829c38606d3d1adb9dd`;
+  `8d348e5c9d07a3183cd1e9992b069ca62da3555a7b63118b3cee63fb9a039bdf`;
   migrations are 65 exact root/Sites mirrors at `44daf154…`; Edge functions are
   10 exact root/Sites mirrors at `e9deb968…`.
 - **Local verification:** the production Sites build, Sites lint, Sites and

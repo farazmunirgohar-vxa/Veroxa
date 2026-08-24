@@ -173,7 +173,7 @@ async function exactTerminalReplay(
     return null;
   if (body.operation === "fail") {
     return candidate.status === "failed" &&
-      candidate.provider_error_code === body.errorCode
+        candidate.provider_error_code === body.errorCode
       ? candidate.id
       : null;
   }
@@ -248,8 +248,9 @@ Deno.serve(async (request: Request): Promise<Response> => {
       global: { headers: { authorization } },
     },
   );
-  const { data: userData, error: userError } =
-    await userClient.auth.getUser(accessToken);
+  const { data: userData, error: userError } = await userClient.auth.getUser(
+    accessToken,
+  );
   if (userError || !userData.user || !UUID_PATTERN.test(userData.user.id)) {
     return response({ error: "momo_access_required" }, 403);
   }
