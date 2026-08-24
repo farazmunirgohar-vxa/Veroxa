@@ -350,11 +350,31 @@ begin
     'public.veroxa_reject_momo_media_ai_candidate_v1(uuid,text,text,text)'::regprocedure
   ]
   loop
+    if not has_function_privilege('authenticated', target_function, 'EXECUTE')
+      or has_function_privilege('anon', target_function, 'EXECUTE')
+      or has_function_privilege('service_role', target_function, 'EXECUTE')
+    then
+      raise exception 'momo_media_ai_hardened_human_rpc_acl_invalid:%',
+        target_function;
+    end if;
+  end loop;
+
+  -- Migration 66 keeps the historical implementations available only behind
+  -- authenticated wrappers that reject v4 bypasses. No request-bearing role
+  -- may execute an implementation directly.
+  foreach target_function in array array[
+    'public.veroxa_reserve_momo_media_ai_candidate_legacy_v1(uuid,uuid,text,text,text,text,text,text,text)'::regprocedure,
+    'public.veroxa_close_momo_media_ai_attempt_legacy_v1(uuid)'::regprocedure,
+    'public.veroxa_approve_momo_media_ai_candidate_legacy_v1(uuid,text,text,text)'::regprocedure,
+    'public.veroxa_reject_momo_media_ai_candidate_legacy_v1(uuid,text,text,text)'::regprocedure,
+    'public.veroxa_reject_momo_content_ai_run_legacy_v1(uuid,text)'::regprocedure
+  ]
+  loop
     if has_function_privilege('authenticated', target_function, 'EXECUTE')
       or has_function_privilege('anon', target_function, 'EXECUTE')
       or has_function_privilege('service_role', target_function, 'EXECUTE')
     then
-      raise exception 'momo_media_ai_human_rpc_not_held:%', target_function;
+      raise exception 'momo_media_ai_legacy_rpc_exposed:%', target_function;
     end if;
   end loop;
 
@@ -456,9 +476,9 @@ begin
   end if;
 end $$;
 
--- The repair deploys with mutable media-AI entrypoints held. Re-enable them
--- only inside this rollback-only integration transaction after the catalog
--- block above has proved the deployed ACL posture.
+-- The hardened human wrappers are already available to authenticated actors;
+-- this idempotent grant keeps the historical integration body explicit. The
+-- server-only lifecycle entrypoints remain held until this rollback-only test.
 grant execute on function
   public.veroxa_reserve_momo_media_ai_candidate_v1(
     uuid,uuid,text,text,text,text,text,text,text

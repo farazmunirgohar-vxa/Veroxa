@@ -38,10 +38,11 @@ const REQUIRED_PATHS = [
   "scripts/src/ver46-forward-candidate.ts",
   `supabase/migrations/${PREVIEW_FIXTURE_MIGRATION}`,
   `supabase/migrations/${LEGACY_LOCK_MIGRATION}`,
+  "supabase/tests/momo_preconnection_integration.sql",
   "supabase/tests/momo_ready_v4_legacy_decision_bypass_lock.sql",
 ] as const;
 const PATH_LIST_SHA256 =
-  "6b953db52de1d66df937081ea33d93b6da5c364839494118c4820b8f62dd4d50";
+  "0eae42c757d6f4cbee878853a0509c06664213762f799aaee72209debcde068b";
 const SITES_FILE_COUNT = 265;
 const SITES_TREE_SHA256 =
   "5f664890366a2dc5e1455f77e090446c28053c206f6067426169faf495ef84d6";
@@ -292,6 +293,20 @@ export function assertMomoReadyV4BypassLockReconciliation(): void {
   ]) {
     if (!lock.includes(marker)) {
       throw new Error(`PR #214 bypass-lock safety marker missing: ${marker}`);
+    }
+  }
+
+  const preconnectionTest = read(
+    "supabase/tests/momo_preconnection_integration.sql",
+  );
+  for (const marker of [
+    "momo_media_ai_hardened_human_rpc_acl_invalid",
+    "momo_media_ai_legacy_rpc_exposed",
+  ]) {
+    if (!preconnectionTest.includes(marker)) {
+      throw new Error(
+        `PR #214 preconnection compatibility assertion missing: ${marker}`,
+      );
     }
   }
 }
