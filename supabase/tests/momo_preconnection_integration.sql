@@ -5843,6 +5843,9 @@ declare
   legacy_path text := 'restaurants/' || target_restaurant_id::text
     || '/uploads/2000/01/' || legacy_asset_id::text || '.jpg';
 begin
+  perform set_config('request.jwt.claim.sub', proxy_user_id::text, true);
+  perform set_config('request.jwt.claim.role', 'authenticated', true);
+
   insert into storage.objects (
     id, bucket_id, name, owner, metadata, version, owner_id
   )
