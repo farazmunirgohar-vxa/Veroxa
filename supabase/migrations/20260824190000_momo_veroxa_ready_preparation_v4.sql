@@ -328,7 +328,7 @@ stable
 security definer
 set search_path = ''
 as $$
-  select pg_catalog.coalesce(
+  select coalesce(
     (select auth.uid()) is not null
     and exists (
       select 1

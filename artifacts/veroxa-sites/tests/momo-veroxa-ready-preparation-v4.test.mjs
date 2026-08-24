@@ -83,6 +83,7 @@ test("restaurant upload starts Veroxa preparation and Team first acts at Ready",
   assert.match(mediaLifecycle, /veroxa_complete_momo_media_ai_candidate_v2/u);
   assert.match(mediaLifecycle, /veroxa_fail_momo_media_ai_candidate_v2/u);
   assert.match(migration, /veroxa_momo_ready_storage_worker_path_v4/u);
+  assert.doesNotMatch(migration, /pg_catalog\.coalesce\s*\(/u);
   assert.match(migration, /candidate\.status = 'provider_running'/u);
   assert.match(migration, /veroxa_restaurant_media_ready_worker_insert_v4/u);
   assert.match(migration, /veroxa_restaurant_media_ready_worker_select_v4/u);
