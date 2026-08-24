@@ -94,7 +94,9 @@ export function isVer45ForwardCandidate(): boolean {
       `${VER45_BASE_COMMIT}...${candidate}`,
       "--",
     ]);
-    return VER45_REQUIRED_PATHS.every((path) => changed.includes(path));
+    const allowed = new Set<string>(VER45_ALLOWED_PATHS);
+    return VER45_REQUIRED_PATHS.every((path) => changed.includes(path)) &&
+      changed.every((path) => allowed.has(path));
   } catch {
     return false;
   }

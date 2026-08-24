@@ -27,7 +27,16 @@ import {
   assertVer45ForwardCandidate,
   isVer45ForwardCandidate,
 } from "./ver45-forward-candidate";
-if (isIntegratedReleaseCandidate()) {
+import {
+  assertMomoReadyV4BypassLockReconciliation,
+  isMomoReadyV4BypassLockReconciliation,
+} from "./momo-ready-v4-bypass-lock-reconciliation";
+if (isMomoReadyV4BypassLockReconciliation()) {
+  assertMomoReadyV4BypassLockReconciliation();
+  console.log(
+    "PASS: PR #214 binds the exact 265-file Sites candidate, mirrored 67-migration source, preview-only prerequisite, and forward-only Ready v4 bypass lock without claiming publication or database apply.",
+  );
+} else if (isIntegratedReleaseCandidate()) {
   assertIntegratedReleaseCandidate();
   const route = integratedReleaseCandidateBinding().route;
   const sourceOnlyPostMergeRoute = isIntegratedReleaseSourceOnlyPostMergeRoute(

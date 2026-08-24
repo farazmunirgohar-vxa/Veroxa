@@ -4,8 +4,11 @@ import { isPortalSafetyCandidate } from "./portal-safety-candidate";
 import { isBackendIntegrationCandidate } from "./backend-integration-candidate";
 import { isNonceIntegrationCandidate } from "./nonce-integration-candidate";
 import { isIntegratedReleaseCandidate } from "./integrated-release-candidate";
+import { isMomoReadyV4BypassLockReconciliation } from "./momo-ready-v4-bypass-lock-reconciliation";
 
-if (isIntegratedReleaseCandidate()) {
+if (isMomoReadyV4BypassLockReconciliation()) {
+  await import("./generate-momo-ready-v4-bypass-lock-attestation");
+} else if (isIntegratedReleaseCandidate()) {
   await import("./generate-integrated-release-attestation");
 } else if (isNonceIntegrationCandidate()) {
   await import("./generate-nonce-integration-attestation");

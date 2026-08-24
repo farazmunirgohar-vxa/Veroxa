@@ -350,11 +350,31 @@ begin
     'public.veroxa_reject_momo_media_ai_candidate_v1(uuid,text,text,text)'::regprocedure
   ]
   loop
+    if not has_function_privilege('authenticated', target_function, 'EXECUTE')
+      or has_function_privilege('anon', target_function, 'EXECUTE')
+      or has_function_privilege('service_role', target_function, 'EXECUTE')
+    then
+      raise exception 'momo_media_ai_hardened_human_rpc_acl_invalid:%',
+        target_function;
+    end if;
+  end loop;
+
+  -- Migration 66 keeps the historical implementations available only behind
+  -- authenticated wrappers that reject v4 bypasses. No request-bearing role
+  -- may execute an implementation directly.
+  foreach target_function in array array[
+    'public.veroxa_reserve_momo_media_ai_candidate_legacy_v1(uuid,uuid,text,text,text,text,text,text,text)'::regprocedure,
+    'public.veroxa_close_momo_media_ai_attempt_legacy_v1(uuid)'::regprocedure,
+    'public.veroxa_approve_momo_media_ai_candidate_legacy_v1(uuid,text,text,text)'::regprocedure,
+    'public.veroxa_reject_momo_media_ai_candidate_legacy_v1(uuid,text,text,text)'::regprocedure,
+    'public.veroxa_reject_momo_content_ai_run_legacy_v1(uuid,text)'::regprocedure
+  ]
+  loop
     if has_function_privilege('authenticated', target_function, 'EXECUTE')
       or has_function_privilege('anon', target_function, 'EXECUTE')
       or has_function_privilege('service_role', target_function, 'EXECUTE')
     then
-      raise exception 'momo_media_ai_human_rpc_not_held:%', target_function;
+      raise exception 'momo_media_ai_legacy_rpc_exposed:%', target_function;
     end if;
   end loop;
 
@@ -456,9 +476,9 @@ begin
   end if;
 end $$;
 
--- The repair deploys with mutable media-AI entrypoints held. Re-enable them
--- only inside this rollback-only integration transaction after the catalog
--- block above has proved the deployed ACL posture.
+-- The hardened human wrappers are already available to authenticated actors;
+-- this idempotent grant keeps the historical integration body explicit. The
+-- server-only lifecycle entrypoints remain held until this rollback-only test.
 grant execute on function
   public.veroxa_reserve_momo_media_ai_candidate_v1(
     uuid,uuid,text,text,text,text,text,text,text
@@ -3075,7 +3095,8 @@ revoke all on function
     uuid,text,text,text,bigint,integer,integer,text,bigint,text,jsonb,uuid
   ),
   public.veroxa_fail_momo_media_ai_candidate_v1(uuid,text,text,uuid),
-  public.veroxa_momo_media_ai_lifecycle_preflight_v1(uuid,uuid)
+  public.veroxa_momo_media_ai_lifecycle_preflight_v1(uuid,uuid),
+  public.veroxa_reject_momo_content_ai_run_v1(uuid,text)
   from public, anon, authenticated, service_role;
 savepoint momo_ready_decisions_v2;
 
@@ -5780,6 +5801,175 @@ grant execute on function
   public.veroxa_fail_momo_media_ai_candidate_v1(uuid,text,text,uuid),
   public.veroxa_momo_media_ai_lifecycle_preflight_v1(uuid,uuid)
   to service_role;
+
+select set_config('request.jwt.claim.sub', current_setting('veroxa.test.team_id'), true);
+select set_config('request.jwt.claim.role', 'authenticated', true);
+set local role authenticated;
+
+-- The real-owner fixture exercised above must now enter the automatic Ready-v4
+-- route. Prove that boundary directly before giving the historical behavior
+-- suite a separate development-proxy asset.
+do $$
+declare
+  processing_attestation constant text :=
+    'Momo Media AI standing automation may send each eligible, rights-current, Team-approved private image to OpenAI solely to create one high-fidelity private improvement candidate. It will not alter the original, retry automatically, mark Ready without inspection, or publish anything.';
+begin
+  begin
+    perform public.veroxa_reserve_momo_media_ai_candidate_v1(
+      current_setting('veroxa.test.restaurant_id')::uuid,
+      current_setting('veroxa.test.media_ai_asset_id')::uuid,
+      'professional_food_finish', 'instagram_portrait', 'high',
+      'Real-owner media must use the exact Ready-v4 preparation path.',
+      repeat('a', 64), repeat('b', 64), processing_attestation
+    );
+    raise exception 'momo_real_owner_media_ai_reserve_was_accepted';
+  exception when sqlstate '23514' then
+    if sqlerrm <> 'momo_real_owner_upload_requires_veroxa_ready_v4' then
+      raise;
+    end if;
+  end;
+end $$;
+
+reset role;
+
+do $legacy_media_fixture$
+declare
+  target_restaurant_id uuid :=
+    current_setting('veroxa.test.restaurant_id')::uuid;
+  proxy_user_id uuid := current_setting('veroxa.test.proxy_id')::uuid;
+  source_asset_id uuid := current_setting('veroxa.test.media_ai_asset_id')::uuid;
+  legacy_asset_id uuid := gen_random_uuid();
+  legacy_object_id uuid := gen_random_uuid();
+  legacy_path text := 'restaurants/' || target_restaurant_id::text
+    || '/uploads/2000/01/' || legacy_asset_id::text || '.jpg';
+  legacy_verification_snapshot jsonb;
+  legacy_verification_canonical text;
+begin
+  perform set_config('request.jwt.claim.sub', proxy_user_id::text, true);
+  perform set_config('request.jwt.claim.role', 'authenticated', true);
+  update public.veroxa_momo_evidence_authorities authority
+  set evidence_class = 'development_proxy',
+      notes = 'Rollback-only legacy Media AI proxy fixture.'
+  where authority.restaurant_id = target_restaurant_id
+    and authority.user_id = proxy_user_id;
+
+  insert into storage.objects (
+    id, bucket_id, name, owner, metadata, version, owner_id
+  )
+  select legacy_object_id, source.bucket_id, legacy_path, source.owner,
+    source.metadata, 'rr-media-ai-development-proxy-v1', source.owner_id
+  from storage.objects source
+  join public.veroxa_media_assets asset on asset.storage_path = source.name
+  where asset.id = source_asset_id;
+
+  insert into public.veroxa_media_assets (
+    id, restaurant_id, storage_path, original_file_name, mime_type, file_size,
+    uploaded_by, status, content_sha256, width, height
+  )
+  select legacy_asset_id, asset.restaurant_id, legacy_path,
+    'rr-media-ai-development-proxy.jpg', asset.mime_type, asset.file_size,
+    proxy_user_id, asset.status, asset.content_sha256, asset.width, asset.height
+  from public.veroxa_media_assets asset
+  where asset.id = source_asset_id;
+
+  select pg_catalog.jsonb_build_object(
+    'schemaVersion', 1,
+    'verifierVersion', intake.verifier_version,
+    'restaurantId', target_restaurant_id,
+    'assetId', legacy_asset_id,
+    'storagePath', legacy_path,
+    'storageObjectId', legacy_object_id,
+    'storageObjectVersion', 'rr-media-ai-development-proxy-v1',
+    'detectedMime', intake.detected_mime_type,
+    'fileSize', intake.file_size,
+    'width', intake.width,
+    'height', intake.height,
+    'contentSha256', intake.content_sha256
+  )
+  into legacy_verification_snapshot
+  from public.veroxa_momo_media_intake_verifications intake
+  where intake.restaurant_id = target_restaurant_id
+    and intake.asset_id = source_asset_id
+    and intake.status = 'verified';
+  if not found then
+    raise exception 'momo_legacy_media_ai_source_intake_missing';
+  end if;
+  legacy_verification_canonical :=
+    veroxa_private.momo_canonical_json_v1(legacy_verification_snapshot);
+
+  insert into public.veroxa_momo_media_intake_verifications (
+    restaurant_id, asset_id, storage_path, storage_object_id,
+    storage_object_version, declared_mime_type, detected_mime_type,
+    file_size, width, height, content_sha256, verifier_version,
+    verification_snapshot, verification_canonical, verification_sha256,
+    idempotency_hash, status, initiated_by
+  )
+  select target_restaurant_id, legacy_asset_id, legacy_path, legacy_object_id,
+    'rr-media-ai-development-proxy-v1', intake.declared_mime_type,
+    intake.detected_mime_type, intake.file_size, intake.width, intake.height,
+    intake.content_sha256, intake.verifier_version,
+    legacy_verification_snapshot, legacy_verification_canonical,
+    pg_catalog.encode(extensions.digest(pg_catalog.convert_to(
+      legacy_verification_canonical, 'UTF8'
+    ), 'sha256'), 'hex'),
+    pg_catalog.encode(extensions.digest(pg_catalog.convert_to(
+      'rr-media-ai-development-proxy:' || legacy_asset_id::text, 'UTF8'
+    ), 'sha256'), 'hex'),
+    'verified', proxy_user_id
+  from public.veroxa_momo_media_intake_verifications intake
+  where intake.restaurant_id = target_restaurant_id
+    and intake.asset_id = source_asset_id
+    and intake.status = 'verified';
+
+  insert into public.veroxa_media_rights (
+    restaurant_id, asset_id, rights_status, usage_scope,
+    attestation_version, attestation_text, attestation_sha256,
+    valid_from, expires_at, confirmed_by, confirmed_at, evidence_class
+  )
+  select rights.restaurant_id, legacy_asset_id, rights.rights_status,
+    rights.usage_scope, rights.attestation_version, rights.attestation_text,
+    rights.attestation_sha256, rights.valid_from, rights.expires_at,
+    proxy_user_id, now(), 'development_proxy'
+  from public.veroxa_media_rights rights
+  where rights.restaurant_id = target_restaurant_id
+    and rights.asset_id = source_asset_id;
+
+  insert into public.veroxa_media_reviews (
+    restaurant_id, asset_id, status, quality_score, quality_notes,
+    public_use_approved, is_current, reviewed_by, reviewed_at
+  )
+  select review.restaurant_id, legacy_asset_id, review.status,
+    review.quality_score,
+    'Rollback-only development-proxy Media AI source review fixture.',
+    review.public_use_approved, review.is_current, review.reviewed_by, now()
+  from public.veroxa_media_reviews review
+  where review.restaurant_id = target_restaurant_id
+    and review.asset_id = source_asset_id
+    and review.is_current;
+
+  if (select count(*) from public.veroxa_media_rights rights
+      where rights.restaurant_id = target_restaurant_id
+        and rights.asset_id = legacy_asset_id
+        and rights.rights_status = 'confirmed'
+        and rights.evidence_class = 'development_proxy') <> 1
+    or (select count(*)
+        from public.veroxa_momo_media_intake_verifications intake
+        where intake.restaurant_id = target_restaurant_id
+          and intake.asset_id = legacy_asset_id
+          and intake.status = 'verified') <> 1
+    or exists (
+      select 1 from public.veroxa_media_restaurant_associations_v1 association
+      where association.restaurant_id = target_restaurant_id
+        and association.asset_id = legacy_asset_id
+    ) then
+    raise exception 'momo_legacy_media_ai_proxy_fixture_invalid';
+  end if;
+
+  perform set_config(
+    'veroxa.test.media_ai_asset_id', legacy_asset_id::text, true
+  );
+end
+$legacy_media_fixture$;
 
 select set_config('request.jwt.claim.sub', current_setting('veroxa.test.team_id'), true);
 select set_config('request.jwt.claim.role', 'authenticated', true);

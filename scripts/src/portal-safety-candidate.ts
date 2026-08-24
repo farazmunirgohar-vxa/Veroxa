@@ -80,7 +80,8 @@ export function isPortalSafetyCandidate(): boolean {
       `${PORTAL_SAFETY_BASE_COMMIT}...${candidate}`,
       "--",
     ]);
-    return PORTAL_SAFETY_REQUIRED_PATHS.every((path) => changed.includes(path));
+    return changed.length === PORTAL_SAFETY_REQUIRED_PATHS.length &&
+      PORTAL_SAFETY_REQUIRED_PATHS.every((path) => changed.includes(path));
   } catch {
     return false;
   }
