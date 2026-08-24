@@ -5845,6 +5845,11 @@ declare
 begin
   perform set_config('request.jwt.claim.sub', proxy_user_id::text, true);
   perform set_config('request.jwt.claim.role', 'authenticated', true);
+  update public.veroxa_momo_evidence_authorities authority
+  set evidence_class = 'development_proxy',
+      notes = 'Rollback-only legacy Media AI proxy fixture.'
+  where authority.restaurant_id = target_restaurant_id
+    and authority.user_id = proxy_user_id;
 
   insert into storage.objects (
     id, bucket_id, name, owner, metadata, version, owner_id
