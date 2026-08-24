@@ -30,6 +30,10 @@ import {
   isIntegratedReleaseSourceOnlyPostMergeRoute,
   isIntegratedReleaseCandidate,
 } from "./integrated-release-candidate";
+import {
+  assertMomoReadyV4BypassLockReconciliation,
+  isMomoReadyV4BypassLockReconciliation,
+} from "./momo-ready-v4-bypass-lock-reconciliation";
 
 const failures: string[] = [];
 const must = (condition: boolean, message: string): void => {
@@ -41,6 +45,22 @@ must(
   !/^(<<<<<<<|=======|>>>>>>>)/mu.test(raw),
   "Manifest contains merge markers.",
 );
+
+if (isMomoReadyV4BypassLockReconciliation()) {
+  try {
+    assertMomoReadyV4BypassLockReconciliation();
+  } catch (error) {
+    failures.push(error instanceof Error ? error.message : String(error));
+  }
+  if (failures.length > 0) {
+    for (const failure of failures) console.error("FAIL:", failure);
+    process.exit(1);
+  }
+  console.log(
+    "PASS: PR #214 is exactly reconciled to merged PR #213 main; the historical deployment manifest remains immutable and this source candidate makes no production action claim.",
+  );
+  process.exit(0);
+}
 
 if (isIntegratedReleaseCandidate()) {
   let sourceOnlyPostMergeRoute = false;

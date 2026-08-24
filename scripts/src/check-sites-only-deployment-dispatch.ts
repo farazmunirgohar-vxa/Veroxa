@@ -27,7 +27,16 @@ import {
   assertVer45ForwardCandidate,
   isVer45ForwardCandidate,
 } from "./ver45-forward-candidate";
-if (isIntegratedReleaseCandidate()) {
+import {
+  assertMomoReadyV4BypassLockReconciliation,
+  isMomoReadyV4BypassLockReconciliation,
+} from "./momo-ready-v4-bypass-lock-reconciliation";
+if (isMomoReadyV4BypassLockReconciliation()) {
+  assertMomoReadyV4BypassLockReconciliation();
+  console.log(
+    "PASS: PR #214 preserves the exact 265-file Sites and ten-file Edge source while making no Sites or Edge deployment claim.",
+  );
+} else if (isIntegratedReleaseCandidate()) {
   assertIntegratedReleaseCandidate();
   const route = integratedReleaseCandidateBinding().route;
   const sourceOnlyPostMergeRoute = isIntegratedReleaseSourceOnlyPostMergeRoute(
