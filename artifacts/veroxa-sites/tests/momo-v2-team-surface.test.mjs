@@ -92,11 +92,12 @@ test("Team media supports assessment-only recognition and owns saved-instruction
   assert.doesNotMatch(content, /\? legacyReviewRuns\.length|\? legacyFailedRuns\.length/);
   assert.match(content, /EXCEPTION-ONLY QUEUE/);
   assert.match(content, /READY REVIEW QUEUE/);
-  assert.match(content, /manual copy and download remain locked/);
+  assert.match(content, /Approve the exact package for scheduling or reject it with a typed reason for Veroxa\. No external action happens here\./);
   assert.match(content, /Legacy v1 history & manual recovery/);
   assert.match(content, /legacyReviewRuns\.map\(\(item\) => <ContentPackageReviewCard/);
 
-  assert.match(ready, /Unscheduled by design/);
+  assert.match(ready, /Veroxa Ready · Team decision required/);
+  assert.match(ready, /Copy and download remain unavailable until the exact current package is approved for scheduling/);
   assert.match(ready, /No schedule · no posting/);
   assert.doesNotMatch(ready, /scheduled_for|scheduledFor|ready_to_post|getMomoReadyPackageStatus/);
   assert.match(ready, /external writes disabled/);

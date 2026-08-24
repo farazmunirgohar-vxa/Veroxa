@@ -20,6 +20,7 @@ import {
   integratedReleaseCandidateBinding,
   isIntegratedReleaseSourceOnlyPostMergeRoute,
   isIntegratedReleaseCandidate,
+  isMomoOwnerReadyV3Route,
 } from "./integrated-release-candidate";
 import {
   assertVer45ForwardCandidate,
@@ -27,12 +28,15 @@ import {
 } from "./ver45-forward-candidate";
 if (isIntegratedReleaseCandidate()) {
   assertIntegratedReleaseCandidate();
+  const route = integratedReleaseCandidateBinding().route;
   const sourceOnlyPostMergeRoute = isIntegratedReleaseSourceOnlyPostMergeRoute(
-    integratedReleaseCandidateBinding().route,
+    route,
   );
   console.log(
-    sourceOnlyPostMergeRoute
-      ? "PASS: exact route-bound source topology preserves the 257-file Sites source tree without making a Sites publication, Auth-state, or proof claim."
+    isMomoOwnerReadyV3Route(route)
+      ? "PASS: exact Momo owner/Ready v3 source binds the 260-file Sites candidate and mirrored migration 64 while preserving the observed v69/63-migration live baseline and making no premature deployment claim."
+      : sourceOnlyPostMergeRoute
+        ? "PASS: exact route-bound source topology preserves the 257-file Sites source tree without making a Sites publication, Auth-state, or proof claim."
       : "PASS: integrated authority, portal, backend, nonce, and Edge-mirror source is exact; deployment is conditional on green independent review and merge, while Auth cleanup and proof remain unauthorized.",
   );
 } else if (isNonceIntegrationCandidate()) {

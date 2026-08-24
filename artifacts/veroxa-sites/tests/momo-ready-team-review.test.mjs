@@ -245,7 +245,7 @@ test("decision response parser binds exact snapshot, actor, attestation, and sta
   }), "an exact immutable discard retry must remain replayable after evidence drift");
 });
 
-test("Team Ready UI gates every export through fresh status and preserves discarded evidence", async () => {
+test("Team Ready UI gates approved-package access through fresh v3 scheduling status and preserves rejected evidence", async () => {
   const [center, data] = await Promise.all([
     readFile(new URL("../app/momo-operating-center.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/momo-data.ts", import.meta.url), "utf8"),
@@ -255,17 +255,17 @@ test("Team Ready UI gates every export through fresh status and preserves discar
     center.indexOf("function ContentPanel"),
   );
   const freshGate = card.slice(
-    card.indexOf("const runFreshManualExportAction"),
+    card.indexOf("const runFreshApprovedPackageAction"),
     card.indexOf("const decide"),
   );
-  assert.match(freshGate, /getMomoReadyReviewStatusV2/);
-  assert.match(freshGate, /momoReadyReviewAllowsManualExport\(fresh\)/);
+  assert.match(freshGate, /getMomoReadyReviewStatusV3/);
+  assert.match(freshGate, /momoReadyReviewAllowsSchedulingHandoff\(fresh\)/);
   assert.match(freshGate, /fresh\.current_review_snapshot_sha256[\s\S]*?reviewStatus\.current_review_snapshot_sha256/);
-  assert.match(card, /runFreshManualExportAction\(\(\) => \{[\s\S]*?link\.click\(\)/);
-  assert.match(card, /runFreshManualExportAction\(async \(\) => \{[\s\S]*?navigator\.clipboard\.writeText/);
-  assert.match(card, /Approve for manual export/);
-  assert.match(card, /Only manual copy and download are unlocked; external posting remains disabled/);
-  assert.match(card, /\{MOMO_READY_V2_TEAM_INSPECTION_ATTESTATION\}/);
+  assert.match(card, /runFreshApprovedPackageAction\(\(\) => \{[\s\S]*?link\.click\(\)/);
+  assert.match(card, /runFreshApprovedPackageAction\(async \(\) => \{[\s\S]*?navigator\.clipboard\.writeText/);
+  assert.match(card, /Approve for scheduled posting/);
+  assert.match(card, /No time, provider action, schedule, post, or external write was created/);
+  assert.match(card, /\{MOMO_READY_V3_SCHEDULING_ATTESTATION\}/);
   assert.match(card, /reviewConfirmedSnapshotSha256 ===[\s\S]{0,100}reviewStatus\.current_review_snapshot_sha256/);
   assert.match(card, /setReviewConfirmedSnapshotSha256\(event\.target\.checked \? reviewStatus\?\.current_review_snapshot_sha256 \?\? null : null\)/);
   assert.match(card, /packageRun\?\.prompt_version === MOMO_CONTENT_AI_PROMPT_VERSION[\s\S]{0,160}packageRun\.validator_version === MOMO_CONTENT_AI_VALIDATOR_VERSION/);
@@ -275,16 +275,17 @@ test("Team Ready UI gates every export through fresh status and preserves discar
   assert.match(card, /legacy tags are hidden; regenerate it under the current contract before approval/);
   assert.match(card, /output_payload\.internalMediaTags\.map\(\(tag\)/);
   assert.match(card, /Math\.round\(tag\.confidence \* 100\)/);
-  assert.match(card, /Discard source from future Ready/);
-  assert.match(card, /terminal for these exact image bytes across every same-byte upload and asset record for this restaurant/);
-  assert.match(card, /immutable bytes, the package, rights evidence, and audit history remain retained/);
+  assert.match(card, /Reject this Ready package/);
+  assert.match(card, /Required rejection reason for Veroxa/);
+  assert.match(card, /original remains available/);
+  assert.match(card, /Nothing is scheduled, posted, deleted, or connected/);
   assert.doesNotMatch(card, /storage\.from[\s\S]*?\.remove|\.delete\(/u);
-  assert.match(data, /\.rpc\(\s*"veroxa_decide_momo_ready_package_v2"[\s\S]{0,800}p_inspection_attestation: input\.decision === "approved_for_manual_export"[\s\S]{0,160}\? MOMO_READY_V2_TEAM_INSPECTION_ATTESTATION[\s\S]{0,80}: null/);
-  assert.match(data, /\.rpc\(\s*"veroxa_momo_ready_review_status_v2"/);
+  assert.match(data, /\.rpc\(\s*"veroxa_decide_momo_ready_package_v3"[\s\S]{0,900}p_approval_attestation: input\.decision === "approved_for_scheduling"[\s\S]{0,160}\? MOMO_READY_V3_SCHEDULING_ATTESTATION[\s\S]{0,80}: null/);
+  assert.match(data, /\.rpc\(\s*"veroxa_momo_ready_review_status_v3"/);
   assert.match(data, /p_ready_package_id: input\.readyPackageId\.toLowerCase\(\)/);
   assert.match(data, /key: "veroxaReadyPackagesV2"[^\n]*secondaryOrder: "id"[^\n]*limit: 50/);
   assert.match(data, /\.in\("ready_package_id", readyPackageIds\)[\s\S]{0,300}\.limit\(Math\.min\(readyPackageIds\.length \* 3, 150\)\)/);
   assert.match(data, /new Set\(parsed\.map\(\(item\) => item\.ready_package_id\)\)\.size !== parsed\.length/);
   assert.match(center, /const veroxaReadyPackageIds = new Set\([\s\S]{0,120}veroxaReadyPackages\.map\(\(item\) => item\.id\)/);
-  assert.match(center, /pendingReadyReviews = data\.readyReviewStatusesV2\.filter\(\(status\) =>[\s\S]{0,160}veroxaReadyPackageIds\.has\(status\.ready_package_id\)[\s\S]{0,220}momoReadyReviewCanApprove\(status\) \|\|[\s\S]{0,120}status\.terminal_decision === null[\s\S]{0,120}momoReadyReviewCanDiscard\(status\)/);
+  assert.match(center, /pendingReadyReviews = data\.readyReviewStatusesV3\.filter\(\(status\) =>[\s\S]{0,160}veroxaReadyPackageIds\.has\(status\.ready_package_id\)[\s\S]{0,220}momoReadyReviewCanApproveForScheduling\(status\) \|\|[\s\S]{0,120}momoReadyReviewCanReject\(status\)/);
 });

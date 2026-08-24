@@ -1,4 +1,56 @@
-# Current Milestone — R3 Authority Coherence and Held Acceptance
+# Current Milestone — Momo Owner Truth and Ready Decision v3
+
+<!-- MOMO_OWNER_READY_WORKFLOW_V3_20260824_BEGIN -->
+## Current verdict
+
+**RELEASE CANDIDATE — the two new Momo authority changes are implemented
+locally; exact-head gates, merge, Supabase migration 64, Sites publication, and
+production readback remain required before they are live.**
+
+The observed baseline is GitHub PR #211 merge
+`06e41af2fa5ff19dbd0f8d677853bf7fabead844`, Sites v69, Supabase 63
+migrations on an `ACTIVE_HEALTHY` Pro project, and content lifecycle Edge v16.
+The candidate does not predict its merge commit or the next Sites version.
+
+The active real-owner restaurant now reviews and confirms the complete current
+business profile in one action. The database locks the full current field set,
+requires exact subject snapshots, applies all fields or none, and rejects
+partial or stale profiles. Team cannot approve or replace this owner truth.
+
+After an owner-authorized upload, Veroxa's existing private pipeline verifies
+the image, rights, restaurant association, owner truth, factual claims, SEO,
+hashtags, alt text, and Instagram, Facebook, and Google Business variants. The
+routine Ready package currently binds and displays the verified original. A
+separate enhancement is represented only when its generated file is
+byte-verified and explicitly bound; the UI no longer overclaims enhancement.
+
+When the exact package reaches Ready, Team has two routine actions:
+
+1. approve the exact current snapshot for Veroxa's internal scheduling
+   handoff; or
+2. reject the exact package with a required typed reason retained for Veroxa's
+   next preparation.
+
+Rejection preserves the private image, package, rights, and audit evidence.
+Approval does not choose a time, connect Meta or Google, create an external
+schedule, post, publish, or authorize any external write.
+
+## Authorized release sequence
+
+1. Finalize the exact candidate allowlist and source hashes.
+2. Pass the full Sites suite, build, lint, SQL parse/mirror checks, and all
+   repository release guards.
+3. Push the exact branch to `farazmunirgohar-vxa/Veroxa`, open the PR, require
+   the repository's exact-head gates, resolve any actionable findings without
+   Copilot, and merge only the tested tree.
+4. Apply the one forward-only mirrored migration, read back ledger 64 and v3
+   grants/RLS/function behavior, then publish the exact Sites source.
+5. Verify the live domains, new Sites version, Supabase state, and all external
+   locks; record factual closeout evidence without predicting identifiers.
+
+Copilot is out of credits and must not be invoked. Codex owns this authorized
+implementation, review, release, and production-verification sequence.
+<!-- MOMO_OWNER_READY_WORKFLOW_V3_20260824_END -->
 
 This is the controlling written R3 authority. Read `CURRENT_STATE.json`, then
 the immutable `VEROXA_LIVE_STATUS_CLOSEOUT_20260823.json`. Exact current

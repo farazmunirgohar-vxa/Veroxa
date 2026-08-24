@@ -2,9 +2,15 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   classifyIntegratedReleaseMergeContext,
+  hasExactLocalCheckoutContext,
   integratedReleaseConnectorProjectionBaseCommit,
   integratedReleaseConnectorProjectionMergeCommit,
   integratedReleaseConnectorProjectionReviewHeadCommit,
+  integratedReleaseMomoOwnerReadyV3AllowedPaths,
+  integratedReleaseMomoOwnerReadyV3CanonicalMainCommit,
+  integratedReleaseMomoOwnerReadyV3HeadRef,
+  integratedReleaseMomoOwnerReadyV3LocalBaseCommit,
+  integratedReleaseMomoOwnerReadyV3PathListSha256,
   integratedReleasePostMergeGuardFixAllowedPaths,
   integratedReleasePostMergeGuardFixPathListSha256,
   isIntegratedReleaseSourceOnlyPostMergeRoute,
@@ -35,6 +41,67 @@ const expectedGuardFixPaths = [
 ] as const;
 const expectedGuardFixPathListSha256 =
   "b7e70be9cddef7400e9bdff6ad733525fa0365e65821ed44fff99477e69d13fc";
+const expectedMomoOwnerReadyV3Paths = [
+  ".github/workflows/supabase-verify.yml",
+  "AGENTS.md",
+  "artifacts/veroxa-sites/app/momo-client-data.ts",
+  "artifacts/veroxa-sites/app/momo-client-portal.tsx",
+  "artifacts/veroxa-sites/app/momo-content-ai-contract.ts",
+  "artifacts/veroxa-sites/app/momo-data.ts",
+  "artifacts/veroxa-sites/app/momo-operating-center.tsx",
+  "artifacts/veroxa-sites/app/momo-owner-truth-contract.ts",
+  "artifacts/veroxa-sites/supabase/migrations/20260824120000_momo_owner_truth_and_ready_workflow_v3.sql",
+  "artifacts/veroxa-sites/tests/momo-owner-ready-workflow-v3.test.mjs",
+  "artifacts/veroxa-sites/tests/momo-ready-team-review.test.mjs",
+  "artifacts/veroxa-sites/tests/momo-v2-team-surface.test.mjs",
+  "artifacts/veroxa-sites/tests/rendered-html.test.mjs",
+  "artifacts/veroxa-sites/tests/veroxa-acceptance-actor-rights-binding.test.mjs",
+  "artifacts/veroxa/docs/ACTIVE_DOCS_INDEX.md",
+  "artifacts/veroxa/docs/CURRENT_BUILD_STATUS.md",
+  "artifacts/veroxa/docs/CURRENT_MILESTONE.md",
+  "artifacts/veroxa/docs/CURRENT_STATE.json",
+  "artifacts/veroxa/docs/MOMO_OWNER_READY_WORKFLOW_V3_RELEASE_CANDIDATE_20260824.json",
+  "artifacts/veroxa/docs/VEROXA_CURRENT_MILESTONE.md",
+  "artifacts/veroxa/docs/VEROXA_LOCKED_OPERATING_MEMORY.md",
+  "scripts/src/check-chatgpt-sites-migration-source-truth-dispatch.ts",
+  "scripts/src/check-release-workflow-policy.ts",
+  "scripts/src/check-sites-momo-operating-contract.ts",
+  "scripts/src/check-sites-only-deployment-dispatch.ts",
+  "scripts/src/check-supabase-migration-ledger-dispatch.ts",
+  "scripts/src/generate-integrated-release-attestation.ts",
+  "scripts/src/integrated-release-candidate.ts",
+  "supabase/migrations/20260824120000_momo_owner_truth_and_ready_workflow_v3.sql",
+] as const;
+const expectedMomoOwnerReadyV3PathListSha256 =
+  "8aa961567c60281d8bc9dac3964e93aefadbe12a7c8cf1c5f7956d014373723f";
+
+const localHead = "a".repeat(40);
+const emptyLocalContext: IntegratedReleaseGithubContext = {
+  eventName: "",
+  ref: "",
+  sha: "",
+  baseRef: "",
+  headRef: "",
+};
+if (
+  !hasExactLocalCheckoutContext(emptyLocalContext, localHead) ||
+  !hasExactLocalCheckoutContext(
+    { ...emptyLocalContext, sha: localHead },
+    localHead,
+  ) ||
+  hasExactLocalCheckoutContext(
+    { ...emptyLocalContext, sha: "b".repeat(40) },
+    localHead,
+  ) ||
+  hasExactLocalCheckoutContext(
+    { ...emptyLocalContext, eventName: "push", sha: localHead },
+    localHead,
+  )
+) {
+  failures.push(
+    "Local release classification must accept only an absent or exact checkout SHA without hosted-event metadata.",
+  );
+}
 
 for (const [expectedName, path] of Object.entries(workflows)) {
   const source = readFileSync(resolve(root, path), "utf8");
@@ -299,6 +366,86 @@ expectRoute(
   null,
 );
 
+const momoReviewHead = "3".repeat(40);
+const momoMergeHead = "4".repeat(40);
+const momoMergeFacts: IntegratedReleaseMergeFacts = {
+  head: momoMergeHead,
+  parentCommits: [
+    integratedReleaseMomoOwnerReadyV3CanonicalMainCommit,
+    momoReviewHead,
+  ],
+  reviewHeadParentCommits: [integratedReleaseMomoOwnerReadyV3LocalBaseCommit],
+  headTree: "5".repeat(40),
+  reviewHeadTree: "5".repeat(40),
+};
+const momoPullRequestContext: IntegratedReleaseGithubContext = {
+  eventName: "pull_request",
+  ref: "refs/pull/212/merge",
+  sha: momoMergeHead,
+  baseRef: "main",
+  headRef: integratedReleaseMomoOwnerReadyV3HeadRef,
+};
+const momoMainContext: IntegratedReleaseGithubContext = {
+  eventName: "push",
+  ref: "refs/heads/main",
+  sha: momoMergeHead,
+  baseRef: "",
+  headRef: "",
+};
+expectRoute(
+  "Momo owner/Ready v3 hosted pull request",
+  momoMergeFacts,
+  momoPullRequestContext,
+  "momo_owner_ready_v3_pull_request_merge",
+);
+expectRoute(
+  "Momo owner/Ready v3 reviewed main push",
+  momoMergeFacts,
+  momoMainContext,
+  "momo_owner_ready_v3_main_merge",
+);
+expectRoute(
+  "Momo owner/Ready v3 reviewed main manual verification",
+  momoMergeFacts,
+  { ...momoMainContext, eventName: "workflow_dispatch" },
+  "momo_owner_ready_v3_main_merge",
+);
+for (const [label, context] of [
+  ["wrong Momo v3 PR SHA", { ...momoPullRequestContext, sha: "6".repeat(40) }],
+  ["wrong Momo v3 PR base", { ...momoPullRequestContext, baseRef: "other" }],
+  ["wrong Momo v3 PR head", { ...momoPullRequestContext, headRef: "other" }],
+] as const) {
+  expectRoute(label, momoMergeFacts, context, null);
+}
+expectRoute(
+  "wrong Momo v3 review ancestry",
+  { ...momoMergeFacts, reviewHeadParentCommits: ["6".repeat(40)] },
+  momoMainContext,
+  null,
+);
+expectRoute(
+  "divergent Momo v3 review tree",
+  { ...momoMergeFacts, reviewHeadTree: "6".repeat(40) },
+  momoMainContext,
+  null,
+);
+if (
+  !looksLikeIntegratedReleaseLineage(momoReviewHead, [
+    integratedReleaseMomoOwnerReadyV3LocalBaseCommit,
+  ]) ||
+  !isIntegratedReleaseSourceOnlyPostMergeRoute(
+    "momo_owner_ready_v3_projection",
+  ) ||
+  !isIntegratedReleaseSourceOnlyPostMergeRoute(
+    "momo_owner_ready_v3_pull_request_merge",
+  ) ||
+  !isIntegratedReleaseSourceOnlyPostMergeRoute(
+    "momo_owner_ready_v3_main_merge",
+  )
+) {
+  failures.push("Momo owner/Ready v3 lineage or source-only routing drifted.");
+}
+
 if (
   JSON.stringify(integratedReleasePostMergeGuardFixAllowedPaths) !==
     JSON.stringify(expectedGuardFixPaths) ||
@@ -346,6 +493,34 @@ if (
 ) {
   failures.push(
     "Post-merge guard repair changed-path contract is not fail-closed.",
+  );
+}
+if (
+  JSON.stringify(integratedReleaseMomoOwnerReadyV3AllowedPaths) !==
+    JSON.stringify(expectedMomoOwnerReadyV3Paths) ||
+  integratedReleaseMomoOwnerReadyV3PathListSha256 !==
+    expectedMomoOwnerReadyV3PathListSha256 ||
+  !matchesExactChangedPathContract(
+    expectedMomoOwnerReadyV3Paths,
+    [],
+    expectedMomoOwnerReadyV3Paths,
+    expectedMomoOwnerReadyV3PathListSha256,
+  ) ||
+  matchesExactChangedPathContract(
+    [...expectedMomoOwnerReadyV3Paths, "unexpected-path"],
+    [],
+    expectedMomoOwnerReadyV3Paths,
+    expectedMomoOwnerReadyV3PathListSha256,
+  ) ||
+  matchesExactChangedPathContract(
+    expectedMomoOwnerReadyV3Paths.slice(1),
+    [],
+    expectedMomoOwnerReadyV3Paths,
+    expectedMomoOwnerReadyV3PathListSha256,
+  )
+) {
+  failures.push(
+    "Momo owner/Ready v3 exact changed-path contract is not fail-closed.",
   );
 }
 

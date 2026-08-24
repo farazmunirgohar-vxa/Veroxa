@@ -78,6 +78,8 @@ jobs:
           rights_binding_version="20260823090000"
           nonce_lease_migration="20260823110000_acceptance_auth_proof_nonce_lease_v1.sql"
           nonce_lease_version="20260823110000"
+          owner_ready_migration="20260824120000_momo_owner_truth_and_ready_workflow_v3.sql"
+          owner_ready_version="20260824120000"
           test "$candidate_migration_count" -gt 1
           test "$(printf '%s\n' "$expected_versions" | uniq | wc -l)" \
             -eq "$candidate_migration_count"
@@ -87,18 +89,21 @@ jobs:
           test -f "supabase/migrations/$auth_preflight_migration"
           test -f "supabase/migrations/$rights_binding_migration"
           test -f "supabase/migrations/$nonce_lease_migration"
-          test "$(printf '%s\n' "$expected_versions" | tail -n 1)" = "$nonce_lease_version"
+          test -f "supabase/migrations/$owner_ready_migration"
+          test "$(printf '%s\n' "$expected_versions" | tail -n 1)" = "$owner_ready_version"
           test "$(printf '%s\n' "$expected_versions" | tail -n 2 | head -n 1)" \
-            = "$rights_binding_version"
+            = "$nonce_lease_version"
           test "$(printf '%s\n' "$expected_versions" | tail -n 3 | head -n 1)" \
-            = "$auth_preflight_version"
+            = "$rights_binding_version"
           test "$(printf '%s\n' "$expected_versions" | tail -n 4 | head -n 1)" \
-            = "$acceptance_version"
+            = "$auth_preflight_version"
           test "$(printf '%s\n' "$expected_versions" | tail -n 5 | head -n 1)" \
-            = "$preflight_version"
+            = "$acceptance_version"
           test "$(printf '%s\n' "$expected_versions" | tail -n 6 | head -n 1)" \
-            = "$repair_version"
+            = "$preflight_version"
           test "$(printf '%s\n' "$expected_versions" | tail -n 7 | head -n 1)" \
+            = "$repair_version"
+          test "$(printf '%s\n' "$expected_versions" | tail -n 8 | head -n 1)" \
             = "$predecessor_version"
           pre_repair_expected_versions="$(
             printf '%s\n' "$expected_versions" \
@@ -107,15 +112,17 @@ jobs:
               | sed "/^${acceptance_version}\$/d" \
               | sed "/^${auth_preflight_version}\$/d" \
               | sed "/^${rights_binding_version}\$/d" \
-              | sed "/^${nonce_lease_version}\$/d"
+              | sed "/^${nonce_lease_version}\$/d" \
+              | sed "/^${owner_ready_version}\$/d"
           )"
           canonical_expected_versions="$(
             printf '%s\n' "$expected_versions" \
               | sed "/^${auth_preflight_version}\$/d" \
               | sed "/^${rights_binding_version}\$/d" \
-              | sed "/^${nonce_lease_version}\$/d"
+              | sed "/^${nonce_lease_version}\$/d" \
+              | sed "/^${owner_ready_version}\$/d"
           )"
-          canonical_migration_count="$((candidate_migration_count - 3))"
+          canonical_migration_count="$((candidate_migration_count - 4))"
           test "$canonical_migration_count" -eq 60
           pending_migration_count="$((candidate_migration_count - 1))"
           pending_dir="$(mktemp -d)"
@@ -254,6 +261,7 @@ jobs:
           mv "supabase/migrations/$auth_preflight_migration" "$pending_dir/"
           mv "supabase/migrations/$rights_binding_migration" "$pending_dir/"
           mv "supabase/migrations/$nonce_lease_migration" "$pending_dir/"
+          mv "supabase/migrations/$owner_ready_migration" "$pending_dir/"
 
           # Applying the predecessor chain is allowed only in this
           # disposable local database. Production must stage 20260808001210,
@@ -360,10 +368,11 @@ jobs:
           mv "supabase/migrations/$auth_preflight_migration" "$pending_dir/"
           mv "supabase/migrations/$rights_binding_migration" "$pending_dir/"
           mv "supabase/migrations/$nonce_lease_migration" "$pending_dir/"
+          mv "supabase/migrations/$owner_ready_migration" "$pending_dir/"
 
-          # First converge the disposable database to the exact canonical
-          # production-60 ledger. Migrations 61-63 are then exercised as one
-          # ordered release packet over a production-shaped dirty Auth fixture.
+          # First converge the disposable database to the historical
+          # production-60 checkpoint used by the dirty-Auth fixture. Migrations
+          # 61-64 are then exercised as one exact ordered forward chain.
           supabase migration up --local --debug
 
           canonical_actual_versions="$(
@@ -486,8 +495,9 @@ jobs:
           rm "$migration_checksums"
           git diff --exit-code -- supabase/migrations
 
-          # Apply exactly 61 -> 62 -> 63. Dirty Auth is a runtime precondition
-          # that must make proof admission fail closed, never a DDL bypass.
+          # Apply exactly 61 -> 62 -> 63 -> 64. Dirty Auth is a runtime
+          # precondition that must make proof admission fail closed, never a
+          # DDL bypass; migration 64 adds only owner/Ready workflow authority.
           supabase migration up --local --debug
 
           actual_versions="$(
@@ -767,7 +777,8 @@ jobs:
 
             foreach private_table in array array[
               'acceptance_auth_proof_nonce_ledger_v1',
-              'acceptance_auth_proof_active_lease_v1'
+              'acceptance_auth_proof_active_lease_v1',
+              'momo_ready_workflow_decisions_v3'
             ] loop
               if not exists (
                 select 1
@@ -792,6 +803,42 @@ jobs:
                   private_table;
               end if;
             end loop;
+
+            if not pg_catalog.has_function_privilege(
+              'authenticated',
+              'public.veroxa_owner_confirm_all_truth_v2(uuid,jsonb)',
+              'execute'
+            ) or not pg_catalog.has_function_privilege(
+              'authenticated',
+              'public.veroxa_momo_ready_review_status_v3(uuid,uuid)',
+              'execute'
+            ) or not pg_catalog.has_function_privilege(
+              'authenticated',
+              'public.veroxa_decide_momo_ready_package_v3(uuid,text,text,text,text)',
+              'execute'
+            ) or pg_catalog.has_function_privilege(
+              'anon',
+              'public.veroxa_owner_confirm_all_truth_v2(uuid,jsonb)',
+              'execute'
+            ) or pg_catalog.has_function_privilege(
+              'anon',
+              'public.veroxa_momo_ready_review_status_v3(uuid,uuid)',
+              'execute'
+            ) or pg_catalog.has_function_privilege(
+              'anon',
+              'public.veroxa_decide_momo_ready_package_v3(uuid,text,text,text,text)',
+              'execute'
+            ) or pg_catalog.has_function_privilege(
+              'authenticated',
+              'public.veroxa_decide_momo_ready_package_v2(uuid,text,text,text,text)',
+              'execute'
+            ) or pg_catalog.has_function_privilege(
+              'authenticated',
+              'public.veroxa_record_momo_ready_disposition_v1(uuid,uuid,text,text,text,text,jsonb)',
+              'execute'
+            ) then
+              raise exception 'ci_momo_owner_ready_v3_rpc_grants_invalid';
+            end if;
 
             foreach function_signature in array array[
               'public.veroxa_acceptance_auth_proof_claim_v1(uuid)',
@@ -821,6 +868,10 @@ jobs:
                or exists (
                  select 1
                  from veroxa_private.acceptance_auth_proof_active_lease_v1
+               )
+               or exists (
+                 select 1
+                 from veroxa_private.momo_ready_workflow_decisions_v3
                )
                or not exists (
                  select 1

@@ -59,6 +59,8 @@ export const MOMO_READY_V2_TEAM_INSPECTION_ATTESTATION_VERSION =
   "momo-ready-team-inspection-2026-08-08-v1" as const;
 export const MOMO_READY_V2_TEAM_INSPECTION_ATTESTATION_SHA256 =
   "0b63edc9a23252c32fbddd866a42f475cefef7ddc0a54badc58465fd080b30e0" as const;
+export const MOMO_READY_V3_SCHEDULING_ATTESTATION =
+  "Team Faraz inspected the exact Veroxa Ready image and its Instagram, Facebook, and Google Business package. This approves the exact package for Veroxa's internal scheduling handoff only; it does not choose a time, connect a provider, schedule, publish, or authorize any external write." as const;
 
 export const MOMO_CONTENT_AI_MIN_INTERNAL_TAG_CONFIDENCE = 0.7 as const;
 

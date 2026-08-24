@@ -22,16 +22,22 @@ import { MomoTeamPreconnectionCenter } from "./momo-team-preconnection-center";
 import { momoMediaReviewCanSave, momoMediaReviewSaveBlockers } from "./momo-media-guidance";
 import { buildMomoTeamSummary } from "./momo-team-summary";
 import {
+  confirmAllMomoOwnerTruth,
+  loadMomoOwnerTruthSubjectSnapshots,
   uploadMomoClientMedia,
   uploadMomoTeamPrivateMedia,
 } from "./momo-client-data";
+import {
+  MOMO_OWNER_TRUTH_FIELD_INPUTS,
+  momoOwnerTruthStoredValue,
+} from "./momo-owner-truth-contract";
 import type {
   VeroxaPrivateMediaAssessment,
 } from "./veroxa-private-media-assessment";
 import {
   MOMO_CONTENT_AI_PROMPT_VERSION,
   MOMO_CONTENT_AI_VALIDATOR_VERSION,
-  MOMO_READY_V2_TEAM_INSPECTION_ATTESTATION,
+  MOMO_READY_V3_SCHEDULING_ATTESTATION,
 } from "./momo-content-ai-contract";
 import {
   addMomoMediaTag,
@@ -44,20 +50,20 @@ import {
   createMomoTeamRequest,
   createMomoClientRequestWork,
   createMomoWorkItem,
-  decideMomoReadyPackageV2,
+  decideMomoReadyPackageV3,
   decideMomoApproval,
   emptyMomoWorkspaceData,
   getMomoMediaPreviewUrl,
-  getMomoReadyReviewStatusV2,
+  getMomoReadyReviewStatusV3,
   getMomoReadyPackageStatus,
   getMomoVerifiedMediaPreviewObjectUrl,
   generateMomoContentPackage,
   loadMomoWorkspaceData,
   loadMomoClientRequests,
   loadMomoRequestThread,
-  momoReadyReviewAllowsManualExport,
-  momoReadyReviewCanApprove,
-  momoReadyReviewCanDiscard,
+  momoReadyReviewAllowsSchedulingHandoff,
+  momoReadyReviewCanApproveForScheduling,
+  momoReadyReviewCanReject,
   newMomoRequestIdempotencyKey,
   requestMomoApproval,
   requestMomoContentPackageRevision,
@@ -84,7 +90,7 @@ import {
   type MomoConfirmation,
   type MomoContentAiRun,
   type MomoReadyPackage,
-  type MomoReadyReviewStatusV2,
+  type MomoReadyReviewStatusV3,
   type MomoMediaAsset,
   type MomoClientRequest,
   type MomoRequestReasonCategory,
@@ -257,8 +263,12 @@ const MOMO_ACTION_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   content_package_no_longer_ready: "This plan is no longer Ready because current rights, media, timing, or another release gate changed. Open Media to rebuild it from current evidence.",
   ready_review_input_invalid: "This Ready review no longer matches the exact package. Refresh before deciding.",
   ready_review_discard_reason_required: "Add a clear discard reason between 4 and 500 characters.",
+  ready_review_rejection_reason_required: "Add a clear rejection reason between 4 and 1,000 characters so Veroxa can use it as preparation feedback.",
   ready_review_decision_failed: "The Ready decision was not accepted against the current evidence. Nothing was exported or deleted; refresh before retrying.",
-  ready_review_replay_blocked: "The exact earlier decision was recovered, but its evidence is no longer current. Manual export remains blocked; review the refreshed package.",
+  ready_review_replay_blocked: "The exact earlier decision was recovered, but its evidence is no longer current. Scheduling approval remains blocked; review the refreshed package.",
+  owner_truth_snapshots_unavailable: "The exact restaurant profile version could not be verified. Refresh before confirming; no details were changed.",
+  owner_truth_confirmation_invalid: "Review every restaurant detail before confirming the complete profile.",
+  owner_truth_confirmation_failed: "The complete restaurant confirmation did not apply. Refresh the current profile and try again; partial confirmation was rolled back.",
   revision_note_required: "Add a clear revision note of at least 10 characters.",
   team_prefill_required: "Team Faraz must create the review field before the owner can submit a correction.",
   owner_confirmation_locked: "This owner-confirmed fact is locked. Request a new owner correction instead of overwriting it.",
@@ -288,8 +298,10 @@ const externalEvidenceWorkTypes = new Set([
 ]);
 
 function StatusBadge({ status }: { status: string }) {
-  const visibleStatus = status === "approved_for_manual_export"
-    ? "Approved for manual export"
+  const visibleStatus = status === "approved_for_scheduling"
+    ? "Approved for scheduling"
+    : status === "approved_for_manual_export"
+    ? "Legacy manual-export approval"
     : labelStatus(status);
   return <span className={`momo-status ${status.toLowerCase().replaceAll("_", "-")}`}>{visibleStatus}</span>;
 }
@@ -306,7 +318,7 @@ function SafetyBoundary({ role }: { role: VeroxaRole }) {
   if (role === "team") return null;
   return <section className="momo-boundary">
     <strong>Owner-confirmation workspace</strong>
-    <span>Your confirmation is stored as a pending proposal for Team review. It does not change public restaurant truth or give Veroxa permission to publish automatically.</span>
+    <span>Restaurant details confirmed in Profile apply directly as the restaurant owner’s current truth. Other scoped requests may still require review, and no confirmation gives Veroxa permission to publish automatically.</span>
     <em>Protected workspace</em>
   </section>;
 }
@@ -900,26 +912,7 @@ function Module({ title, detail, status, action, onClick }: { title: string; det
   return <article className="momo-module"><div><h2>{title}</h2><StatusBadge status={status} /></div><p>{detail}</p><button onClick={onClick}>{action} <span aria-hidden="true">→</span></button></article>;
 }
 
-const truthDefinitions = [
-  ["identity.display_name", "identity", "Restaurant name", "text"],
-  ["identity.legal_name", "identity", "Legal business name", "text"],
-  ["identity.cuisine", "identity", "Cuisine and specialties", "textarea"],
-  ["address.primary", "address", "Street address", "text"],
-  ["phone.primary", "phone", "Public phone", "tel"],
-  ["hours.regular", "hours", "Regular business hours", "textarea"],
-  ["hours.special", "hours", "Special or holiday hours", "textarea"],
-  ["menu.primary", "menu", "Menu URL or description", "textarea"],
-  ["services.active", "services", "Active services (comma separated)", "textarea"],
-  ["services.delivery", "services", "Delivery services", "textarea"],
-  ["services.catering", "services", "Catering services", "textarea"],
-  ["claims.dietary", "claims", "Dietary claims", "textarea"],
-  ["claims.halal", "claims", "Halal claim", "halal_select"],
-  ["brand.voice", "brand", "Brand voice", "textarea"],
-  ["brand.positioning", "brand", "Brand positioning", "textarea"],
-  ["goals.primary", "goals", "Primary restaurant goals", "textarea"],
-  ["goals.audience", "goals", "Priority audience", "textarea"],
-  ["goals.customer_action", "goals", "Desired customer action", "textarea"],
-] as const;
+const truthDefinitions = MOMO_OWNER_TRUTH_FIELD_INPUTS;
 
 const momoRequestReasonLabels: Record<MomoRequestReasonCategory, string> = {
   factual_error: "Factual error",
@@ -1156,30 +1149,132 @@ function PresenceProfileCard({ profile, data, role, restaurantId, busy, run }: P
   </details>;
 }
 
-function RestaurantTruthForm({ data, role, restaurantName, restaurantId, busy, run }: PanelProps) {
+function RestaurantTruthForm({ data, role, restaurantName, restaurantId, busy, run, onNavigate }: PanelProps) {
   const current = useMemo(() => Object.fromEntries(data.truth.filter((item) => item.is_current).map((item) => [item.field_key, valueText(item.value_json)])), [data.truth]);
-  const [values, setValues] = useState<Record<string, string>>(current);
+  const currentTruthSignature = useMemo(() => data.truth
+    .filter((item) => item.is_current)
+    .map((item) => item.id)
+    .sort()
+    .join(":"), [data.truth]);
+  const [draft, setDraft] = useState<{
+    signature: string;
+    values: Record<string, string>;
+  }>({ signature: currentTruthSignature, values: current });
+  const values = draft.signature === currentTruthSignature
+    ? draft.values
+    : current;
+  const setValues = (
+    update: (currentValues: Record<string, string>) => Record<string, string>,
+  ) => setDraft((existing) => ({
+    signature: currentTruthSignature,
+    values: update(
+      existing.signature === currentTruthSignature
+        ? existing.values
+        : current,
+    ),
+  }));
+  const [ownerSnapshotLoad, setOwnerSnapshotLoad] = useState<{
+    signature: string;
+    state: "ready" | "error";
+    snapshots: Record<string, string>;
+  }>({ signature: "", state: "error", snapshots: {} });
+  const ownerSnapshots = ownerSnapshotLoad.signature === currentTruthSignature
+    ? ownerSnapshotLoad.snapshots
+    : {};
+  const ownerSnapshotState = role === "client"
+    ? ownerSnapshotLoad.signature === currentTruthSignature
+      ? ownerSnapshotLoad.state
+      : "loading"
+    : "idle";
   const changedFields = useMemo(() => truthDefinitions.filter(([key]) =>
     (values[key] || "").trim() && (values[key] || "").trim() !== (current[key] || "").trim()
   ), [current, values]);
 
-  const storedValue = (key: string, raw: string) => key === "claims.halal"
-    ? [raw.trim().toLowerCase()]
-    : key.startsWith("services.") || key.startsWith("goals.") || key.startsWith("claims.")
-    ? raw.split(",").map((item) => item.trim()).filter(Boolean)
-    : { text: raw.trim() };
+  useEffect(() => {
+    if (role !== "client") return;
+    let active = true;
+    void loadMomoOwnerTruthSubjectSnapshots(restaurantId)
+      .then((snapshots) => {
+        if (!active) return;
+        setOwnerSnapshotLoad({
+          signature: currentTruthSignature,
+          state: "ready",
+          snapshots: Object.fromEntries(snapshots.map((item) => [
+            item.truthFieldId, item.subjectSnapshotSha256,
+          ])),
+        });
+      })
+      .catch(() => {
+        if (!active) return;
+        setOwnerSnapshotLoad({
+          signature: currentTruthSignature,
+          state: "error",
+          snapshots: {},
+        });
+      });
+    return () => { active = false; };
+  }, [currentTruthSignature, restaurantId, role]);
+
+  const storedValue = momoOwnerTruthStoredValue;
 
   if (role === "client") {
+    const currentFields = data.truth
+      .filter((item) => item.is_current && item.status !== "superseded")
+      .sort((left, right) => left.section.localeCompare(right.section)
+        || left.field_key.localeCompare(right.field_key)
+        || left.id.localeCompare(right.id));
+    const clientChangedCount = currentFields.filter((field) =>
+      (values[field.field_key] || "").trim() !==
+        (current[field.field_key] || "").trim()
+    ).length;
+    const profileComplete = currentFields.length > 0
+      && currentFields.every((field) => Boolean(ownerSnapshots[field.id]))
+      && currentFields.every((field) =>
+        Boolean((values[field.field_key] || "").trim())
+      );
+    const confirmCompleteProfile = async () => {
+      if (!profileComplete) throw new Error("owner_truth_confirmation_invalid");
+      await confirmAllMomoOwnerTruth({
+        restaurantId,
+        items: currentFields.map((field) => {
+          const raw = values[field.field_key].trim();
+          const corrected = raw !==
+            (current[field.field_key] || "").trim();
+          return {
+            truthFieldId: field.id,
+            subjectSnapshotSha256: ownerSnapshots[field.id],
+            decision: corrected ? "correct" as const : "confirm" as const,
+            proposedValue: corrected
+              ? storedValue(field.field_key, raw)
+              : null,
+            notes: corrected
+              ? `${restaurantName} corrected ${field.field_key} while confirming the complete restaurant profile.`
+              : null,
+          };
+        }),
+      });
+    };
     return <section className="momo-panel momo-form">
-      <div className="momo-panel-heading"><div><p className="eyebrow">OWNER CONFIRMATION</p><h2>Restaurant profile</h2></div><StatusBadge status="owner_confirmation" /></div>
-      <p className="momo-form-note">Confirm each accurate Team prefill, submit a correction, reject it, or ask for help. Every decision is queued for Team review; nothing is published automatically.</p>
-      <div className="momo-record-list">{truthDefinitions.map(([key,, label, type]) => {
-        const existing = data.truth.find((item) => item.field_key === key && item.is_current);
-        const pending = data.confirmations.some((item) => item.subject_type === "truth_field" && item.subject_id === existing?.id && ["pending", "in_review"].includes(item.status));
-        const raw = values[key] || "";
-        const hasPrefill = Boolean(existing && valueText(existing.value_json));
-        return <article key={key}><div><strong>{label}</strong>{type === "textarea" ? <textarea value={raw} onChange={(event) => setValues((previous) => ({ ...previous, [key]: event.target.value }))} rows={2} /> : type === "halal_select" ? <select value={raw} onChange={(event) => setValues((previous) => ({ ...previous, [key]: event.target.value }))}><option value="">Select owner-confirmable status</option><option value="yes">Yes</option><option value="no">No</option></select> : <input type={type} value={raw} onChange={(event) => setValues((previous) => ({ ...previous, [key]: event.target.value }))} />}<small>{existing ? `Current state: ${labelStatus(existing.status)}` : "Awaiting Team prefill"}</small></div><StatusBadge status={pending ? "pending" : existing?.status || "not_started"} />{existing && <div className="momo-decision"><button type="button" disabled={busy || pending || !hasPrefill} onClick={() => void run(() => submitMomoConfirmation({ restaurantId, subjectType: "truth_field", subjectId: existing.id, confirmationKind: "business_truth", decision: "confirm", proposedValue: existing.value_json }), `${label} confirmation queued for Team review.`)}>Confirm as shown</button><button type="button" disabled={busy || pending || !raw.trim() || raw.trim() === (current[key] || "").trim()} onClick={() => void run(() => submitMomoConfirmation({ restaurantId, subjectType: "truth_field", subjectId: existing.id, confirmationKind: "business_truth", decision: "correct", proposedValue: storedValue(key, raw) }), `${label} correction queued for Team review.`)}>Submit correction</button><button type="button" disabled={busy || pending} onClick={() => void run(() => submitMomoConfirmation({ restaurantId, subjectType: "truth_field", subjectId: existing.id, confirmationKind: "business_truth", decision: "needs_help", notes: `Owner requested help with ${label}.` }), `${label} marked as needing help.`)}>Need help</button><button type="button" disabled={busy || pending || !hasPrefill} onClick={() => void run(() => submitMomoConfirmation({ restaurantId, subjectType: "truth_field", subjectId: existing.id, confirmationKind: "business_truth", decision: "reject", notes: `Owner rejected the current ${label} prefill.` }), `${label} rejection queued for Team review.`)}>Reject</button></div>}</article>;
+      <div className="momo-panel-heading"><div><p className="eyebrow">RESTAURANT CONFIRMATION</p><h2>Confirm the complete restaurant profile</h2></div><StatusBadge status="restaurant_owned" /></div>
+      <p className="momo-form-note">Review every detail below, correct anything that is wrong, then confirm the complete profile once. This is {restaurantName}’s decision: it applies directly as owner-confirmed business truth and is not sent to Team Faraz for approval.</p>
+      <div className="momo-record-list">{currentFields.map((existing) => {
+        const definition = truthDefinitions.find(([key]) =>
+          key === existing.field_key
+        );
+        const label = definition?.[2] || labelStatus(existing.field_key);
+        const type = definition?.[3] || "textarea";
+        const raw = values[existing.field_key] || "";
+        const changed = raw.trim() !==
+          (current[existing.field_key] || "").trim();
+        const update = (value: string) => setValues((previous) => ({
+          ...previous,
+          [existing.field_key]: value,
+        }));
+        return <article key={existing.id}><div><strong>{label}</strong>{type === "textarea" ? <textarea value={raw} required onChange={(event) => update(event.target.value)} rows={2} /> : type === "halal_select" ? <select value={raw} required onChange={(event) => update(event.target.value)}><option value="">Select the restaurant’s status</option><option value="yes">Yes</option><option value="no">No</option></select> : <input type={type} value={raw} required onChange={(event) => update(event.target.value)} />}<small>{changed ? "Your correction will replace the current value." : `Current state: ${labelStatus(existing.status)}`}</small></div><StatusBadge status={changed ? "restaurant_correction" : existing.status} /></article>;
       })}</div>
+      {ownerSnapshotState === "error" && <p className="momo-warning" role="alert">The exact profile version could not be verified. Refresh before confirming; no details were changed.</p>}
+      <div className="momo-review-save-status" aria-live="polite"><strong>{clientChangedCount > 0 ? `${clientChangedCount} restaurant correction${clientChangedCount === 1 ? "" : "s"}` : "All shown values are unchanged"}</strong><span>The database applies all current fields together or none at all. Team Faraz cannot approve, replace, or partially apply this restaurant decision.</span></div>
+      <div className="momo-decision"><button type="button" className="primary-button" disabled={busy || ownerSnapshotState !== "ready" || !profileComplete} onClick={() => void run(confirmCompleteProfile, `All ${currentFields.length} restaurant details were confirmed directly by ${restaurantName}.`)}>{busy ? "Confirming complete profile…" : "Confirm all restaurant details"}</button><button type="button" className="secondary-button" disabled={busy} onClick={() => onNavigate?.("requests")}>Ask Veroxa for help</button></div>
     </section>;
   }
 
@@ -1589,7 +1684,7 @@ function MediaAssetCard({ asset, data, role, restaurantName, restaurantId, busy,
     <div className="momo-media-heading"><span><strong>{asset.display_name || asset.original_file_name || asset.storage_path.split("/").at(-1) || "Private media"}</strong><small>{Math.max(1, Math.round(asset.file_size / 1024))} KB · {formatDate(asset.created_at)}</small></span><StatusBadge status={pipeline.state} /></div>
     {intakeInstruction && <p className="momo-form-note"><strong>{restaurantName} upload instruction:</strong> {labelStatus(intakeInstruction)} · technical recovery belongs to Team Faraz.</p>}
     {pipeline.blockers[0] && <p className="momo-form-note">{pipeline.blockers[0]}</p>}
-    {identityLink && <div className="momo-callout"><strong>{pipeline.state === "veroxa_ready" ? "Veroxa Ready without Team review" : pipeline.state === "preparing_content" ? "Automatic preparation is active" : "Exact-byte identity verified"}</strong><p>{identityLink.link_kind === "exact_duplicate" ? "This upload keeps its own immutable permission record while sharing an exact-byte processing identity with the canonical original." : "This is the canonical exact-byte identity. Every linked upload keeps its own immutable permission record."} {automaticContentRun && automaticProcessingLink ? `Processing uses verified upload ${automaticProcessingLink.asset_id.slice(0, 8)}… and only that upload’s rights evidence.` : "A processing source has not been selected yet."} Nothing is scheduled, posted, or externally connected.</p></div>}
+    {identityLink && <div className="momo-callout"><strong>{pipeline.state === "veroxa_ready" ? "Veroxa Ready for Team decision" : pipeline.state === "preparing_content" ? "Automatic preparation is active" : "Exact-byte identity verified"}</strong><p>{identityLink.link_kind === "exact_duplicate" ? "This upload keeps its own immutable permission record while sharing an exact-byte processing identity with the canonical original." : "This is the canonical exact-byte identity. Every linked upload keeps its own immutable permission record."} {automaticContentRun && automaticProcessingLink ? `Processing uses verified upload ${automaticProcessingLink.asset_id.slice(0, 8)}… and only that upload’s rights evidence.` : "A processing source has not been selected yet."} Nothing is scheduled, posted, or externally connected.</p></div>}
     {role === "team" && intakeInstruction && <button className="momo-preview-button" disabled={busy} onClick={() => void run(() => applyMomoMediaUploadInstruction({ restaurantId, assetId: asset.id }), `Saved upload instruction applied from immutable ${restaurantName} evidence. Nothing was posted or connected.`)}>{busy ? "Applying…" : "Apply saved upload instruction"}</button>}
     {role === "team" && !intake && <button className="momo-preview-button" disabled={busy} onClick={() => void run(() => retryMomoMediaVerification({ restaurantId, assetId: asset.id, storagePath: asset.storage_path }), "Server byte verification completed. This image can now continue through Team-owned assessment and instruction processing.")}>{busy ? "Verifying…" : "Retry secure verification"}</button>}
     {asset.storage_path && <button className="momo-preview-button" disabled={previewBusy} onClick={() => {
@@ -1855,7 +1950,7 @@ function VeroxaReadyPackageCard({
   readyPackage: MomoWorkspaceData["veroxaReadyPackagesV2"][number];
   variants: MomoWorkspaceData["veroxaReadyVariantsV2"];
   packageRun: MomoContentAiRun | undefined;
-  reviewStatus: MomoReadyReviewStatusV2 | undefined;
+  reviewStatus: MomoReadyReviewStatusV3 | undefined;
   role: VeroxaRole;
   busy: boolean;
   run: PanelProps["run"];
@@ -1867,7 +1962,7 @@ function VeroxaReadyPackageCard({
   const [mediaRendered, setMediaRendered] = useState(false);
   const [reviewConfirmedSnapshotSha256, setReviewConfirmedSnapshotSha256] =
     useState<string | null>(null);
-  const [discardReason, setDiscardReason] = useState("");
+  const [rejectionReason, setRejectionReason] = useState("");
   const [copyState, setCopyState] = useState("");
   const [exportBusy, setExportBusy] = useState(false);
   const [exportError, setExportError] = useState("");
@@ -1877,70 +1972,72 @@ function VeroxaReadyPackageCard({
   const reviewConfirmed = Boolean(reviewStatus &&
     reviewConfirmedSnapshotSha256 ===
       reviewStatus.current_review_snapshot_sha256);
-  const manualExportAllowed = role === "team" &&
-    momoReadyReviewAllowsManualExport(reviewStatus);
-  const canApprove = role === "team" && momoReadyReviewCanApprove(reviewStatus);
-  const canDiscard = role === "team" && momoReadyReviewCanDiscard(reviewStatus);
+  const schedulingApproved = role === "team" &&
+    momoReadyReviewAllowsSchedulingHandoff(reviewStatus);
+  const canApprove = role === "team" &&
+    momoReadyReviewCanApproveForScheduling(reviewStatus);
+  const canReject = role === "team" && momoReadyReviewCanReject(reviewStatus);
   const usesCurrentRecognitionContract =
     packageRun?.prompt_version === MOMO_CONTENT_AI_PROMPT_VERSION &&
     packageRun.validator_version === MOMO_CONTENT_AI_VALIDATOR_VERSION;
   const reviewState = reviewStatus?.review_state ?? "blocked";
   const reviewBlockers = reviewStatus?.blocker_codes ?? ["review_status_unavailable"];
-  const runFreshManualExportAction = async (
+  const runFreshApprovedPackageAction = async (
     action: () => Promise<void> | void,
   ) => {
     if (exportBusy || !reviewStatus) return;
     setExportBusy(true);
     setExportError("");
     try {
-      const fresh = await getMomoReadyReviewStatusV2({
+      const fresh = await getMomoReadyReviewStatusV3({
         restaurantId: readyPackage.restaurant_id,
         readyPackageId: readyPackage.id,
       });
-      if (!momoReadyReviewAllowsManualExport(fresh) ||
+      if (!momoReadyReviewAllowsSchedulingHandoff(fresh) ||
         fresh.current_review_snapshot_sha256 !==
           reviewStatus.current_review_snapshot_sha256) {
-        setExportError("The exact current approval changed or is no longer valid. Copy and download remain blocked.");
+        setExportError("The exact scheduling approval changed or is no longer current. Copy and download remain blocked.");
         await reloadWorkspace();
         return;
       }
       await action();
     } catch {
-      setExportError("Current Team approval could not be verified. Copy and download remain blocked.");
+      setExportError("The current scheduling approval could not be verified. Copy and download remain blocked.");
       await reloadWorkspace().catch(() => undefined);
     } finally {
       setExportBusy(false);
     }
   };
   const decide = (
-    decision: "approved_for_manual_export" | "discarded",
+    decision: "approved_for_scheduling" | "rejected",
   ) => run(async () => {
-    const decisionAllowed = decision === "approved_for_manual_export"
-      ? momoReadyReviewCanApprove(reviewStatus) && reviewConfirmed
-      : momoReadyReviewCanDiscard(reviewStatus);
+    const decisionAllowed = decision === "approved_for_scheduling"
+      ? momoReadyReviewCanApproveForScheduling(reviewStatus) && reviewConfirmed
+      : momoReadyReviewCanReject(reviewStatus);
     if (!reviewStatus || !decisionAllowed) {
       throw new Error("ready_review_input_invalid");
     }
-    const result = await decideMomoReadyPackageV2({
+    const result = await decideMomoReadyPackageV3({
       readyPackageId: readyPackage.id,
       decision,
       expectedReviewSnapshotSha256: reviewStatus.current_review_snapshot_sha256,
-      reason: decision === "discarded" ? discardReason : null,
+      reason: decision === "rejected" ? rejectionReason : null,
     });
     if (result.review_state === "blocked") {
       await reloadWorkspace();
       throw new Error("ready_review_replay_blocked");
     }
-  }, decision === "approved_for_manual_export"
-    ? "Exact current package approved for manual export. Only manual copy and download are unlocked; external posting remains disabled."
-    : "Exact source media discarded from future content and Veroxa Ready. All same-byte duplicates for this restaurant are excluded; immutable bytes and evidence remain retained.");
+  }, decision === "approved_for_scheduling"
+    ? "Exact current package approved for Veroxa’s internal scheduling handoff. No time, provider action, schedule, post, or external write was created."
+    : "Exact Ready package rejected. The typed reason was retained for Veroxa’s future preparation; the original image and evidence remain private and available for a new package.");
   return <article className="momo-content-card">
     <div className="momo-panel-heading"><div><strong>{readyPackage.output_payload.direction.pillar}</strong><small>{readyPackage.output_payload.direction.angle}</small></div><StatusBadge status={reviewState} /></div>
-    <div className="momo-callout"><strong>Unscheduled by design</strong><p>This immutable package has verified media, claims, captions, SEO phrases, hashtags, and alt text. It has no posting time, provider connection, or external write. Manual copy and download stay locked until Team approves this exact current review snapshot.</p></div>
-    {reviewState === "awaiting_team_review" && <div className="momo-callout"><strong>Team review required</strong><p>Open and inspect the exact image, visual assessment, tags, and public copy. Approval unlocks only manual copy and download; it never schedules or posts.</p></div>}
-    {manualExportAllowed && <div className="momo-callout"><strong>Approved for manual export</strong><p>This exact current snapshot may be copied or downloaded manually. Scheduling, provider posting, and every external write remain disabled.</p></div>}
-    {reviewState === "discarded" && <div className="momo-warning"><strong>Source media discarded from future content and Veroxa Ready</strong><p>{reviewStatus?.decision_reason}</p><p>Every upload and asset record for this restaurant with the same exact-byte SHA-256 hash is permanently excluded from future preparation and Ready. The immutable original bytes, package, rights evidence, and decision history remain retained. Nothing was posted.</p></div>}
-    {reviewState === "blocked" && <div className="momo-warning" role="alert"><strong>Manual export blocked</strong><p>{reviewBlockers.map(labelStatus).join(" · ") || "Current approval could not be verified."}</p></div>}
+    <div className="momo-callout"><strong>Veroxa Ready · Team decision required</strong><p>Veroxa verified the exact image, preserved the original because no separately proven rendition is bound to this package, and prepared factual claims, platform copy, SEO phrases, hashtags, alt text, and calls to action for Instagram, Facebook, and Google Business. This package has no posting time, provider connection, schedule, or external write.</p></div>
+    {reviewState === "awaiting_team_review" && <div className="momo-callout"><strong>Approve for scheduling or reject with a reason</strong><p>Open and inspect the exact image and every platform package. Approval records an internal scheduling handoff only. Rejection requires a typed reason that is retained for Veroxa’s next preparation.</p></div>}
+    {schedulingApproved && <div className="momo-callout"><strong>Approved for scheduling</strong><p>This exact current snapshot is in Veroxa’s internal approved-for-scheduling state. A time and provider connection are still required later; no schedule, post, or external write exists.</p></div>}
+    {reviewState === "rejected" && <div className="momo-warning"><strong>Ready package rejected</strong><p>{reviewStatus?.rejection_reason}</p><p>The reason is retained as preparation feedback for Veroxa. The immutable original image, rights evidence, package, and decision history remain private; a future package may be prepared from current evidence. Nothing was scheduled or posted.</p></div>}
+    {reviewState === "blocked" && <div className="momo-warning" role="alert"><strong>Scheduling approval blocked</strong><p>{reviewBlockers.map(labelStatus).join(" · ") || "The exact current package could not be verified."}</p></div>}
+    <p className="momo-form-note"><strong>Exact Ready image:</strong> verified original. Image enhancement is never implied by this package unless a separately generated, byte-verified rendition is explicitly bound and shown.</p>
     <button type="button" className="momo-preview-button" disabled={mediaBusy} onClick={() => {
       setMediaBusy(true);
       setMediaError("");
@@ -1957,12 +2054,12 @@ function VeroxaReadyPackageCard({
       setMediaRendered(false);
       setReviewConfirmedSnapshotSha256(null);
       setMediaError("The exact private image did not render. Approval and manual export remain blocked.");
-    }} />{manualExportAllowed && <button type="button" className="secondary-button" disabled={exportBusy} onClick={() => void runFreshManualExportAction(() => {
+    }} />{schedulingApproved && <button type="button" className="secondary-button" disabled={exportBusy} onClick={() => void runFreshApprovedPackageAction(() => {
       const link = document.createElement("a");
       link.href = mediaUrl;
       link.download = `momo-veroxa-ready-${readyPackage.id}.jpg`;
       link.click();
-    })}>{exportBusy ? "Rechecking approval…" : "Download verified JPG"}</button>}</>}
+    })}>{exportBusy ? "Rechecking approval…" : "Download approved JPG"}</button>}</>}
     {mediaError && <p className="momo-warning" role="alert">{mediaError}</p>}
     {exportError && <p className="momo-warning" role="alert">{exportError}</p>}
     {role === "team" && <section className="momo-review-box" aria-label="Media visual assessment"><strong>{usesCurrentRecognitionContract ? "Food visual assessment" : "Legacy visual assessment"}</strong><p>{readyPackage.output_payload.assetAssessment.visualSummary}</p><small>Subject: {labelStatus(readyPackage.output_payload.assetAssessment.subject)} · quality {readyPackage.output_payload.assetAssessment.qualityScore}/5 · {readyPackage.output_payload.assetAssessment.qualityIssues.map(labelStatus).join(" · ")}</small>{usesCurrentRecognitionContract ? <><div><strong>Generic visual tags</strong><div className="momo-tag-row">{readyPackage.output_payload.internalMediaTags.map((tag) => <span key={tag.slug}>{tag.label} · {Math.round(tag.confidence * 100)}%</span>)}</div></div><p className="momo-form-note">These tags describe visible presentation only. They do not identify a dish, cuisine, brand, or ingredient; public business facts remain grounded in owner-confirmed truth.</p></> : <p className="momo-warning" role="status">This legacy package predates the generic-food recognition contract. Its subject is shown as recorded, but legacy tags are hidden; regenerate it under the current contract before approval.</p>}</section>}
@@ -1976,7 +2073,7 @@ function VeroxaReadyPackageCard({
         <p><strong>Alt text:</strong> {variant.alt_text}</p>
         <p><strong>Call to action:</strong> {variant.call_to_action.text || "No call to action."}</p>
         <small>{variant.claim_ids.length} validated claim reference{variant.claim_ids.length === 1 ? "" : "s"} · external writes disabled</small>
-        {manualExportAllowed && <button type="button" className="momo-provider-action" disabled={exportBusy} onClick={() => void runFreshManualExportAction(async () => {
+        {schedulingApproved && <button type="button" className="momo-provider-action" disabled={exportBusy} onClick={() => void runFreshApprovedPackageAction(async () => {
           const copy = [variant.caption, variant.call_to_action.text, variant.hashtags.join(" ")].filter(Boolean).join("\n\n");
           try {
             await navigator.clipboard.writeText(copy);
@@ -1984,13 +2081,13 @@ function VeroxaReadyPackageCard({
           } catch {
             setCopyState(`${variant.platform}:failed`);
           }
-        })}>{exportBusy ? "Rechecking approval…" : copyState === `${variant.platform}:copied` ? "Copied manual draft" : "Copy for manual export"}</button>}
+        })}>{exportBusy ? "Rechecking approval…" : copyState === `${variant.platform}:copied` ? "Copied approved draft" : "Copy approved package"}</button>}
         {copyState === `${variant.platform}:failed` && <p className="momo-warning" role="alert">Copy was blocked by this browser. The package remains unchanged and unposted.</p>}
       </div>
     </details>)}</div>
-    {(canApprove || canDiscard) && <section className="momo-review-box">{canApprove && <><label className="momo-check wide"><input type="checkbox" checked={reviewConfirmed} onChange={(event) => setReviewConfirmedSnapshotSha256(event.target.checked ? reviewStatus?.current_review_snapshot_sha256 ?? null : null)} disabled={!mediaRendered} /><span>{MOMO_READY_V2_TEAM_INSPECTION_ATTESTATION}</span></label><div className="momo-decision"><button type="button" className="primary-button" disabled={busy || !mediaRendered || !reviewConfirmed} onClick={() => void decide("approved_for_manual_export")}>{busy ? "Saving…" : "Approve for manual export"}</button></div></>}{canDiscard && <details className="team-inline-advanced"><summary>Discard this source media</summary><div className="momo-review-box"><label>Reason retained in decision history<textarea rows={3} minLength={4} maxLength={500} value={discardReason} onChange={(event) => setDiscardReason(event.target.value)} /></label><button type="button" disabled={busy || discardReason.trim().length < 4 || discardReason.trim().length > 500} onClick={() => void decide("discarded")}>Discard source from future Ready</button><p className="momo-form-note">Discard is terminal for these exact image bytes across every same-byte upload and asset record for this restaurant. Future content and Veroxa Ready are blocked, while immutable bytes, the package, rights evidence, and audit history remain retained.</p></div></details>}</section>}
-    {!manualExportAllowed && reviewState !== "discarded" && <p className="momo-form-note">Manual copy and download are unavailable until the exact current Team approval is verified.</p>}
-    <details className="team-inline-advanced"><summary>Immutable audit evidence</summary><p className="momo-form-note">Canonical identity {readyPackage.canonical_asset_id.slice(0, 8)}… · selected processing upload {readyPackage.source_asset_id.slice(0, 8)}… · rights record {readyPackage.rights_id.slice(0, 8)}… · intake verification {readyPackage.intake_verification_id.slice(0, 8)}…</p><p className="momo-form-note">Policy {readyPackage.policy_version} · output {readyPackage.output_sha256.slice(0, 12)}… · validation {readyPackage.validation_sha256.slice(0, 12)}… · ready {formatDate(readyPackage.ready_at)} · {packageRun?.automation_retry_generation === 1 ? `bounded zero-provider recovery of run ${packageRun.automation_retry_of_run_id?.slice(0, 8)}…` : "initial generation"} · no schedule · no external write</p></details>
+    {(canApprove || canReject) && <section className="momo-review-box">{canApprove && <><label className="momo-check wide"><input type="checkbox" checked={reviewConfirmed} onChange={(event) => setReviewConfirmedSnapshotSha256(event.target.checked ? reviewStatus?.current_review_snapshot_sha256 ?? null : null)} disabled={!mediaRendered} /><span>{MOMO_READY_V3_SCHEDULING_ATTESTATION}</span></label><div className="momo-decision"><button type="button" className="primary-button" disabled={busy || !mediaRendered || !reviewConfirmed} onClick={() => void decide("approved_for_scheduling")}>{busy ? "Saving…" : "Approve for scheduled posting"}</button></div></>}{canReject && <div className="momo-review-box"><label>Required rejection reason for Veroxa<textarea rows={3} minLength={4} maxLength={1000} required value={rejectionReason} onChange={(event) => setRejectionReason(event.target.value)} placeholder="Explain what is wrong and what Veroxa should change in the next preparation." /></label><button type="button" disabled={busy || rejectionReason.trim().length < 4 || rejectionReason.trim().length > 1000} onClick={() => void decide("rejected")}>Reject this Ready package</button><p className="momo-form-note">The exact package is rejected, the typed reason is retained for future preparation, and the private original remains available. Nothing is scheduled, posted, deleted, or connected.</p></div>}</section>}
+    {!schedulingApproved && reviewState !== "rejected" && <p className="momo-form-note">Copy and download remain unavailable until the exact current package is approved for scheduling.</p>}
+    <details className="team-inline-advanced"><summary>Immutable audit evidence</summary><p className="momo-form-note">Canonical identity {readyPackage.canonical_asset_id.slice(0, 8)}… · selected processing upload {readyPackage.source_asset_id.slice(0, 8)}… · rights record {readyPackage.rights_id.slice(0, 8)}… · intake verification {readyPackage.intake_verification_id.slice(0, 8)}…</p><p className="momo-form-note">Policy {readyPackage.policy_version} · output {readyPackage.output_sha256.slice(0, 12)}… · validation {readyPackage.validation_sha256.slice(0, 12)}… · ready {formatDate(readyPackage.ready_at)} · {packageRun?.automation_retry_generation === 1 ? `bounded zero-provider recovery of run ${packageRun.automation_retry_of_run_id?.slice(0, 8)}…` : "initial generation"} · scheduling approval is internal only · no external write</p></details>
   </article>;
 }
 
@@ -2024,30 +2121,29 @@ function ContentPanel(props: PanelProps & { onNavigate: (view: string) => void }
   const veroxaReadyPackageIds = new Set(
     veroxaReadyPackages.map((item) => item.id),
   );
-  const pendingReadyReviews = data.readyReviewStatusesV2.filter((status) =>
+  const pendingReadyReviews = data.readyReviewStatusesV3.filter((status) =>
     veroxaReadyPackageIds.has(status.ready_package_id) &&
-      (momoReadyReviewCanApprove(status) ||
-        (status.terminal_decision === null &&
-          momoReadyReviewCanDiscard(status)))
+      (momoReadyReviewCanApproveForScheduling(status) ||
+        momoReadyReviewCanReject(status))
   );
   const legacyHistoryCount = legacyReviewRuns.length + legacyFailedRuns.length + packageStates.length + data.contentItems.length;
   const attentionCount = role === "team"
     ? openIncidents.length + pendingReadyReviews.length
     : data.pendingContentConfirmations.length;
   return <div className="view">
-    <MomoIntro eyebrow={restaurantName.toLocaleUpperCase("en-US")} title="Content" description="Team Faraz handles consolidated exceptions only. Validated packages become Veroxa Ready without a schedule, post, or external connection." />
+    <MomoIntro eyebrow={restaurantName.toLocaleUpperCase("en-US")} title="Content" description="After the restaurant uploads, Veroxa handles image-quality preparation, factual copy, SEO, hashtags, alt text, and Instagram, Facebook, and Google Business variants. Team acts only when the exact package is Ready." />
     <SafetyBoundary role={role} />
     <div className="momo-content-tabs" role="tablist" aria-label="Content package sections">
       <button type="button" id="content-tab-attention" role="tab" aria-selected={activeSection === "attention"} aria-controls="content-panel-attention" className={activeSection === "attention" ? "active" : ""} onClick={() => setActiveSection("attention")}><span>Needs attention</span><b>{attentionCount}</b></button>
       <button type="button" id="content-tab-ready" role="tab" aria-selected={activeSection === "ready"} aria-controls="content-panel-ready" className={activeSection === "ready" ? "active" : ""} onClick={() => setActiveSection("ready")}><span>Veroxa Ready</span><b>{veroxaReadyPackages.length}</b></button>
     </div>
     <div id="content-panel-attention" className="momo-content-tabpanel" role="tabpanel" aria-labelledby="content-tab-attention" hidden={activeSection !== "attention"}>
-      {role === "team" && <><section className="momo-panel"><div className="momo-panel-heading"><div><p className="eyebrow">EXCEPTION-ONLY QUEUE</p><h2>Content issues that need Team Faraz</h2><small>Routine processing and legacy pending-review rows stay out of this exception queue.</small></div><span>{openIncidents.length}</span></div>{openIncidents.length === 0 ? <EmptyState title="No content exception needs Team Faraz." detail="Automatic preparation may continue in the background. Nothing is scheduled, posted, or connected." /> : <div className="momo-record-list">{openIncidents.map((incident) => <article key={incident.id}><div><strong>{incident.stage === "content_processing" ? "Content processing needs recovery" : "Content validation needs review"}</strong><p>{jsonList(incident.blockers).map(labelStatus).join(" · ") || "Verified evidence needs review."}</p><small>Canonical incident · {incident.occurrence_count} occurrence{incident.occurrence_count === 1 ? "" : "s"} consolidated · last seen {formatDate(incident.last_seen_at)}</small>{jsonList(incident.warnings).length > 0 && <p className="momo-form-note">Warnings: {jsonList(incident.warnings).map(labelStatus).join(" · ")}</p>}</div><StatusBadge status="needs_attention" /><button type="button" className="momo-provider-action" onClick={() => onNavigate("team-media")}>Open media exception recovery</button></article>)}</div>}</section>{pendingReadyReviews.length > 0 && <section className="momo-panel"><div className="momo-panel-heading"><div><p className="eyebrow">READY REVIEW QUEUE</p><h2>Packages waiting for a Team decision</h2><small>These packages are Ready inside Veroxa, but manual copy and download remain locked.</small></div><span>{pendingReadyReviews.length}</span></div><button type="button" className="primary-button" onClick={() => setActiveSection("ready")}>Review exact Ready packages</button></section>}</>}
+      {role === "team" && <><section className="momo-panel"><div className="momo-panel-heading"><div><p className="eyebrow">EXCEPTION-ONLY QUEUE</p><h2>Content issues that need Team Faraz</h2><small>Routine processing and legacy pending-review rows stay out of this exception queue.</small></div><span>{openIncidents.length}</span></div>{openIncidents.length === 0 ? <EmptyState title="No content exception needs Team Faraz." detail="Automatic preparation may continue in the background. Nothing is scheduled, posted, or connected." /> : <div className="momo-record-list">{openIncidents.map((incident) => <article key={incident.id}><div><strong>{incident.stage === "content_processing" ? "Content processing needs recovery" : "Content validation needs review"}</strong><p>{jsonList(incident.blockers).map(labelStatus).join(" · ") || "Verified evidence needs review."}</p><small>Canonical incident · {incident.occurrence_count} occurrence{incident.occurrence_count === 1 ? "" : "s"} consolidated · last seen {formatDate(incident.last_seen_at)}</small>{jsonList(incident.warnings).length > 0 && <p className="momo-form-note">Warnings: {jsonList(incident.warnings).map(labelStatus).join(" · ")}</p>}</div><StatusBadge status="needs_attention" /><button type="button" className="momo-provider-action" onClick={() => onNavigate("team-media")}>Open media exception recovery</button></article>)}</div>}</section>{pendingReadyReviews.length > 0 && <section className="momo-panel"><div className="momo-panel-heading"><div><p className="eyebrow">READY REVIEW QUEUE</p><h2>Packages waiting for a Team decision</h2><small>Approve the exact package for scheduling or reject it with a typed reason for Veroxa. No external action happens here.</small></div><span>{pendingReadyReviews.length}</span></div><button type="button" className="primary-button" onClick={() => setActiveSection("ready")}>Review exact Ready packages</button></section>}</>}
       {role === "client" && <section className="momo-panel"><div className="momo-panel-heading"><div><p className="eyebrow">YOUR DECISIONS</p><h2>Content confirmations</h2></div><span>{data.pendingContentConfirmations.length}</span></div>{data.pendingContentConfirmations.length === 0 ? <EmptyState title="Nothing needs your decision." detail="Team Faraz will show only a content direction that specifically needs owner confirmation." /> : <div className="momo-content-list">{data.pendingContentConfirmations.map((item) => <PendingContentConfirmationCard key={item.content_item_id} item={item} {...props} />)}</div>}</section>}
     </div>
     <div id="content-panel-ready" className="momo-content-tabpanel" role="tabpanel" aria-labelledby="content-tab-ready" hidden={activeSection !== "ready"}>
-      <section className="momo-panel"><div className="momo-panel-heading"><div><p className="eyebrow">VEROXA READY · UNSCHEDULED</p><h2>Validated {restaurantName} packages</h2><small>Ready means evidence-complete inside Veroxa. It never means scheduled, approved to publish, posted, or externally connected.</small></div><span>{veroxaReadyPackages.length}</span></div>
-        {veroxaReadyPackages.length === 0 ? <EmptyState title="Nothing is Veroxa Ready yet." detail="Only an exact package with verified media, owner truth, rights, claim validation, captions, SEO, hashtags, and alt text can appear here. Scheduling and posting remain outside this workflow." /> : <div className="momo-content-list">{veroxaReadyPackages.map((item) => <VeroxaReadyPackageCard key={item.id} readyPackage={item} variants={data.veroxaReadyVariantsV2.filter((variant) => variant.ready_package_id === item.id)} packageRun={data.contentAiRuns.find((run) => run.id === item.content_ai_run_id)} reviewStatus={data.readyReviewStatusesV2.find((status) => status.ready_package_id === item.id)} role={role} busy={props.busy} run={props.run} reloadWorkspace={props.reloadWorkspace} />)}</div>}
+      <section className="momo-panel"><div className="momo-panel-heading"><div><p className="eyebrow">VEROXA READY · TEAM DECISION</p><h2>Validated {restaurantName} packages</h2><small>Ready means the image workflow and all three platform packages are evidence-complete. Team then approves the exact package for scheduling or rejects it with a typed reason. No external action happens automatically.</small></div><span>{veroxaReadyPackages.length}</span></div>
+        {veroxaReadyPackages.length === 0 ? <EmptyState title="Nothing is Veroxa Ready yet." detail="Only an exact package with verified media, owner truth, rights, image-quality preparation, claim validation, captions, SEO, hashtags, alt text, and Instagram, Facebook, and Google Business variants can appear here." /> : <div className="momo-content-list">{veroxaReadyPackages.map((item) => <VeroxaReadyPackageCard key={item.id} readyPackage={item} variants={data.veroxaReadyVariantsV2.filter((variant) => variant.ready_package_id === item.id)} packageRun={data.contentAiRuns.find((run) => run.id === item.content_ai_run_id)} reviewStatus={data.readyReviewStatusesV3.find((status) => status.ready_package_id === item.id)} role={role} busy={props.busy} run={props.run} reloadWorkspace={props.reloadWorkspace} />)}</div>}
       </section>
       {role === "team" && legacyHistoryCount > 0 && <details className="momo-work-history"><summary><span><strong>Legacy v1 history & manual recovery</strong><small>Scheduled v1 plans and manual approval controls are preserved for audit or controlled recovery, outside the v2 daily queue.</small></span><b>{legacyHistoryCount}</b></summary><div className="momo-content-list">
         {legacyReviewRuns.map((item) => <ContentPackageReviewCard key={item.id} packageRun={item} {...props} />)}

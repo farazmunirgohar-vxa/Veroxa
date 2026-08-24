@@ -106,9 +106,12 @@ test("acceptance actor and upload rights lineage remain exactly bound", async ()
 
   for (const marker of [
     `rights_binding_migration="${migrationName}"`,
-    'test "$(printf \'%s\\n\' "$expected_versions" | tail -n 2 | head -n 1)" \\\n            = "$rights_binding_version"',
-    'test "$(printf \'%s\\n\' "$expected_versions" | tail -n 1)" = "$nonce_lease_version"',
+    'owner_ready_migration="20260824120000_momo_owner_truth_and_ready_workflow_v3.sql"',
+    'test "$(printf \'%s\\n\' "$expected_versions" | tail -n 3 | head -n 1)" \\\n            = "$rights_binding_version"',
+    'test "$(printf \'%s\\n\' "$expected_versions" | tail -n 2 | head -n 1)" \\\n            = "$nonce_lease_version"',
+    'test "$(printf \'%s\\n\' "$expected_versions" | tail -n 1)" = "$owner_ready_version"',
     'mv "supabase/migrations/$rights_binding_migration" "$pending_dir/"',
+    'mv "supabase/migrations/$owner_ready_migration" "$pending_dir/"',
   ])
     assert.ok(workflow.includes(marker), `missing workflow marker: ${marker}`);
 });

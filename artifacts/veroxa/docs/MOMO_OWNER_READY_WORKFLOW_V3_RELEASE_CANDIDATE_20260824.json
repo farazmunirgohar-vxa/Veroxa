@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "recordKind": "momo_owner_ready_workflow_v3_release_candidate",
+  "recordedAt": "2026-08-24T00:00:00Z",
+  "repository": "farazmunirgohar-vxa/Veroxa",
+  "branch": "fix/restaurant-authority-ready-decision-20260824",
+  "observedCanonicalMain": "06e41af2fa5ff19dbd0f8d677853bf7fabead844",
+  "observedCanonicalMainTree": "6b59106a90e47793253bacb552c6a84069ca5ae1",
+  "localEquivalentBase": "ddeccf87ebc4a134a3ffa3eb79746fe1c57c5019",
+  "candidateCommit": null,
+  "candidateTree": null,
+  "pullRequest": null,
+  "mergeCommit": null,
+  "liveBaseline": {
+    "sitesVersion": 69,
+    "sitesUrl": "https://veroxasystems.com",
+    "supabaseProjectRef": "mwqkhsvdezeykdpqhqec",
+    "supabaseHealth": "ACTIVE_HEALTHY",
+    "supabasePlan": "pro",
+    "supabaseMigrationCount": 63,
+    "contentLifecycleEdgeVersion": 16
+  },
+  "scope": {
+    "restaurantConfirmsCompleteCurrentTruth": true,
+    "restaurantTruthAppliesAtomically": true,
+    "teamCanApproveRestaurantTruth": false,
+    "veroxaPreparesThreePlatformPackageBeforeReady": true,
+    "routineReadyImageMode": "verified_original",
+    "unboundImageEnhancementClaimAllowed": false,
+    "teamReadyDecision": [
+      "approved_for_scheduling",
+      "rejected_with_typed_reason"
+    ],
+    "rejectionDeletesSource": false,
+    "externalWriteAllowed": false
+  },
+  "exactSourceBinding": {
+    "changedPathCount": 29,
+    "changedPathListSha256": "8aa961567c60281d8bc9dac3964e93aefadbe12a7c8cf1c5f7956d014373723f",
+    "sitesFileCount": 260,
+    "sitesTreeSha256": "812bf4045c1a285ebd2855127d84970ca92afe513520fca624fd509b18a406f8",
+    "migrationFileCount": 64,
+    "migrationTreeSha256": "8846cb6444c92c93bb4a52b76e0632b4447ea251e22346be9729a5b874982570",
+    "edgeFunctionFileCount": 10,
+    "edgeFunctionTreeSha256": "a85b28f3d3c2df022b18ebfdffd46241430355b45a6667645a5df6e1a3bcddb4",
+    "rootAndSitesMigrationBytesMatch": true,
+    "edgeSourceChanged": false
+  },
+  "candidateDeployment": {
+    "forwardMigration": "20260824120000_momo_owner_truth_and_ready_workflow_v3.sql",
+    "expectedMigrationCountAfterApply": 64,
+    "edgeSourceChanged": false,
+    "sitesVersionAfterPublish": null,
+    "productionMutationCompleted": false
+  },
+  "review": {
+    "copilotUsed": false,
+    "copilotRequired": false,
+    "implementationAndReleaseOwner": "Codex",
+    "exactHeadRepositoryGatesRequired": true
+  },
+  "nonClaims": [
+    "No future merge commit is predicted.",
+    "Migration 64 is not claimed live before connected Supabase readback.",
+    "No future Sites version is predicted.",
+    "No provider account is connected by the Ready decision.",
+    "No posting time, external schedule, post, or publication is created.",
+    "No pixel enhancement is claimed unless its generated file is byte-verified and explicitly bound."
+  ]
+}

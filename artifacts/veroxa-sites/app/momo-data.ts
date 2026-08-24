@@ -4,6 +4,7 @@ import {
   MOMO_READY_V2_TEAM_INSPECTION_ATTESTATION,
   MOMO_READY_V2_TEAM_INSPECTION_ATTESTATION_SHA256,
   MOMO_READY_V2_TEAM_INSPECTION_ATTESTATION_VERSION,
+  MOMO_READY_V3_SCHEDULING_ATTESTATION,
   isMomoContentHash,
   isMomoContentUuid,
   type MomoContentAiPackageOutput,
@@ -426,6 +427,45 @@ export type MomoReadyReviewDecisionV2 = {
   blocker_codes: string[];
 };
 
+export type MomoReadyReviewStateV3 =
+  | "awaiting_team_review"
+  | "approved_for_scheduling"
+  | "rejected"
+  | "blocked";
+
+export type MomoReadyReviewStatusV3 = {
+  ready_package_id: string;
+  review_state: MomoReadyReviewStateV3;
+  terminal_decision: "approved_for_scheduling" | "rejected" | null;
+  decision_review_snapshot_sha256: string | null;
+  decision_id: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  rejection_reason: string | null;
+  feedback_capture_status:
+    | "not_applicable"
+    | "captured_for_veroxa_preparation"
+    | "legacy_rejection_retained";
+  scheduling_queue_state:
+    | "approved_pending_schedule_configuration"
+    | "not_approved";
+  current_review_snapshot_sha256: string;
+  snapshot_current: boolean;
+  can_enter_scheduling_queue: boolean;
+  source_excluded: boolean;
+  external_write_allowed: false;
+  blocker_codes: string[];
+};
+
+export type MomoReadyReviewDecisionV3 = MomoReadyReviewStatusV3 & {
+  decision_id: string;
+  terminal_decision: "approved_for_scheduling" | "rejected";
+  decision_review_snapshot_sha256: string;
+  decided_by: string;
+  decided_at: string;
+  replayed: boolean;
+};
+
 export type MomoAiJob = {
   id: string;
   job_kind: string;
@@ -773,6 +813,7 @@ export type MomoWorkspaceData = {
   veroxaReadyPackagesV2: MomoVeroxaReadyPackageV2[];
   veroxaReadyVariantsV2: MomoVeroxaReadyVariantV2[];
   readyReviewStatusesV2: MomoReadyReviewStatusV2[];
+  readyReviewStatusesV3: MomoReadyReviewStatusV3[];
   strategies: MomoContentStrategy[];
   contentItems: MomoContentItem[];
   pendingContentConfirmations: MomoPendingContentConfirmation[];
@@ -799,7 +840,7 @@ export const emptyMomoWorkspaceData = (): MomoWorkspaceData => ({
   readiness: [], readinessGate: null, media: [], mediaRights: [], mediaReviews: [],
   mediaTags: [], mediaAssetTags: [], mediaUsage: [], mediaIntake: [], mediaIdentityLinksV2: [], aiJobs: [],
   contentAiRuns: [], readyPackages: [], readyPackageVariants: [], readyPackageStatuses: [],
-  exceptionIncidentsV2: [], exceptionEventsV2: [], veroxaReadyPackagesV2: [], veroxaReadyVariantsV2: [], readyReviewStatusesV2: [], strategies: [],
+  exceptionIncidentsV2: [], exceptionEventsV2: [], veroxaReadyPackagesV2: [], veroxaReadyVariantsV2: [], readyReviewStatusesV2: [], readyReviewStatusesV3: [], strategies: [],
   contentItems: [], pendingContentConfirmations: [], variants: [], approvals: [], calendar: [], connections: [],
   publishQueue: [], localChecks: [], reviews: [], visibility: [], work: [],
   activity: [], reports: [], monitors: [], alerts: [], recovery: [],
@@ -1252,6 +1293,258 @@ export function momoReadyReviewCanDiscard(
   return undecided || approved;
 }
 
+const MOMO_READY_REVIEW_STATES_V3 = new Set<MomoReadyReviewStateV3>([
+  "awaiting_team_review",
+  "approved_for_scheduling",
+  "rejected",
+  "blocked",
+]);
+
+export function parseMomoReadyReviewStatusV3(
+  raw: unknown,
+): MomoReadyReviewStatusV3 | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const row = raw as Record<string, unknown>;
+  const expectedKeys = [
+    "ready_package_id", "review_state", "terminal_decision",
+    "decision_review_snapshot_sha256", "decision_id", "decided_by",
+    "decided_at", "rejection_reason", "feedback_capture_status",
+    "scheduling_queue_state", "current_review_snapshot_sha256",
+    "snapshot_current", "can_enter_scheduling_queue", "source_excluded",
+    "external_write_allowed", "blocker_codes",
+  ].sort();
+  if (Object.keys(row).sort().join(",") !== expectedKeys.join(",") ||
+    !isMomoContentUuid(row.ready_package_id) ||
+    typeof row.review_state !== "string" ||
+    !MOMO_READY_REVIEW_STATES_V3.has(
+      row.review_state as MomoReadyReviewStateV3,
+    ) ||
+    !isMomoContentHash(row.current_review_snapshot_sha256) ||
+    typeof row.snapshot_current !== "boolean" ||
+    typeof row.can_enter_scheduling_queue !== "boolean" ||
+    typeof row.source_excluded !== "boolean" ||
+    row.external_write_allowed !== false ||
+    !Array.isArray(row.blocker_codes) || row.blocker_codes.length > 12 ||
+    !row.blocker_codes.every((item) =>
+      typeof item === "string" && item.length > 0 && item.length < 80
+    ) || new Set(row.blocker_codes).size !== row.blocker_codes.length ||
+    ![
+      "not_applicable", "captured_for_veroxa_preparation",
+      "legacy_rejection_retained",
+    ].includes(String(row.feedback_capture_status)) ||
+    ![
+      "approved_pending_schedule_configuration", "not_approved",
+    ].includes(String(row.scheduling_queue_state))) return null;
+
+  const reviewState = row.review_state as MomoReadyReviewStateV3;
+  const terminalDecision = nullableReadyReviewString(row.terminal_decision);
+  const decisionSnapshot = nullableReadyReviewString(
+    row.decision_review_snapshot_sha256,
+  );
+  const decisionId = nullableReadyReviewString(row.decision_id);
+  const decidedBy = nullableReadyReviewString(row.decided_by);
+  const decidedAt = nullableReadyReviewString(row.decided_at);
+  const rejectionReason = nullableReadyReviewString(row.rejection_reason);
+  const decisionMetadata = [decisionId, decidedBy, decidedAt]
+    .filter(Boolean).length;
+  if (
+    (terminalDecision !== null && ![
+      "approved_for_scheduling", "rejected",
+    ].includes(terminalDecision)) ||
+    (decisionSnapshot !== null && !isMomoContentHash(decisionSnapshot)) ||
+    (decisionId !== null && !isMomoContentUuid(decisionId)) ||
+    (decidedBy !== null && !isMomoContentUuid(decidedBy)) ||
+    (decidedAt !== null && Number.isNaN(Date.parse(decidedAt))) ||
+    (rejectionReason !== null && (
+      rejectionReason.length < 4 || rejectionReason.length > 1000
+    )) ||
+    ((terminalDecision === null) !== (decisionSnapshot === null)) ||
+    (terminalDecision === null && decisionMetadata !== 0) ||
+    (terminalDecision !== null && decisionMetadata !== 3) ||
+    (terminalDecision !== null && row.snapshot_current !==
+      (decisionSnapshot === row.current_review_snapshot_sha256)) ||
+    (reviewState === "awaiting_team_review" && (
+      terminalDecision !== null || decisionMetadata !== 0 ||
+      rejectionReason !== null || !row.snapshot_current ||
+      row.can_enter_scheduling_queue || row.source_excluded ||
+      row.scheduling_queue_state !== "not_approved" ||
+      row.feedback_capture_status !== "not_applicable" ||
+      row.blocker_codes.length !== 0
+    )) ||
+    (reviewState === "approved_for_scheduling" && (
+      terminalDecision !== "approved_for_scheduling" ||
+      rejectionReason !== null || !row.snapshot_current ||
+      !row.can_enter_scheduling_queue || row.source_excluded ||
+      row.scheduling_queue_state !==
+        "approved_pending_schedule_configuration" ||
+      row.feedback_capture_status !== "not_applicable" ||
+      row.blocker_codes.length !== 0
+    )) ||
+    (reviewState === "rejected" && (
+      terminalDecision !== "rejected" || !rejectionReason ||
+      row.can_enter_scheduling_queue ||
+      row.scheduling_queue_state !== "not_approved" ||
+      ![
+        "captured_for_veroxa_preparation", "legacy_rejection_retained",
+      ].includes(String(row.feedback_capture_status)) ||
+      row.blocker_codes.length !== 0
+    )) ||
+    (reviewState === "blocked" && (
+      row.can_enter_scheduling_queue || row.blocker_codes.length === 0
+    ))
+  ) return null;
+
+  return {
+    ready_package_id: row.ready_package_id.toLowerCase(),
+    review_state: reviewState,
+    terminal_decision: terminalDecision as
+      | "approved_for_scheduling" | "rejected" | null,
+    decision_review_snapshot_sha256: decisionSnapshot,
+    decision_id: decisionId?.toLowerCase() || null,
+    decided_by: decidedBy?.toLowerCase() || null,
+    decided_at: decidedAt,
+    rejection_reason: rejectionReason,
+    feedback_capture_status: row.feedback_capture_status as
+      MomoReadyReviewStatusV3["feedback_capture_status"],
+    scheduling_queue_state: row.scheduling_queue_state as
+      MomoReadyReviewStatusV3["scheduling_queue_state"],
+    current_review_snapshot_sha256: row.current_review_snapshot_sha256,
+    snapshot_current: row.snapshot_current,
+    can_enter_scheduling_queue: row.can_enter_scheduling_queue,
+    source_excluded: row.source_excluded,
+    external_write_allowed: false,
+    blocker_codes: [...row.blocker_codes],
+  };
+}
+
+export function momoReadyReviewCanApproveForScheduling(
+  status: MomoReadyReviewStatusV3 | null | undefined,
+): boolean {
+  return Boolean(status &&
+    status.review_state === "awaiting_team_review" &&
+    status.terminal_decision === null && status.decision_id === null &&
+    status.decision_review_snapshot_sha256 === null &&
+    status.rejection_reason === null && status.snapshot_current &&
+    status.blocker_codes.length === 0 &&
+    !status.can_enter_scheduling_queue && !status.source_excluded &&
+    status.external_write_allowed === false &&
+    isMomoContentHash(status.current_review_snapshot_sha256));
+}
+
+export function momoReadyReviewCanReject(
+  status: MomoReadyReviewStatusV3 | null | undefined,
+): boolean {
+  return momoReadyReviewCanApproveForScheduling(status);
+}
+
+export function momoReadyReviewAllowsSchedulingHandoff(
+  status: MomoReadyReviewStatusV3 | null | undefined,
+): boolean {
+  return Boolean(status &&
+    status.review_state === "approved_for_scheduling" &&
+    status.terminal_decision === "approved_for_scheduling" &&
+    status.decision_review_snapshot_sha256 ===
+      status.current_review_snapshot_sha256 &&
+    isMomoContentUuid(status.decision_id) &&
+    isMomoContentUuid(status.decided_by) &&
+    typeof status.decided_at === "string" &&
+    !Number.isNaN(Date.parse(status.decided_at)) &&
+    status.rejection_reason === null && status.snapshot_current &&
+    status.can_enter_scheduling_queue && !status.source_excluded &&
+    status.scheduling_queue_state ===
+      "approved_pending_schedule_configuration" &&
+    status.blocker_codes.length === 0 &&
+    status.external_write_allowed === false);
+}
+
+export async function getMomoReadyReviewStatusV3(input: {
+  restaurantId: string;
+  readyPackageId: string;
+}): Promise<MomoReadyReviewStatusV3> {
+  if (!isMomoContentUuid(input.restaurantId) ||
+    !isMomoContentUuid(input.readyPackageId)) {
+    throw new Error("ready_review_status_unavailable");
+  }
+  const { data, error } = await requiredClient().rpc(
+    "veroxa_momo_ready_review_status_v3",
+    {
+      p_restaurant_id: input.restaurantId.toLowerCase(),
+      p_ready_package_id: input.readyPackageId.toLowerCase(),
+    },
+  );
+  if (error) throw new Error("ready_review_status_unavailable");
+  const matches = (Array.isArray(data) ? data : data ? [data] : [])
+    .map(parseMomoReadyReviewStatusV3)
+    .filter((status): status is MomoReadyReviewStatusV3 =>
+      Boolean(status &&
+        status.ready_package_id === input.readyPackageId.toLowerCase())
+    );
+  if (matches.length !== 1) throw new Error("ready_review_status_unavailable");
+  return matches[0];
+}
+
+export async function decideMomoReadyPackageV3(input: {
+  readyPackageId: string;
+  decision: "approved_for_scheduling" | "rejected";
+  expectedReviewSnapshotSha256: string;
+  reason?: string | null;
+}): Promise<MomoReadyReviewDecisionV3> {
+  if (!isMomoContentUuid(input.readyPackageId) ||
+    !isMomoContentHash(input.expectedReviewSnapshotSha256)) {
+    throw new Error("ready_review_input_invalid");
+  }
+  const reason = input.reason?.trim() || null;
+  if (input.decision === "rejected" &&
+    (!reason || reason.length < 4 || reason.length > 1000)) {
+    throw new Error("ready_review_rejection_reason_required");
+  }
+  const { data, error } = await requiredClient().rpc(
+    "veroxa_decide_momo_ready_package_v3",
+    {
+      p_ready_package_id: input.readyPackageId.toLowerCase(),
+      p_decision: input.decision,
+      p_expected_review_snapshot_sha256:
+        input.expectedReviewSnapshotSha256,
+      p_reason: input.decision === "rejected" ? reason : null,
+      p_approval_attestation: input.decision === "approved_for_scheduling"
+        ? MOMO_READY_V3_SCHEDULING_ATTESTATION
+        : null,
+    },
+  );
+  if (error) throw new Error("ready_review_decision_failed");
+  const raw = Array.isArray(data) ? data[0] : data;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("ready_review_decision_failed");
+  }
+  const row = raw as Record<string, unknown>;
+  const replayed = row.replayed;
+  const status = parseMomoReadyReviewStatusV3(Object.fromEntries(
+    Object.entries(row).filter(([key]) => key !== "replayed"),
+  ));
+  if (!status || typeof replayed !== "boolean" ||
+    status.ready_package_id !== input.readyPackageId.toLowerCase() ||
+    status.terminal_decision !== input.decision ||
+    status.decision_review_snapshot_sha256 !==
+      input.expectedReviewSnapshotSha256 ||
+    !status.decision_id || !status.decided_by || !status.decided_at ||
+    (input.decision === "rejected" &&
+      status.rejection_reason !== reason) ||
+    (input.decision === "approved_for_scheduling" &&
+      !momoReadyReviewAllowsSchedulingHandoff(status))) {
+    throw new Error("ready_review_decision_failed");
+  }
+  return {
+    ...status,
+    decision_id: status.decision_id,
+    terminal_decision: status.terminal_decision,
+    decision_review_snapshot_sha256:
+      status.decision_review_snapshot_sha256,
+    decided_by: status.decided_by,
+    decided_at: status.decided_at,
+    replayed,
+  };
+}
+
 export async function getMomoReadyReviewStatusV2(input: {
   restaurantId: string;
   readyPackageId: string;
@@ -1277,9 +1570,9 @@ export async function getMomoReadyReviewStatusV2(input: {
   return matches[0];
 }
 
-function unavailableMomoReadyReviewStatus(
+function unavailableMomoReadyReviewStatusV3(
   readyPackageId: string,
-): MomoReadyReviewStatusV2 {
+): MomoReadyReviewStatusV3 {
   return {
     ready_package_id: readyPackageId,
     review_state: "blocked",
@@ -1288,13 +1581,13 @@ function unavailableMomoReadyReviewStatus(
     decision_id: null,
     decided_by: null,
     decided_at: null,
-    decision_reason: null,
-    inspection_attestation_version: null,
-    inspection_attestation_text: null,
-    inspection_attestation_sha256: null,
+    rejection_reason: null,
+    feedback_capture_status: "not_applicable",
+    scheduling_queue_state: "not_approved",
     current_review_snapshot_sha256: "",
     snapshot_current: false,
-    can_manual_export: false,
+    can_enter_scheduling_queue: false,
+    source_excluded: false,
     external_write_allowed: false,
     blocker_codes: ["review_status_unavailable"],
   };
@@ -1400,19 +1693,19 @@ export async function loadMomoWorkspaceData(
     result.readyPackageStatuses = statuses.filter((item) => item.ready_package_id);
   }
   if (result.veroxaReadyPackagesV2.length > 0) {
-    const { data, error } = await client.rpc("veroxa_momo_ready_review_status_v2", {
+    const { data, error } = await client.rpc("veroxa_momo_ready_review_status_v3", {
       p_restaurant_id: restaurantId,
     });
     if (error) throw new Error("workspace_data_unavailable");
     const parsed = (Array.isArray(data) ? data : data ? [data] : [])
-      .map(parseMomoReadyReviewStatusV2)
-      .filter((item): item is MomoReadyReviewStatusV2 => Boolean(item));
+      .map(parseMomoReadyReviewStatusV3)
+      .filter((item): item is MomoReadyReviewStatusV3 => Boolean(item));
     if (new Set(parsed.map((item) => item.ready_package_id)).size !== parsed.length) {
       throw new Error("workspace_data_unavailable");
     }
     const byPackageId = new Map(parsed.map((item) => [item.ready_package_id, item]));
-    result.readyReviewStatusesV2 = result.veroxaReadyPackagesV2.map((readyPackage) =>
-      byPackageId.get(readyPackage.id) ?? unavailableMomoReadyReviewStatus(readyPackage.id)
+    result.readyReviewStatusesV3 = result.veroxaReadyPackagesV2.map((readyPackage) =>
+      byPackageId.get(readyPackage.id) ?? unavailableMomoReadyReviewStatusV3(readyPackage.id)
     );
   }
   if (section === "readiness" || section === "dashboard") {

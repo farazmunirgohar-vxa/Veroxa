@@ -1,5 +1,31 @@
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- MOMO_OWNER_READY_WORKFLOW_V3_20260824_BEGIN -->
+## 2026-08-24 — Momo owner truth and Ready decision v3 (current authority)
+
+- **Authority chain:** `CURRENT_STATE.json` → `CURRENT_MILESTONE.md` →
+  `MOMO_OWNER_READY_WORKFLOW_V3_RELEASE_CANDIDATE_20260824.json` → exact
+  connected-platform readback.
+- **Live baseline:** main is PR #211 merge
+  `06e41af2fa5ff19dbd0f8d677853bf7fabead844`; Sites v69 is live; Supabase is
+  healthy on Pro with 63 migrations; content lifecycle Edge v16 is active.
+- **Owner truth:** active real-owner Clients confirm/correct the entire current
+  restaurant profile atomically. Team cannot approve, replace, or partially
+  apply that decision.
+- **Preparation:** Veroxa verifies the exact image and builds grounded SEO,
+  captions, hashtags, alt text, and Instagram/Facebook/Google Business
+  variants. The routine package binds the verified original and never claims
+  an image enhancement that is not explicitly byte-verified and bound.
+- **Ready decision:** Team approves only for internal scheduling handoff or
+  rejects with a typed reason retained for Veroxa. Rejection keeps all private
+  evidence. Both paths remain external-write locked.
+- **Release:** migration 64 and the next Sites version are not live until exact
+  merge, deployment, and readback. Copilot is out of credits and is not used;
+  Codex owns the authorized release work.
+- **No GO:** no provider connection, posting, external schedule, message,
+  website write, review reply, Momo GO, or founder GO is created here.
+<!-- MOMO_OWNER_READY_WORKFLOW_V3_20260824_END -->
+
 <!-- CURRENT_AUTHORITY_COHERENCE_20260823_BEGIN -->
 ## 2026-08-23 — PR #208 authority coherence; production held (current authority)
 

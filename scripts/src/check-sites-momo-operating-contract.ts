@@ -22,6 +22,15 @@ const lifecycleEdge = read(
   "artifacts/veroxa-sites/supabase/functions/momo-content-ai-lifecycle/index.ts",
 );
 const clientUi = read("artifacts/veroxa-sites/app/momo-client-portal.tsx");
+const ownerTruthContract = read(
+  "artifacts/veroxa-sites/app/momo-owner-truth-contract.ts",
+);
+const ownerReadyV3Migration = read(
+  "supabase/migrations/20260824120000_momo_owner_truth_and_ready_workflow_v3.sql",
+);
+const ownerReadyV3Tests = read(
+  "artifacts/veroxa-sites/tests/momo-owner-ready-workflow-v3.test.mjs",
+);
 const teamSummary = read("artifacts/veroxa-sites/app/momo-team-summary.ts");
 const page = read("artifacts/veroxa-sites/app/page.tsx");
 const mediaGuidance = read("artifacts/veroxa-sites/app/momo-media-guidance.ts");
@@ -109,12 +118,12 @@ for (const literal of forbidden) {
 for (const marker of [
   "Run a private assessment-only food upload or resolve a consolidated exception",
   "EXCEPTION-ONLY QUEUE",
-  "Veroxa Ready without Team review",
+  "Veroxa Ready for Team decision",
   "Legacy v1 history & manual recovery",
-  "VEROXA READY · UNSCHEDULED",
-  "Unscheduled by design",
+  "VEROXA READY · TEAM DECISION",
+  "READY REVIEW QUEUE",
   "Nothing is scheduled, posted, or externally connected",
-  "Team Faraz handles consolidated exceptions only",
+  "Packages waiting for a Team decision",
   "veroxaReadyPackagesV2",
   "exceptionIncidentsV2",
 ]) {
@@ -127,7 +136,7 @@ for (const marker of [
   "unscheduled Veroxa Ready",
   "Identical bytes reused only the private visual assessment",
   "Permission and restaurant association remain separate for this upload",
-  "Veroxa Ready · unscheduled",
+  "Veroxa Ready · awaiting Team decision.",
   "Nothing was posted, scheduled, or connected",
 ]) {
   must(
@@ -257,7 +266,7 @@ for (const marker of [
   "Immutable go / no-go evidence",
 ]) {
   must(
-    ui.includes(marker),
+    ui.includes(marker) || ownerTruthContract.includes(marker),
     `Sites UI is not aligned to the operating schema: ${marker}`,
   );
 }
@@ -647,11 +656,33 @@ for (const marker of [
   "media_rights_attestation_required",
   "I confirm I own this image or have permission to provide it, and that it depicts a current offering from {restaurantName}, for Instagram, Facebook, and Google Business content preparation",
   "This attestation applies only to this upload and does not authorize posting or connect any account",
-  "Nothing is posted or connected",
+  "Nothing is scheduled, posted, or connected from this screen.",
 ]) {
   must(
     clientUi.includes(marker),
     `One-step Client rights handoff is missing its fail-closed marker: ${marker}`,
+  );
+}
+for (const [source, marker] of [
+  [clientUi, "Confirm all restaurant details"],
+  [clientUi, "This is not a Team Veroxa confirmation step"],
+  [clientData, '"veroxa_owner_confirm_all_truth_v2"'],
+  [data, 'rpc("veroxa_momo_ready_review_status_v3"'],
+  [data, '"veroxa_decide_momo_ready_package_v3"'],
+  [ui, "Approve for scheduled posting"],
+  [ui, "Required rejection reason for Veroxa"],
+  [ui, "the private original remains available"],
+  [ownerReadyV3Migration, "active_real_owner_client_required"],
+  [ownerReadyV3Migration, "complete_truth_profile_changed_refresh_required"],
+  [ownerReadyV3Migration, "lock table public.veroxa_restaurant_truth_fields"],
+  [ownerReadyV3Migration, "momo_ready_rejection_reason_required_v3"],
+  [ownerReadyV3Migration, "approved_pending_schedule_configuration"],
+  [ownerReadyV3Tests, "the complete truth action is real-owner-only and transactional"],
+  [ownerReadyV3Tests, "rejection is reasoned feedback and does not call the destructive v2 path"],
+] as const) {
+  must(
+    source.includes(marker),
+    `Momo owner/Ready v3 operating contract is missing: ${marker}`,
   );
 }
 must(
