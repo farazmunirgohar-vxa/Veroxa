@@ -302,6 +302,8 @@ export function assertMomoReadyV4BypassLockReconciliation(): void {
   for (const marker of [
     "momo_media_ai_hardened_human_rpc_acl_invalid",
     "momo_media_ai_legacy_rpc_exposed",
+    "momo_real_owner_media_ai_reserve_was_accepted",
+    "momo_legacy_media_ai_proxy_fixture_invalid",
   ]) {
     if (!preconnectionTest.includes(marker)) {
       throw new Error(
