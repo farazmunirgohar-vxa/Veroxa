@@ -64,13 +64,13 @@ const MOMO_OWNER_READY_V3_SITES_TREE_SHA256 =
 const MOMO_OWNER_READY_V3_MIGRATION_TREE_SHA256 =
   "8846cb6444c92c93bb4a52b76e0632b4447ea251e22346be9729a5b874982570";
 const MOMO_VEROXA_READY_V4_SITES_TREE_SHA256 =
-  "8d348e5c9d07a3183cd1e9992b069ca62da3555a7b63118b3cee63fb9a039bdf";
+  "49246e90dcc96b732e8dfaa6c464743828905651863a46442eafe4c218c98f6c";
 const MOMO_VEROXA_READY_V4_MIGRATION_TREE_SHA256 =
   "44daf1549e1cca0bd190b0773bcd2222a276afdaafca09ea18c6457d90d45a05";
 const EDGE_FUNCTION_TREE_SHA256 =
   "a85b28f3d3c2df022b18ebfdffd46241430355b45a6667645a5df6e1a3bcddb4";
 const MOMO_VEROXA_READY_V4_EDGE_FUNCTION_TREE_SHA256 =
-  "f1b762c3cdb2aee20f7b8effe18ea3a9309cb756125a9001f39d117cd1f23eae";
+  "c4a4c9fe4902f6534d39b9666d44e979c9c71ad0540b5b66b0f79f38c214944a";
 const IMMUTABLE_TRACKER_SHA256 =
   "b71216fa15043d85b4bf51ce99a89f539c653213f47e26d7399d4913f7165bd1";
 
@@ -350,6 +350,23 @@ function commitParents(head: string): string[] {
   return commitAndParents.slice(1);
 }
 
+function hasExactLinearAncestry(head: string, base: string): boolean {
+  try {
+    if (head === base || gitOutput(["merge-base", base, head]) !== base) {
+      return false;
+    }
+    const commits = gitOutput(["rev-list", "--parents", `${base}..${head}`]);
+    return (
+      commits.length > 0 &&
+      commits
+        .split("\n")
+        .every((line) => line.trim().split(/\s+/u).length === 2)
+    );
+  } catch {
+    return false;
+  }
+}
+
 function githubContext(): IntegratedReleaseGithubContext {
   return {
     eventName: process.env.GITHUB_EVENT_NAME || "",
@@ -542,21 +559,14 @@ function candidateShape(head: string): CandidateShape | null {
   if (
     hasExactLocalCheckoutContext(context, head) &&
     (head === MOMO_VEROXA_READY_V4_BASE_COMMIT ||
-      (parents.length === 1 &&
-        parents[0] === MOMO_VEROXA_READY_V4_BASE_COMMIT))
+      hasExactLinearAncestry(head, MOMO_VEROXA_READY_V4_BASE_COMMIT))
   ) {
     return {
       route: "momo_veroxa_ready_v4_projection",
       diffBaseCommit: MOMO_VEROXA_READY_V4_BASE_COMMIT,
-      parentCommits:
-        head === MOMO_VEROXA_READY_V4_BASE_COMMIT
-          ? [MOMO_VEROXA_READY_V4_BASE_COMMIT]
-          : parents,
+      parentCommits: [MOMO_VEROXA_READY_V4_BASE_COMMIT],
       reviewHeadCommit: head,
-      reviewHeadParentCommits:
-        head === MOMO_VEROXA_READY_V4_BASE_COMMIT
-          ? [MOMO_VEROXA_READY_V4_BASE_COMMIT]
-          : parents,
+      reviewHeadParentCommits: [MOMO_VEROXA_READY_V4_BASE_COMMIT],
       requiredPaths: MOMO_VEROXA_READY_V4_REQUIRED_PATHS,
       pathListContract: {
         count: MOMO_VEROXA_READY_V4_REQUIRED_PATHS.length,
@@ -658,7 +668,12 @@ function candidateShape(head: string): CandidateShape | null {
   }
   if (parents.length === 2) {
     const reviewHeadCommit = parents[1] || "";
-    const reviewHeadParentCommits = commitParents(reviewHeadCommit);
+    const reviewHeadParentCommits = hasExactLinearAncestry(
+      reviewHeadCommit,
+      MOMO_VEROXA_READY_V4_BASE_COMMIT,
+    )
+      ? [MOMO_VEROXA_READY_V4_BASE_COMMIT]
+      : commitParents(reviewHeadCommit);
     const route = classifyIntegratedReleaseMergeContext(
       {
         head,

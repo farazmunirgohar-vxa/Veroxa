@@ -59,11 +59,11 @@
       "changedPathCount": 50,
       "changedPathListSha256": "133bd4762a52eb80dd7dce7bf382ec2fdbdabc51ec774c815437e5ba86b554d1",
       "sitesFileCount": 263,
-      "sitesTreeSha256": "8d348e5c9d07a3183cd1e9992b069ca62da3555a7b63118b3cee63fb9a039bdf",
+      "sitesTreeSha256": "49246e90dcc96b732e8dfaa6c464743828905651863a46442eafe4c218c98f6c",
       "migrationFileCount": 65,
       "migrationTreeSha256": "44daf1549e1cca0bd190b0773bcd2222a276afdaafca09ea18c6457d90d45a05",
       "edgeFunctionFileCount": 10,
-      "edgeFunctionTreeSha256": "f1b762c3cdb2aee20f7b8effe18ea3a9309cb756125a9001f39d117cd1f23eae"
+      "edgeFunctionTreeSha256": "c4a4c9fe4902f6534d39b9666d44e979c9c71ad0540b5b66b0f79f38c214944a"
     },
     "forwardMigration": {
       "filename": "20260824190000_momo_veroxa_ready_preparation_v4.sql",

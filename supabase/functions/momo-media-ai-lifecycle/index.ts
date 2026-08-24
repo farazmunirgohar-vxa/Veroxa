@@ -75,8 +75,9 @@ function namedEnvironmentKey(
     try {
       const parsed = JSON.parse(dictionary);
       if (isPlainObject(parsed)) {
-        const preferred =
-          typeof parsed.default === "string" ? parsed.default.trim() : "";
+        const preferred = typeof parsed.default === "string"
+          ? parsed.default.trim()
+          : "";
         if (preferred.startsWith(modernPrefix)) return preferred;
         const fallback = Object.values(parsed).find(
           (value) =>
@@ -101,14 +102,16 @@ async function rawRequestBody(request: Request): Promise<string | null> {
     !Number.isSafeInteger(declaredLength) ||
     declaredLength < 0 ||
     declaredLength > MAX_REQUEST_BYTES
-  )
+  ) {
     return null;
+  }
   const raw = await request.text();
   if (
     raw.length < 2 ||
     new TextEncoder().encode(raw).byteLength > MAX_REQUEST_BYTES
-  )
+  ) {
     return null;
+  }
   return raw;
 }
 
@@ -169,8 +172,9 @@ async function exactTerminalReplay(
     !candidate ||
     candidate.requested_by !== actorId ||
     candidate.request_hash !== body.requestHash
-  )
+  ) {
     return null;
+  }
   if (body.operation === "fail") {
     return candidate.status === "failed" &&
         candidate.provider_error_code === body.errorCode
@@ -178,15 +182,15 @@ async function exactTerminalReplay(
       : null;
   }
   return candidate.status === "pending_review" &&
-    candidate.provider_request_id === body.providerRequestId &&
-    candidate.storage_path === body.storagePath &&
-    Number(candidate.file_size) === body.fileSize &&
-    Number(candidate.output_width) === body.width &&
-    Number(candidate.output_height) === body.height &&
-    candidate.content_sha256 === body.contentSha256 &&
-    Number(candidate.accounted_microusd) === body.accountedMicrousd &&
-    candidate.accounting_basis === body.accountingBasis &&
-    jsonEqual(candidate.provider_usage, body.providerUsage)
+      candidate.provider_request_id === body.providerRequestId &&
+      candidate.storage_path === body.storagePath &&
+      Number(candidate.file_size) === body.fileSize &&
+      Number(candidate.output_width) === body.width &&
+      Number(candidate.output_height) === body.height &&
+      candidate.content_sha256 === body.contentSha256 &&
+      Number(candidate.accounted_microusd) === body.accountedMicrousd &&
+      candidate.accounting_basis === body.accountingBasis &&
+      jsonEqual(candidate.provider_usage, body.providerUsage)
     ? candidate.id
     : null;
 }
@@ -196,8 +200,9 @@ Deno.serve(async (request: Request): Promise<Response> => {
     return response({ error: "method_not_allowed" }, 405);
   }
   const authorization = request.headers.get("authorization")?.trim() || "";
-  if (!authorization.startsWith("Bearer ") || authorization.length > 8_200)
+  if (!authorization.startsWith("Bearer ") || authorization.length > 8_200) {
     return response({ error: "team_access_required" }, 403);
+  }
   const accessToken = authorization.slice("Bearer ".length);
   const rawBody = await rawRequestBody(request);
   if (!rawBody) return response({ error: "invalid_request" }, 400);
@@ -211,8 +216,8 @@ Deno.serve(async (request: Request): Promise<Response> => {
         nonce: request.headers.get("x-veroxa-media-ai-nonce")?.trim() || "",
         accessToken,
         body: rawBody,
-        signature:
-          request.headers.get("x-veroxa-media-ai-signature")?.trim() || "",
+        signature: request.headers.get("x-veroxa-media-ai-signature")?.trim() ||
+          "",
       }),
   );
   if (!bridgeVerified) {
