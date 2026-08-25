@@ -34,6 +34,10 @@ import {
   assertCodebasePolishCandidate,
   isCodebasePolishCandidate,
 } from "./codebase-polish-candidate";
+import {
+  assertRestaurantMediaRequirementsRemovalReconciliation,
+  isRestaurantMediaRequirementsRemovalReconciliation,
+} from "./restaurant-media-requirements-removal-reconciliation";
 if (isCodebasePolishCandidate()) {
   assertCodebasePolishCandidate();
   const raw = readFileSync(
@@ -45,6 +49,18 @@ if (isCodebasePolishCandidate()) {
   }
   console.log(
     "PASS: codebase polish preserves immutable RR history, records its focused maintenance review, and makes no production mutation claim.",
+  );
+} else if (isRestaurantMediaRequirementsRemovalReconciliation()) {
+  assertRestaurantMediaRequirementsRemovalReconciliation();
+  const raw = readFileSync(
+    resolve(repoRoot, "artifacts/veroxa/docs/RR_RELEASE_CHECKPOINT.json"),
+    "utf8",
+  );
+  if (/^(<<<<<<<|=======|>>>>>>>)/mu.test(raw)) {
+    throw new Error("RR checkpoint contains merge markers");
+  }
+  console.log(
+    "PASS: the PR #214-rooted restaurant media follow-up preserves immutable RR history and makes no merge, production mutation, or external-action claim.",
   );
 } else if (isMomoReadyV4BypassLockReconciliation()) {
   assertMomoReadyV4BypassLockReconciliation();

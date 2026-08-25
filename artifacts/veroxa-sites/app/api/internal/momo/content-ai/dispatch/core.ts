@@ -315,7 +315,9 @@ function dispatchClaim(
     !isMomoContentUuid(row.restaurant_id) ||
     !isMomoContentUuid(row.requested_by) ||
     typeof row.source_storage_path !== "string" ||
-    row.source_mime_type !== "image/jpeg" ||
+    !["image/jpeg", "image/png", "image/webp"].includes(
+      String(row.source_mime_type),
+    ) ||
     !Number.isSafeInteger(row.source_file_size) ||
     Number(row.source_file_size) < 1 ||
     Number(row.source_file_size) > MOMO_CONTENT_AI_MAX_SOURCE_BYTES ||
@@ -383,7 +385,10 @@ function dispatchClaim(
     status: "reserved",
     requestHash: row.request_hash,
     sourceStoragePath: row.source_storage_path,
-    sourceMimeType: "image/jpeg",
+    sourceMimeType: row.source_mime_type as
+      | "image/jpeg"
+      | "image/png"
+      | "image/webp",
     sourceFileSize: Number(row.source_file_size),
     sourceContentSha256: row.source_content_sha256,
     sourceWidth: Number(row.source_width),
@@ -528,10 +533,11 @@ export function createMomoContentAiDispatchHandler(
     }
     if (
       !sourceResponse.ok ||
-      !sourceResponse.headers
+      sourceResponse.headers
         .get("content-type")
-        ?.toLowerCase()
-        .startsWith("image/jpeg")
+        ?.split(";", 1)[0]
+        .trim()
+        .toLowerCase() !== claim.sourceMimeType
     ) {
       const recorded = await release("source_download_unavailable", true);
       return noStore(

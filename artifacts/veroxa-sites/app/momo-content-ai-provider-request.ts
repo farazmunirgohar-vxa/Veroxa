@@ -44,7 +44,7 @@ export type MomoContentAiReservation = {
     | "failed";
   requestHash: string;
   sourceStoragePath: string;
-  sourceMimeType: "image/jpeg";
+  sourceMimeType: "image/jpeg" | "image/png" | "image/webp";
   sourceFileSize: number;
   sourceContentSha256: string;
   sourceWidth: number;
@@ -132,8 +132,8 @@ export function momoContentAiReservationFitsProviderEnvelope(
     Math.ceil(reservation.sourceWidth / MOMO_CONTENT_AI_VISION_PATCH_EDGE) *
     Math.ceil(reservation.sourceHeight / MOMO_CONTENT_AI_VISION_PATCH_EDGE);
   return (
-    reservation.sourceWidth >= 320 &&
-    reservation.sourceHeight >= 250 &&
+    reservation.sourceWidth >= 1 &&
+    reservation.sourceHeight >= 1 &&
     reservation.sourceWidth <= MOMO_CONTENT_AI_MAX_SOURCE_WIDTH &&
     reservation.sourceHeight <= MOMO_CONTENT_AI_MAX_SOURCE_HEIGHT &&
     visionPatches <= MOMO_CONTENT_AI_MAX_VISION_PATCHES &&

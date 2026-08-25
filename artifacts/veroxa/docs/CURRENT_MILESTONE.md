@@ -1,4 +1,31 @@
-# Current Milestone — Momo Owner Confirmation and Veroxa Ready Preparation v4
+# Current Milestone — Restaurant Media Requirements Removal Follow-up
+
+<!-- MOMO_RESTAURANT_MEDIA_REQUIREMENTS_REMOVAL_V1_20260825_BEGIN -->
+## Current verdict
+
+**SEPARATE SOURCE FOLLOW-UP IN REVIEW — PR #214 is merged at exact main
+`2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41`. This candidate removes
+restaurant-facing technical media requirements and makes Veroxa responsible
+for repair and conversion to the maximum safe supported capability.**
+
+The restaurant now chooses the image it has, confirms ownership or permission,
+and confirms that the image depicts a current offering. The UI exposes no JPEG,
+file-size, pixel-dimension, or aspect-ratio specification. The original is
+preserved before inspection. JPEG, PNG, and WebP can continue through the
+verified path; another declared image format receives a durable Veroxa-owned
+conversion exception without asking the restaurant to re-upload.
+
+Rights, tenant, current-offering, byte-verification, exact-package, Team
+decision, and external-action locks remain in force. Nothing in this candidate
+connects an account, schedules, posts, publishes, messages, or performs a
+provider write.
+
+The branch `fix/restaurant-media-requirements-removal-20260824` is based on the
+exact PR #214 merge. Its forward migration, Edge mirror, and Sites changes are
+source only. Publishing the separate review PR is authorized; merging it,
+applying Supabase, deploying Edge, publishing Sites, and running real media are
+not authorized by this follow-up.
+<!-- MOMO_RESTAURANT_MEDIA_REQUIREMENTS_REMOVAL_V1_20260825_END -->
 
 <!-- VEROXA_CODEBASE_POLISH_20260825_BEGIN -->
 ## 2026-08-25 — repository cleanup candidate

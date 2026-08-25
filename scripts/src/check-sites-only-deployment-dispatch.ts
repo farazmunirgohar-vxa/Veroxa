@@ -35,10 +35,19 @@ import {
   assertCodebasePolishCandidate,
   isCodebasePolishCandidate,
 } from "./codebase-polish-candidate";
+import {
+  assertRestaurantMediaRequirementsRemovalReconciliation,
+  isRestaurantMediaRequirementsRemovalReconciliation,
+} from "./restaurant-media-requirements-removal-reconciliation";
 if (isCodebasePolishCandidate()) {
   assertCodebasePolishCandidate();
   console.log(
     "PASS: codebase polish changes no Sites, Edge, or production source and makes no deployment claim.",
+  );
+} else if (isRestaurantMediaRequirementsRemovalReconciliation()) {
+  assertRestaurantMediaRequirementsRemovalReconciliation();
+  console.log(
+    "PASS: the restaurant media follow-up preserves exact Sites and Edge candidate source while making no deployment or publication claim.",
   );
 } else if (isMomoReadyV4BypassLockReconciliation()) {
   assertMomoReadyV4BypassLockReconciliation();

@@ -38,6 +38,10 @@ import {
   assertCodebasePolishCandidate,
   isCodebasePolishCandidate,
 } from "./codebase-polish-candidate";
+import {
+  assertRestaurantMediaRequirementsRemovalReconciliation,
+  isRestaurantMediaRequirementsRemovalReconciliation,
+} from "./restaurant-media-requirements-removal-reconciliation";
 
 const failures: string[] = [];
 const must = (condition: boolean, message: string): void => {
@@ -61,7 +65,23 @@ if (isCodebasePolishCandidate()) {
     process.exit(1);
   }
   console.log(
-    "PASS: codebase polish is exactly rooted at PR #214 main; the historical deployment manifest is unchanged and no production action is claimed.",
+    "PASS: codebase polish is exactly reconciled to PR #215 main; the historical deployment manifest is unchanged and no production action is claimed.",
+  );
+  process.exit(0);
+}
+
+if (isRestaurantMediaRequirementsRemovalReconciliation()) {
+  try {
+    assertRestaurantMediaRequirementsRemovalReconciliation();
+  } catch (error) {
+    failures.push(error instanceof Error ? error.message : String(error));
+  }
+  if (failures.length > 0) {
+    for (const failure of failures) console.error("FAIL:", failure);
+    process.exit(1);
+  }
+  console.log(
+    "PASS: the restaurant media follow-up is exactly rooted at merged PR #214; the historical deployment manifest remains immutable and no production action is claimed.",
   );
   process.exit(0);
 }

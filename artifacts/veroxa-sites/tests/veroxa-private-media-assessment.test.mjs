@@ -477,8 +477,15 @@ test("development proxy can assess privately but only current real-owner authori
     associationEvidenceClass: "real_owner",
   };
   assert.equal(canProceedFromAssessmentToRestaurantContent(eligible), true);
+  assert.equal(canProceedFromAssessmentToRestaurantContent({
+    ...eligible,
+    sourceMimeType: "image/png",
+  }), true);
+  assert.equal(canProceedFromAssessmentToRestaurantContent({
+    ...eligible,
+    sourceMimeType: "image/webp",
+  }), true);
   for (const override of [
-    { sourceMimeType: "image/png" },
     { assessment: { ...validAssessment(), subject: "drink" } },
     { assessment: { ...validAssessment(), subject: "food_and_drink" } },
     { assessment: { ...validAssessment(), subject: "dining_scene" } },

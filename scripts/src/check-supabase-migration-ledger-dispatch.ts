@@ -45,10 +45,19 @@ import {
   assertCodebasePolishCandidate,
   isCodebasePolishCandidate,
 } from "./codebase-polish-candidate";
+import {
+  assertRestaurantMediaRequirementsRemovalReconciliation,
+  isRestaurantMediaRequirementsRemovalReconciliation,
+} from "./restaurant-media-requirements-removal-reconciliation";
 if (isCodebasePolishCandidate()) {
   assertCodebasePolishCandidate();
   console.log(
     "PASS: codebase polish changes no Supabase migration or Edge source and makes no database-apply claim.",
+  );
+} else if (isRestaurantMediaRequirementsRemovalReconciliation()) {
+  assertRestaurantMediaRequirementsRemovalReconciliation();
+  console.log(
+    "PASS: the restaurant media follow-up carries the exact mirrored 68-file source chain with its forward-only final migration unapplied to production.",
   );
 } else if (isMomoReadyV4BypassLockReconciliation()) {
   assertMomoReadyV4BypassLockReconciliation();

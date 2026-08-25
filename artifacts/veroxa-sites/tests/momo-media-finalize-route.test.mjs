@@ -641,22 +641,29 @@ test("rejects storage metadata mismatch before byte finalization", async () => {
   assert.match(calls.recordFailure[0].idempotencySha256, /^[0-9a-f]{64}$/u);
 });
 
-test("accepts a common portrait and rejects non-images, unsafe dimensions, and extreme ratios", async () => {
+test("accepts valid image dimensions and routes undecodable bytes to Veroxa conversion", async () => {
   const portrait = harness({
     download: async () => new Blob([jpeg(900, 1200)], { type: "image/jpeg" }),
     info: async () => ({ id: OBJECT_ID, version: "storage-v1", name: STORAGE_PATH, bucketId: "restaurant-media", size: jpeg(900, 1200).length, contentType: "image/jpeg" }),
   });
   assert.equal((await portrait.handler(request())).status, 200);
 
-  const cases = [
-    new Uint8Array(10 * 1024).fill(0x01),
+  const accepted = [
     jpeg(127, 250),
     jpeg(12_001, 7_000),
     jpeg(9_601, 12_001),
     jpeg(128, 400),
     jpeg(1200, 250),
   ];
-  for (const source of cases) {
+  for (const source of accepted) {
+    const candidate = harness({
+      download: async () => new Blob([source], { type: "image/jpeg" }),
+      info: async () => ({ id: OBJECT_ID, version: "storage-v1", name: STORAGE_PATH, bucketId: "restaurant-media", size: source.length, contentType: "image/jpeg" }),
+    });
+    assert.equal((await candidate.handler(request())).status, 200);
+  }
+
+  for (const source of [new Uint8Array(10 * 1024).fill(0x01)]) {
     const calls = [];
     const handler = createMomoMediaFinalizeHandler({
       authenticate: async () => ({ role: "client", restaurantId: RESTAURANT_ID, userId: USER_ID }),
@@ -672,7 +679,7 @@ test("accepts a common portrait and rejects non-images, unsafe dimensions, and e
     });
     const response = await handler(request());
     assert.equal(response.status, 422);
-    assert.equal((await response.json()).error, "media_not_assessable");
+    assert.equal((await response.json()).error, "media_format_conversion_required");
     assert.equal(calls.length, 0);
   }
 });

@@ -7,7 +7,7 @@ import type { MomoMediaFinalizeApiResult, MomoMediaFinalizeFailureReceipt } from
 import { updateHardenedVeroxaPassword } from "./veroxa-password-update.ts";
 import { getVeroxaSupabase } from "./veroxa-supabase.ts";
 import { requestVeroxaPrivateMediaAssessment, VeroxaPrivateMediaAssessmentRequestError, type VeroxaPrivateMediaAssessmentApiResult } from "./veroxa-private-media-assessment-client.ts";
-import { VEROXA_MEDIA_RESTAURANT_ASSOCIATIONS, VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_SOURCE_BYTES, VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_SOURCE_BYTES, VEROXA_PRIVATE_MEDIA_MIME_TYPES, parseVeroxaPrivateMediaAssessment, type VeroxaMediaEvidenceClass, type VeroxaMediaRestaurantAssociation, type VeroxaPrivateMediaAssessment, type VeroxaPrivateMediaMimeType } from "./veroxa-private-media-assessment.ts";
+import { VEROXA_MEDIA_RESTAURANT_ASSOCIATIONS, VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_SOURCE_BYTES, VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_SOURCE_BYTES, VEROXA_PRIVATE_MEDIA_MIME_PATTERN, parseVeroxaPrivateMediaAssessment, type VeroxaMediaEvidenceClass, type VeroxaMediaRestaurantAssociation, type VeroxaPrivateMediaAssessment } from "./veroxa-private-media-assessment.ts";
 
 export type MomoClientPublicConfig = {
   url: string;
@@ -1024,7 +1024,14 @@ function mediaUploadSession(value: unknown, restaurantId: string, mimeType: stri
   };
   const normalizedRestaurantId = restaurantId.toLowerCase();
   const path = typeof record.storage_path === "string" ? record.storage_path : "";
-  const extensionValid = mimeType === "image/png" ? path.endsWith(".png") : path.endsWith(".jpg") || path.endsWith(".jpeg");
+  const extension = mimeType === "image/jpeg"
+    ? /\.(?:jpg|jpeg)$/u
+    : mimeType === "image/png"
+      ? /\.png$/u
+      : mimeType === "image/webp"
+        ? /\.webp$/u
+        : /\.image$/u;
+  const extensionValid = extension.test(path);
   if (!isMomoContentUuid(record.upload_session_id) || !path.startsWith(`restaurants/${normalizedRestaurantId}/uploads/`) || !extensionValid || (record.session_status !== "initiated" && record.session_status !== "registered") || record.original_sha256 !== expectedOriginalSha256 || record.external_write_allowed !== false) return null;
   const assetId = isMomoContentUuid(record.asset_id) ? record.asset_id.toLowerCase() : null;
   const rightsId = isMomoContentUuid(record.rights_id) ? record.rights_id.toLowerCase() : null;
@@ -1133,7 +1140,7 @@ export async function uploadMomoClientMediaWithDependencies(
   dependencies: MomoClientMediaUploadDependencies,
 ): Promise<MomoClientMediaUploadOutcome> {
   if (!isMomoContentUuid(input.restaurantId)) throw new Error("invalid_restaurant_id");
-  if (!VEROXA_PRIVATE_MEDIA_MIME_TYPES.includes(input.file.type as VeroxaPrivateMediaMimeType)) throw new Error("invalid_media_type");
+  if (!VEROXA_PRIVATE_MEDIA_MIME_PATTERN.test(input.file.type)) throw new Error("invalid_media_type");
   if (input.file.size < MOMO_CLIENT_MIN_MEDIA_BYTES || input.file.size > MOMO_CLIENT_MAX_MEDIA_BYTES) {
     throw new Error("invalid_media_size");
   }
@@ -1154,7 +1161,13 @@ export async function uploadMomoClientMediaWithDependencies(
     const now = (dependencies.now ?? (() => new Date()))();
     const objectId = (dependencies.randomUuid ?? (() => crypto.randomUUID()))();
     if (!isMomoContentUuid(objectId)) throw new Error("media_upload_failed");
-    const extension = input.file.type === "image/png" ? "png" : "jpg";
+    const extension = input.file.type === "image/jpeg"
+      ? "jpg"
+      : input.file.type === "image/png"
+        ? "png"
+        : input.file.type === "image/webp"
+          ? "webp"
+          : "image";
     storagePath = `restaurants/${input.restaurantId.toLowerCase()}/uploads/${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, "0")}/${objectId.toLowerCase()}.${extension}`;
     const uploaded = await dependencies.client.storage.from("restaurant-media").upload(storagePath, input.file, {
       contentType: input.file.type,
