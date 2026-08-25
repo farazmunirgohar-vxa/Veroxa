@@ -41,7 +41,16 @@ import {
   assertMomoReadyV4BypassLockReconciliation,
   isMomoReadyV4BypassLockReconciliation,
 } from "./momo-ready-v4-bypass-lock-reconciliation";
-if (isMomoReadyV4BypassLockReconciliation()) {
+import {
+  assertReadyOutcomeReviewCandidate,
+  isReadyOutcomeReviewCandidate,
+} from "./ready-outcome-review-candidate";
+if (isReadyOutcomeReviewCandidate()) {
+  assertReadyOutcomeReviewCandidate();
+  console.log(
+    "PASS: Ready outcome review changes no migration or Edge source and makes no database-apply claim.",
+  );
+} else if (isMomoReadyV4BypassLockReconciliation()) {
   assertMomoReadyV4BypassLockReconciliation();
   console.log(
     "PASS: PR #214 carries the exact mirrored 67-file source chain, including the guarded pre-target preview fixture and forward-only migration 66, without claiming either is applied to production.",

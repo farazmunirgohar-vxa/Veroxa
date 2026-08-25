@@ -272,6 +272,8 @@ test("Team Ready UI gates approved-package access through fresh v3 scheduling st
   assert.match(card, /storagePath: readyPackage\.source_storage_path[\s\S]{0,700}readyImageVersions\.map\(\(image\)[\s\S]{0,300}storagePath: image\.storage_path/);
   assert.match(card, /aria-label="Original and Veroxa edited images"/);
   assert.match(card, /<strong>Original<\/strong>/);
+  assert.match(card, /momoReadySourceFormatLabel/);
+  assert.doesNotMatch(card, /Untouched JPEG/);
   assert.match(card, /Veroxa version \{image\.revision_generation \+ 1\}/);
   assert.match(card, /byReadyPackageId\.get\(current\.revision_of_ready_package_id\)/);
   assert.match(card, /readyImageVersions\.map\(\(image\) => \(/);
@@ -282,6 +284,8 @@ test("Team Ready UI gates approved-package access through fresh v3 scheduling st
   assert.match(card, /readyPackage\.output_payload\.altText/);
   assert.match(card, /readyPackage\.output_payload\.seoPhrases\.map\(\(item\)/);
   assert.match(card, /readyPackage\.output_payload\.hashtags\.map\(\(item\)/);
+  assert.match(card, /SEO-ready image filename/);
+  assert.match(card, /link\.download = seoReadyFilename/);
   assert.match(card, /Grounded only in verified restaurant details and visible media/);
   assert.match(card, /const comparisonRendered =[\s\S]{0,220}readyImageVersions\.every\(\(image\)[\s\S]{0,120}editedRenderedIds\.includes\(image\.candidate_id\)/);
   assert.match(card, /disabled=\{!comparisonRendered\}/);

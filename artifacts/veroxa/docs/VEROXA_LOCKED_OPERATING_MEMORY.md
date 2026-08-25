@@ -7,7 +7,9 @@
   the exact lineage, concise finished image and SEO change summaries, and the
   final platform package after media reaches Ready. SEO visibility includes
   the exact Ready alt text, local search phrases, discovery hashtags, and
-  platform-ready application.
+  platform-ready application plus the sanitized SEO-ready PNG filename used
+  for approved download. The original's format label comes from saved MIME
+  evidence and does not assume JPEG.
 - Model, prompt, assessment, tag/confidence, processing-stage, and raw audit
   detail remain backend evidence and are not Team-facing Ready work.
 - Exact hashes, storage identity, dimensions, lineage, and immutable decisions

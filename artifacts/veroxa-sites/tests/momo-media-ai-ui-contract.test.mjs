@@ -11,6 +11,8 @@ import {
   momoMediaAiFetch,
   momoMediaAiInspectionAllowsApproval,
   momoMediaAiNextUnattemptedRetryScope,
+  momoReadySeoFilename,
+  momoReadySourceFormatLabel,
 } from "../app/momo-media-ai-contract.ts";
 
 const centerUrl = new URL(
@@ -41,6 +43,29 @@ const lifecycleEdgeFunctionUrl = new URL(
   "../supabase/functions/momo-media-ai-lifecycle/index.ts",
   import.meta.url,
 );
+
+test("Ready media labels original formats accurately and produces a safe keyword filename", () => {
+  assert.equal(momoReadySourceFormatLabel("image/jpeg"), "JPEG");
+  assert.equal(momoReadySourceFormatLabel("image/png"), "PNG");
+  assert.equal(momoReadySourceFormatLabel("image/webp"), "WebP");
+  assert.equal(momoReadySourceFormatLabel("image/avif"), "image");
+  assert.equal(
+    momoReadySeoFilename([
+      "Momo House",
+      "Nepalese dumplings",
+      "San Antonio",
+    ]),
+    "momo-house-nepalese-dumplings-san-antonio-veroxa.png",
+  );
+  assert.equal(
+    momoReadySeoFilename(["../ <script>", "Crème & Café"]),
+    "script-creme-and-cafe-veroxa.png",
+  );
+  assert.equal(
+    momoReadySeoFilename([]),
+    "restaurant-ready-image-veroxa.png",
+  );
+});
 
 test("high-fidelity Media AI remains an automatic, approval-controlled private path beside the free manual editor", async () => {
   const center = await readFile(centerUrl, "utf8");

@@ -8,7 +8,8 @@ When media reaches Ready, Team reviews only what it needs to decide:
 1. the untouched original;
 2. every available Veroxa edited version in the saved revision lineage;
 3. concise explanations of the finished image and SEO changes, including the
-   exact Ready alt text, local search phrases, and discovery hashtags; and
+   exact Ready alt text, local search phrases, discovery hashtags, and the
+   sanitized SEO-ready PNG filename used for approved download; and
 4. the final Instagram, Facebook, and Google Business package showing how the
    validated SEO phrases were applied.
 
@@ -17,8 +18,13 @@ prompt, assessment, tag/confidence, processing-stage, and audit-payload detail.
 Backend byte identity, storage lineage, dimensions, decision history, and
 external-action locks remain intact.
 
+Original labels are derived from the saved MIME type, so JPEG, PNG, and WebP
+uploads are represented accurately. The finished-edit summary distinguishes
+faithful finishing, preserved original bytes, and the separately verified
+private output without claiming that every possible adjustment occurred.
+
 The source-only candidate is verified by a production build, artifact
-validation, lint, 594 application tests, and the repository Momo operating
+validation, lint, 595 application tests, and the repository Momo operating
 contract. It is rebased on connected GitHub main at PR #214 merge
 `2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41`; the last separately observed
 production baseline remains Sites v71 and Supabase migration 65. Faraz

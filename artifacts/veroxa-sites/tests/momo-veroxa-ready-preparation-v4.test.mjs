@@ -72,6 +72,9 @@ test("Veroxa Ready shows Team the verified original, all saved finished versions
   assert.match(operatingCenter, /readyPackage\.output_payload\.seoPhrases\.map/u);
   assert.match(operatingCenter, /readyPackage\.output_payload\.hashtags\.map/u);
   assert.match(operatingCenter, /readyPackage\.output_payload\.altText/u);
+  assert.match(operatingCenter, /momoReadySourceFormatLabel/u);
+  assert.match(operatingCenter, /SEO-ready image filename/u);
+  assert.match(operatingCenter, /link\.download = seoReadyFilename/u);
   assert.match(operatingCenter, /comparisonRendered/u);
   const card = operatingCenter.slice(
     operatingCenter.indexOf("function VeroxaReadyPackageCard"),

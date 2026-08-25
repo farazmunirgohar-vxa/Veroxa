@@ -44,7 +44,11 @@ import {
 } from "./momo-owner-truth-contract";
 import type { VeroxaPrivateMediaAssessment } from "./veroxa-private-media-assessment";
 import { MOMO_READY_V3_SCHEDULING_ATTESTATION } from "./momo-content-ai-contract";
-import { MOMO_READY_MEDIA_CHANGE_SUMMARY } from "./momo-media-ai-contract";
+import {
+  MOMO_READY_MEDIA_CHANGE_SUMMARY,
+  momoReadySeoFilename,
+  momoReadySourceFormatLabel,
+} from "./momo-media-ai-contract";
 import {
   addMomoMediaTag,
   applyMomoMediaUploadInstruction,
@@ -5673,6 +5677,12 @@ function VeroxaReadyPackageCard({
   const readyImage = readyImages.find(
     (image) => image.ready_package_id === readyPackage.id,
   );
+  const sourceFormatLabel = momoReadySourceFormatLabel(
+    readyPackage.source_mime_type,
+  );
+  const seoReadyFilename = momoReadySeoFilename(
+    readyPackage.output_payload.seoPhrases.map((item) => item.phrase),
+  );
   const readyImageVersions = useMemo(() => {
     if (!readyImage) return [];
     const byReadyPackageId = new Map(
@@ -5969,7 +5979,7 @@ function VeroxaReadyPackageCard({
             <figcaption>
               <strong>Original</strong>
               <small>
-                Untouched JPEG · {readyPackage.source_width} ×{" "}
+                Untouched {sourceFormatLabel} · {readyPackage.source_width} ×{" "}
                 {readyPackage.source_height}
               </small>
             </figcaption>
@@ -6101,6 +6111,10 @@ function VeroxaReadyPackageCard({
             </div>
           </article>
           <article>
+            <strong>SEO-ready image filename</strong>
+            <p>{seoReadyFilename}</p>
+          </article>
+          <article>
             <strong>Platform-ready SEO copy</strong>
             <p>
               The final Instagram, Facebook, and Google Business captions below
@@ -6126,7 +6140,7 @@ function VeroxaReadyPackageCard({
                 void runFreshApprovedPackageAction(() => {
                   const link = document.createElement("a");
                   link.href = currentEditedMediaUrl;
-                  link.download = `momo-veroxa-ready-${readyPackage.id}.png`;
+                  link.download = seoReadyFilename;
                   link.click();
                 })
               }

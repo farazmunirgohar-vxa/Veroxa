@@ -21,17 +21,19 @@ export const MOMO_MEDIA_AI_GOALS = {
 
 export const MOMO_READY_MEDIA_CHANGE_SUMMARY = [
   {
-    label: "Lighting",
-    detail: "Balanced exposure and white balance where needed.",
-  },
-  {
-    label: "Color & contrast",
-    detail: "Refined natural color and gentle contrast.",
-  },
-  {
-    label: "Food focus",
+    label: "Faithful finish",
     detail:
-      "Strengthened attention on the food and reduced minor non-food background distractions.",
+      "Exposure, white balance, natural color, gentle contrast, food focus, and minor non-food background distractions were refined only where needed.",
+  },
+  {
+    label: "Original preserved",
+    detail:
+      "The restaurant upload remains untouched and separately available for exact comparison.",
+  },
+  {
+    label: "Verified private output",
+    detail:
+      "Veroxa stored the finished private PNG separately and verified its exact bytes before Ready.",
   },
   {
     label: "Ready format",
@@ -39,6 +41,36 @@ export const MOMO_READY_MEDIA_CHANGE_SUMMARY = [
       "Prepared a high-quality 2048 × 2048 PNG for Instagram, Facebook, and Google Business.",
   },
 ] as const;
+
+export function momoReadySourceFormatLabel(mimeType: string): string {
+  if (mimeType === "image/jpeg") return "JPEG";
+  if (mimeType === "image/png") return "PNG";
+  if (mimeType === "image/webp") return "WebP";
+  return "image";
+}
+
+function momoReadySeoSlug(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/gu, "")
+    .toLowerCase()
+    .replace(/&/gu, " and ")
+    .replace(/[^a-z0-9]+/gu, "-")
+    .replace(/^-+|-+$/gu, "");
+}
+
+export function momoReadySeoFilename(
+  seoPhrases: readonly string[],
+): string {
+  const phraseSlugs = [
+    ...new Set(seoPhrases.map(momoReadySeoSlug).filter(Boolean)),
+  ].slice(0, 3);
+  const keywordStem = phraseSlugs
+    .join("-")
+    .slice(0, 72)
+    .replace(/-+$/gu, "");
+  return `${keywordStem || "restaurant-ready-image"}-veroxa.png`;
+}
 
 export type MomoMediaAiGoal = keyof typeof MOMO_MEDIA_AI_GOALS;
 export type MomoMediaAiQuality = "high";

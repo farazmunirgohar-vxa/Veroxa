@@ -5,21 +5,33 @@
 <!-- MOMO_READY_OUTCOME_REVIEW_20260824_BEGIN -->
 ## 2026-08-24 — outcome-only Ready comparison candidate
 
+- **Branch:** `feature/momo-ready-outcome-review-20260824`, based on PR #214
+  main `2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41`.
 - **Verdict:** SOURCE- AND TEST-VERIFIED, LOCAL ONLY. The Team Ready card now
   shows the untouched original, every saved Veroxa edited revision in the
   current lineage, the finished image and SEO edit summaries, and
   platform-ready output. The SEO summary exposes the exact package alt text,
-  local search phrases, discovery hashtags, and platform-ready usage.
+  local search phrases, discovery hashtags, an SEO-ready filename, and
+  platform-ready usage. The original label now reflects its saved JPEG, PNG,
+  or WebP MIME type instead of assuming JPEG.
 - **Backend boundary:** model, prompt, assessment, tag/confidence, processing,
   and audit evidence remain retained behind the Team surface. No schema, RLS,
   Storage, Edge, provider, or external-action behavior changed.
 - **Decision gate:** the original and every displayed revision are opened
   through exact size, MIME, SHA-256, and dimension verification. Approval still
   binds only the current Ready snapshot and current edited-image hash.
+- **Verified implementation:**
+  `d300fc935f0e2bf5e2f4ae75685bbd2e09c9b3e9`.
+- **Release-bound candidate:**
+  `6ed0870c6fa332f3c2d07a47b6b3336e94acebd2` adds the exact path/context
+  classifier and CI source attestation without changing product behavior.
 - **Verification:** production build and artifact validation passed; Sites lint
-  passed; all 594 application tests passed; the repository Momo operating
+  passed; all 595 application tests passed; the repository Momo operating
   contract passed. Original/current/multi-revision, missing-image, render,
-  approval, rejection, and external-write-lock assertions are covered.
+  filename sanitization, format labels, approval, rejection, and
+  external-write-lock assertions are covered. Root typechecks/build, all
+  repository release/strategy/security guards, the four-case private harness,
+  and exact-SHA attestation generation also pass on the committed candidate.
 - **Observed release baseline:** connected GitHub main is PR #214 merge
   `2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41`. The last separately observed
   production baseline remains Sites v71 and Supabase `ACTIVE_HEALTHY` with 65

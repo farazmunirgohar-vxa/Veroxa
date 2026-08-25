@@ -10,7 +10,8 @@ Status: compatibility redirect to the canonical R3 authority.
 `CURRENT_MILESTONE.md` controls: Team sees the original, all available Veroxa
 edited revisions, finished image and SEO change summaries, and final platform
 package only after Ready. The SEO summary uses the exact package alt text,
-local phrases, and hashtags. Processing and audit internals stay backend-only.
+local phrases, hashtags, and sanitized SEO-ready download filename. Original
+format labels come from the saved MIME type. Processing and audit internals stay backend-only.
 The change is a verified source candidate rebased on PR #214 merge
 `2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41`. Faraz authorized its branch push
 on 2026-08-25; it is not merged or deployed.

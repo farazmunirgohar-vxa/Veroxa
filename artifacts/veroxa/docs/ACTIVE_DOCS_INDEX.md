@@ -14,8 +14,9 @@ Supabase readback outranks written snapshots.
 The current source candidate makes the Team Ready view outcome-only: original,
 all available Veroxa edited revisions, concise finished image and SEO changes,
 and the final platform package. The SEO summary shows exact Ready alt text,
-local phrases, hashtags, and platform use. Backend processing/audit internals
-are retained but hidden from the Team card. It is rebased on PR #214 merge
+local phrases, hashtags, the sanitized SEO-ready download filename, and
+platform use. Original format labels reflect the saved MIME type. Backend
+processing/audit internals are retained but hidden from the Team card. It is rebased on PR #214 merge
 `2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41` and source/test verified. Faraz
 authorized the branch push on 2026-08-25; merge, deployment, and production
 readback remain unperformed.

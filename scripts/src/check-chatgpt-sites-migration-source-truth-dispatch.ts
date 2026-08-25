@@ -31,7 +31,16 @@ import {
   assertMomoReadyV4BypassLockReconciliation,
   isMomoReadyV4BypassLockReconciliation,
 } from "./momo-ready-v4-bypass-lock-reconciliation";
-if (isMomoReadyV4BypassLockReconciliation()) {
+import {
+  assertReadyOutcomeReviewCandidate,
+  isReadyOutcomeReviewCandidate,
+} from "./ready-outcome-review-candidate";
+if (isReadyOutcomeReviewCandidate()) {
+  assertReadyOutcomeReviewCandidate();
+  console.log(
+    "PASS: Ready outcome review preserves GitHub as canonical source and makes no live Sites claim.",
+  );
+} else if (isMomoReadyV4BypassLockReconciliation()) {
   assertMomoReadyV4BypassLockReconciliation();
   console.log(
     "PASS: PR #214 binds the exact 265-file Sites candidate, mirrored 67-migration source, preview-only prerequisite, and forward-only Ready v4 bypass lock without claiming publication or database apply.",
