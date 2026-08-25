@@ -58,7 +58,7 @@ jobs:
           # shell block from its exact merged main commit, while temporarily
           # holding migrations 66 through 68. The guarded preview prerequisite becomes an
           # extra clean-chain migration before the historical upload-to-Ready
-          # migration. Then restore and apply the two ordered forward migrations.
+          # migration. Then restore and apply the three ordered forward migrations.
           frozen_v4_commit="057ad2a2036b0a178a0da499b3823eabb51d044f"
           preview_fixture_migration="20260712213931_preview_momo_scope_fixture_v1.sql"
           legacy_lock_migration="20260824220000_momo_ready_v4_legacy_decision_bypass_lock.sql"
