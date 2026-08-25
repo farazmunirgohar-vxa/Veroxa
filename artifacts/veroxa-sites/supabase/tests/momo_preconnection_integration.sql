@@ -730,14 +730,15 @@ begin
     ) then
     raise exception 'momo_evidence_backed_owner_promotion_failed';
   end if;
-  update public.veroxa_momo_evidence_authorities authority
-  set evidence_class = 'development_proxy',
-      notes = 'Rollback-only development proxy restored after owner-promotion proof.'
-  where authority.restaurant_id = target_restaurant_id
-    and authority.user_id = promoted_id;
-end $$;
+end $;
 
 reset role;
+
+update public.veroxa_momo_evidence_authorities authority
+set evidence_class = 'development_proxy',
+    notes = 'Rollback-only development proxy restored after owner-promotion proof.'
+where authority.restaurant_id = current_setting('veroxa.test.restaurant_id')::uuid
+  and authority.user_id = current_setting('veroxa.test.proxy_id')::uuid;
 
 -- The development proxy cannot read the consent table, receive consent rows in
 -- its snapshot, or decide an action.
