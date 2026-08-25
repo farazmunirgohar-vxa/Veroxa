@@ -7,19 +7,23 @@ When media reaches Ready, Team reviews only what it needs to decide:
 
 1. the untouched original;
 2. every available Veroxa edited version in the saved revision lineage;
-3. a concise explanation of the finished changes; and
-4. the final Instagram, Facebook, and Google Business package.
+3. concise explanations of the finished image and SEO changes, including the
+   exact Ready alt text, local search phrases, and discovery hashtags; and
+4. the final Instagram, Facebook, and Google Business package showing how the
+   validated SEO phrases were applied.
 
 The processing path stays backend-only. The Team Ready card omits model,
 prompt, assessment, tag/confidence, processing-stage, and audit-payload detail.
 Backend byte identity, storage lineage, dimensions, decision history, and
 external-action locks remain intact.
 
-The local source-only candidate is verified by a production build, artifact
+The source-only candidate is verified by a production build, artifact
 validation, lint, 594 application tests, and the repository Momo operating
-contract. GitHub main/Sites v71/Supabase migration 65 remain the observed live
-baseline. Public GitHub push, merge, Sites publication, and live behavior are
-not claimed or authorized by this local build.
+contract. It is rebased on connected GitHub main at PR #214 merge
+`2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41`; the last separately observed
+production baseline remains Sites v71 and Supabase migration 65. Faraz
+authorized the branch push on 2026-08-25. Merge, Sites publication, and live
+behavior are not claimed or authorized by that branch-push approval.
 <!-- MOMO_READY_OUTCOME_REVIEW_20260824_END -->
 
 <!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_BEGIN -->

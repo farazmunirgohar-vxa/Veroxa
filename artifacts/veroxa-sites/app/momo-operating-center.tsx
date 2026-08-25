@@ -5833,10 +5833,10 @@ function VeroxaReadyPackageCard({
       <div className="momo-callout">
         <strong>Veroxa Ready · Team decision required</strong>
         <p>
-          Compare the untouched original with Veroxa’s finished version, review
-          the changes, then check the final Instagram, Facebook, and Google
-          Business package. This package has no posting time, schedule, or
-          external action.
+          Compare the untouched original with Veroxa’s finished versions,
+          review the image and SEO changes, then check the final Instagram,
+          Facebook, and Google Business package. This package has no posting
+          time, schedule, or external action.
         </p>
       </div>
       {reviewState === "awaiting_team_review" && (
@@ -6071,6 +6071,50 @@ function VeroxaReadyPackageCard({
           </p>
         </section>
       )}
+      <section
+        className="momo-ready-change-summary momo-ready-seo-summary"
+        aria-label="SEO changes Veroxa made"
+      >
+        <div>
+          <p className="eyebrow">FINISHED SEO EDIT SUMMARY</p>
+          <h3>SEO changes Veroxa made</h3>
+        </div>
+        <div className="momo-ready-change-grid">
+          <article>
+            <strong>Accessible image description</strong>
+            <p>{readyPackage.output_payload.altText}</p>
+          </article>
+          <article>
+            <strong>Local search phrases</strong>
+            <div className="momo-tag-row">
+              {readyPackage.output_payload.seoPhrases.map((item) => (
+                <span key={item.id}>{item.phrase}</span>
+              ))}
+            </div>
+          </article>
+          <article>
+            <strong>Discovery hashtags</strong>
+            <div className="momo-tag-row">
+              {readyPackage.output_payload.hashtags.map((item) => (
+                <span key={item.id}>{item.tag}</span>
+              ))}
+            </div>
+          </article>
+          <article>
+            <strong>Platform-ready SEO copy</strong>
+            <p>
+              The final Instagram, Facebook, and Google Business captions below
+              include the validated local search phrases selected for each
+              platform.
+            </p>
+          </article>
+        </div>
+        <p className="momo-form-note">
+          Grounded only in verified restaurant details and visible media. No
+          unsupported menu, ingredient, offer, ranking, or location claim was
+          added.
+        </p>
+      </section>
       {currentEditedMediaUrl && (
         <>
           {schedulingApproved && (
@@ -6342,7 +6386,7 @@ function ContentPanel(
       <MomoIntro
         eyebrow={restaurantName.toLocaleUpperCase("en-US")}
         title="Content"
-        description="At Ready, Team sees the untouched original, Veroxa’s finished version, a concise edit summary, and the final Instagram, Facebook, and Google Business package. Team then approves or rejects the exact result."
+        description="At Ready, Team sees the untouched original, every available Veroxa version, concise image and SEO edit summaries, and the final Instagram, Facebook, and Google Business package. Team then approves or rejects the exact result."
       />
       <SafetyBoundary role={role} />
       <div
@@ -6510,9 +6554,9 @@ function ContentPanel(
               <p className="eyebrow">VEROXA READY · TEAM DECISION</p>
               <h2>Validated {restaurantName} packages</h2>
               <small>
-                Compare the original and finished image, review what changed,
-                then approve the exact package for scheduling or reject it with
-                a typed reason. No external action happens automatically.
+                Compare the original and finished versions, review the image
+                and SEO changes, then approve the exact package for scheduling
+                or reject it with a typed reason. No external action happens automatically.
               </small>
             </div>
             <span>{veroxaReadyPackages.length}</span>
@@ -6520,7 +6564,7 @@ function ContentPanel(
           {veroxaReadyPackages.length === 0 ? (
             <EmptyState
               title="Nothing is Veroxa Ready yet."
-              detail="Finished packages will appear here with the original, Veroxa’s edited version, the edit summary, and all platform-ready copy. Team does not need to manage the processing steps."
+              detail="Finished packages will appear here with the original, all available Veroxa versions, image and SEO edit summaries, and all platform-ready copy. Team does not need to manage the processing steps."
             />
           ) : (
             <div className="momo-content-list">

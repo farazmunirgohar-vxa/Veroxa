@@ -11,11 +11,14 @@ Read `CURRENT_MILESTONE.md`, then `CURRENT_BUILD_STATUS.md`, then
 `VEROXA_LOCKED_OPERATING_MEMORY.md`. Exact connected GitHub, Sites, and
 Supabase readback outranks written snapshots.
 
-The current local candidate makes the Team Ready view outcome-only: original,
-all available Veroxa edited revisions, concise finished changes, and the final
-platform package. Backend processing/audit internals are retained but hidden
-from the Team card. It is source/test verified only; public GitHub publication,
-merge, deployment, and production readback remain unperformed.
+The current source candidate makes the Team Ready view outcome-only: original,
+all available Veroxa edited revisions, concise finished image and SEO changes,
+and the final platform package. The SEO summary shows exact Ready alt text,
+local phrases, hashtags, and platform use. Backend processing/audit internals
+are retained but hidden from the Team card. It is rebased on PR #214 merge
+`2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41` and source/test verified. Faraz
+authorized the branch push on 2026-08-25; merge, deployment, and production
+readback remain unperformed.
 <!-- MOMO_READY_OUTCOME_REVIEW_20260824_END -->
 
 <!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_BEGIN -->

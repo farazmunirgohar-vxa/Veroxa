@@ -803,6 +803,10 @@ for (const marker of [
   "Original and Veroxa edited images",
   "Changes Veroxa made",
   "MOMO_READY_MEDIA_CHANGE_SUMMARY",
+  "SEO changes Veroxa made",
+  "readyPackage.output_payload.seoPhrases.map",
+  "readyPackage.output_payload.hashtags.map",
+  "readyPackage.output_payload.altText",
 ]) {
   must(
     readyCard.includes(marker),

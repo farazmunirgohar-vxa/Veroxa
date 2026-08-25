@@ -68,6 +68,10 @@ test("Veroxa Ready shows Team the verified original, all saved finished versions
   assert.match(operatingCenter, /revision_of_ready_package_id/u);
   assert.match(operatingCenter, /Changes Veroxa made/u);
   assert.match(operatingCenter, /MOMO_READY_MEDIA_CHANGE_SUMMARY\.map/u);
+  assert.match(operatingCenter, /SEO changes Veroxa made/u);
+  assert.match(operatingCenter, /readyPackage\.output_payload\.seoPhrases\.map/u);
+  assert.match(operatingCenter, /readyPackage\.output_payload\.hashtags\.map/u);
+  assert.match(operatingCenter, /readyPackage\.output_payload\.altText/u);
   assert.match(operatingCenter, /comparisonRendered/u);
   const card = operatingCenter.slice(
     operatingCenter.indexOf("function VeroxaReadyPackageCard"),

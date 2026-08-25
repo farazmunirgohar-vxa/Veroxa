@@ -277,6 +277,12 @@ test("Team Ready UI gates approved-package access through fresh v3 scheduling st
   assert.match(card, /readyImageVersions\.map\(\(image\) => \(/);
   assert.match(card, /aria-label="Changes Veroxa made"/);
   assert.match(card, /MOMO_READY_MEDIA_CHANGE_SUMMARY\.map\(\(change\)/);
+  assert.match(card, /aria-label="SEO changes Veroxa made"/);
+  assert.match(card, /FINISHED SEO EDIT SUMMARY/);
+  assert.match(card, /readyPackage\.output_payload\.altText/);
+  assert.match(card, /readyPackage\.output_payload\.seoPhrases\.map\(\(item\)/);
+  assert.match(card, /readyPackage\.output_payload\.hashtags\.map\(\(item\)/);
+  assert.match(card, /Grounded only in verified restaurant details and visible media/);
   assert.match(card, /const comparisonRendered =[\s\S]{0,220}readyImageVersions\.every\(\(image\)[\s\S]{0,120}editedRenderedIds\.includes\(image\.candidate_id\)/);
   assert.match(card, /disabled=\{!comparisonRendered\}/);
   assert.doesNotMatch(card, /aria-label="Media visual assessment"/);

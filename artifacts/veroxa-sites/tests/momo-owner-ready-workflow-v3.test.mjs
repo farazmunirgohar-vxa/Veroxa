@@ -183,6 +183,7 @@ test("workspace and UI retain v3 status while decisions use image-bound v4 seman
   assert.match(operatingCenter, /Instagram, Facebook, and Google Business/u);
   assert.match(operatingCenter, /Open original & Veroxa versions/u);
   assert.match(operatingCenter, /Changes Veroxa made/u);
+  assert.match(operatingCenter, /SEO changes Veroxa made/u);
   assert.match(clientPortal, /original is preserved and every generated image is byte-verified/u);
   assert.doesNotMatch(clientPortal, /safe enhancement when eligible/u);
 });

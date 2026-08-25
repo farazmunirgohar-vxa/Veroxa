@@ -8,9 +8,12 @@ Status: compatibility redirect to the canonical R3 authority.
 ## 2026-08-24 — current Team Ready-review direction
 
 `CURRENT_MILESTONE.md` controls: Team sees the original, all available Veroxa
-edited revisions, the finished change summary, and final platform package only
-after Ready. Processing and audit internals stay backend-only. The change is a
-verified local source candidate and is not pushed, merged, or deployed.
+edited revisions, finished image and SEO change summaries, and final platform
+package only after Ready. The SEO summary uses the exact package alt text,
+local phrases, and hashtags. Processing and audit internals stay backend-only.
+The change is a verified source candidate rebased on PR #214 merge
+`2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41`. Faraz authorized its branch push
+on 2026-08-25; it is not merged or deployed.
 <!-- MOMO_READY_OUTCOME_REVIEW_20260824_END -->
 
 <!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_BEGIN -->
