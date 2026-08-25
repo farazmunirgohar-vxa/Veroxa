@@ -59,10 +59,13 @@ const REQUIRED_PATHS = [
   "scripts/src/restaurant-media-requirements-removal-reconciliation.ts",
   "supabase/functions/_shared/momo-content-ai-lifecycle-contract.ts",
   `supabase/migrations/${MEDIA_MIGRATION}`,
+  "supabase/tests/momo_media_ingestion_path_regex_repair_v1.sql",
+  "supabase/tests/momo_owner_ready_private_media_controls_v1.sql",
+  "supabase/tests/momo_preconnection_integration.sql",
   "supabase/tests/restaurant_media_requirements_removal.sql",
 ] as const;
 const PATH_LIST_SHA256 =
-  "acdaecc9f3f4c720f2eaa340a6e0f5d30aa6a5dc749fa185ce890b36f4504324";
+  "ed81d0bbab405eba9e9acf45bfe2e5c00c30334ca8812f535142d0c26f436581";
 const SITES_FILE_COUNT = 267;
 const SITES_TREE_SHA256 =
   "4c7d7d1b2eb8bdfce0cee2866880445da5bc2a330827a8ef4259dec04550db0f";

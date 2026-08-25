@@ -74,7 +74,7 @@ begin
   ));
   if pg_catalog.strpos(
        source,
-       'source_mime_type in (''image/jpeg'', ''image/png'', ''image/webp'')'
+       'source_mime_type in (''image/jpeg'',''image/png'',''image/webp'')'
      ) = 0
      or pg_catalog.strpos(source, 'source_file_size between 1 and 20971520') = 0
      or pg_catalog.strpos(source, 'not budget.external_publishing_authorized') = 0
@@ -87,7 +87,7 @@ begin
   ));
   if pg_catalog.strpos(
        source,
-       'source_mime_type not in (''image/jpeg'', ''image/png'', ''image/webp'')'
+       'source_mime_type not in (''image/jpeg'',''image/png'',''image/webp'')'
      ) = 0
      or pg_catalog.strpos(source, 'workflow_mode = ''team_candidate_v1''') = 0
      or pg_catalog.strpos(source, 'workflow_mode = ''veroxa_ready_v4''') = 0

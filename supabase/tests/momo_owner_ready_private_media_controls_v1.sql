@@ -975,8 +975,8 @@ begin
     verification_snapshot, verification_canonical,
     verification_sha256, repeat('0', 64), owner_id
   ) finalized;
-  if intake_c is null or platform_ready then
-    raise exception 'Generic PNG intake was not assessment-only';
+  if intake_c is null or not platform_ready then
+    raise exception 'Supported PNG intake did not finalize platform-ready';
   end if;
   select reserved.assessment_id into overrun_assessment_id
   from public.veroxa_reserve_private_media_assessment_v1(
@@ -1325,7 +1325,7 @@ begin
     if sqlerrm <> 'private_media_evidence_is_append_only' then raise; end if;
   end;
 end $$;
-$private_media_behavior$, 'Private assessment requires current rights, supports bounded generic intake, settles measured overruns, reuses only assessment, and binds terminal association to the exact asset');
+$private_media_behavior$, 'Private assessment requires current rights, supports bounded verified intake, settles measured overruns, reuses only assessment, and binds terminal association to the exact asset');
 
 select lives_ok($ready_behavior$
 do $$
