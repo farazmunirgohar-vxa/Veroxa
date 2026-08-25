@@ -1,5 +1,34 @@
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- MOMO_RESTAURANT_MEDIA_REQUIREMENTS_REMOVAL_V1_20260825_BEGIN -->
+## 2026-08-25 — restaurant media requirements removal (current authority)
+
+Read `artifacts/veroxa/docs/CURRENT_STATE.json`, then
+`artifacts/veroxa/docs/CURRENT_MILESTONE.md`, then
+`artifacts/veroxa/docs/MOMO_RESTAURANT_MEDIA_REQUIREMENTS_REMOVAL_V1_RELEASE_CANDIDATE_20260825.json`.
+Exact connected GitHub and production readback outrank written snapshots.
+
+- **Lineage:** PR #214 reviewed head
+  `8596e329b8bd30ca97ca63643432fa00432a181e` is merged as exact main
+  `2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41`. The media-requirements work is
+  a separate follow-up rooted at that merge.
+- **Restaurant contract:** the restaurant chooses the image it has, confirms
+  permission or ownership, and confirms a current restaurant offering. Do not
+  expose JPEG, byte-size, pixel-dimension, or aspect-ratio requirements.
+- **Veroxa contract:** preserve the original before inspection. Continue
+  verified JPEG, PNG, and WebP automatically. Preserve any other declared
+  image and record a Veroxa-owned conversion exception without requiring the
+  restaurant to re-upload. Repair and enhancement remain faithful and bounded
+  by byte-verified outputs.
+- **Safety:** tenant, rights, owner truth, immutable evidence, budget, Team
+  decision, and external-action locks remain closed. No provider connection,
+  schedule, post, publish, message, real-media proof, Momo GO, or founder GO is
+  authorized.
+- **Release state:** publishing the exact follow-up branch and opening its
+  separate PR are authorized. Merge, Supabase apply, Edge deployment, and Sites
+  publication are distinct later actions and are not authorized here.
+<!-- MOMO_RESTAURANT_MEDIA_REQUIREMENTS_REMOVAL_V1_20260825_END -->
+
 <!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_BEGIN -->
 ## 2026-08-24 — Momo owner confirmation and Veroxa Ready preparation v4 (current authority)
 

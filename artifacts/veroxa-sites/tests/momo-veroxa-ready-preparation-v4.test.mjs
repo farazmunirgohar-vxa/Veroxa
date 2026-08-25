@@ -74,9 +74,9 @@ test("restaurant upload starts Veroxa preparation and Team first acts at Ready",
   assert.match(clientData, /requestMomoReadyImagePreparation/u);
   assert.match(clientData, /\/api\/momo\/ready-image\/prepare/u);
   assert.match(clientData, /workflowReferenceId: association\.associationId/u);
-  assert.match(clientPortal, /accept="image\/jpeg,\.jpg,\.jpeg"/u);
-  assert.match(clientPortal, /JPEG · high-resolution originals supported · 10 KB to 5 MB/u);
-  assert.doesNotMatch(clientPortal, /accept="image\/jpeg,image\/png/u);
+  assert.match(clientPortal, /accept="image\/\*"/u);
+  assert.match(clientPortal, /Veroxa preserves the original and\s+handles technical repair, conversion, and platform preparation/u);
+  assert.doesNotMatch(clientPortal, /JPEG · high-resolution originals supported|10 KB to 5 MB|320 ×\s+250 px minimum/u);
   assert.match(mediaCore, /!input\.readyWorkflow && actor\.role !== "team"/u);
   assert.match(mediaRoute, /veroxa_reserve_momo_ready_image_v4/u);
   assert.match(mediaLifecycle, /veroxa_start_momo_media_ai_provider_v2/u);

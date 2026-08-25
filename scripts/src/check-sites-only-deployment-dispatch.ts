@@ -31,7 +31,16 @@ import {
   assertMomoReadyV4BypassLockReconciliation,
   isMomoReadyV4BypassLockReconciliation,
 } from "./momo-ready-v4-bypass-lock-reconciliation";
-if (isMomoReadyV4BypassLockReconciliation()) {
+import {
+  assertRestaurantMediaRequirementsRemovalReconciliation,
+  isRestaurantMediaRequirementsRemovalReconciliation,
+} from "./restaurant-media-requirements-removal-reconciliation";
+if (isRestaurantMediaRequirementsRemovalReconciliation()) {
+  assertRestaurantMediaRequirementsRemovalReconciliation();
+  console.log(
+    "PASS: the restaurant media follow-up preserves exact Sites and Edge candidate source while making no deployment or publication claim.",
+  );
+} else if (isMomoReadyV4BypassLockReconciliation()) {
   assertMomoReadyV4BypassLockReconciliation();
   console.log(
     "PASS: PR #214 preserves the exact 265-file Sites and ten-file Edge source while making no Sites or Edge deployment claim.",

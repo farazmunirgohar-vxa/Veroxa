@@ -34,6 +34,10 @@ import {
   assertMomoReadyV4BypassLockReconciliation,
   isMomoReadyV4BypassLockReconciliation,
 } from "./momo-ready-v4-bypass-lock-reconciliation";
+import {
+  assertRestaurantMediaRequirementsRemovalReconciliation,
+  isRestaurantMediaRequirementsRemovalReconciliation,
+} from "./restaurant-media-requirements-removal-reconciliation";
 
 const failures: string[] = [];
 const must = (condition: boolean, message: string): void => {
@@ -45,6 +49,22 @@ must(
   !/^(<<<<<<<|=======|>>>>>>>)/mu.test(raw),
   "Manifest contains merge markers.",
 );
+
+if (isRestaurantMediaRequirementsRemovalReconciliation()) {
+  try {
+    assertRestaurantMediaRequirementsRemovalReconciliation();
+  } catch (error) {
+    failures.push(error instanceof Error ? error.message : String(error));
+  }
+  if (failures.length > 0) {
+    for (const failure of failures) console.error("FAIL:", failure);
+    process.exit(1);
+  }
+  console.log(
+    "PASS: the restaurant media follow-up is exactly rooted at merged PR #214; the historical deployment manifest remains immutable and no production action is claimed.",
+  );
+  process.exit(0);
+}
 
 if (isMomoReadyV4BypassLockReconciliation()) {
   try {

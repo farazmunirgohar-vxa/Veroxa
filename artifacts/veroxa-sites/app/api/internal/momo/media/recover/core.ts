@@ -5,23 +5,17 @@ import {
   momoBytesSha256,
 } from "../../../../../momo-image-bytes.ts";
 import { momoCanonicalJson } from "../../../../../momo-canonical-json.ts";
-import {
-  MOMO_CONTENT_AI_MAX_SOURCE_HEIGHT,
-  MOMO_CONTENT_AI_MAX_SOURCE_WIDTH,
-  isMomoContentUuid,
-} from "../../../../../momo-content-ai-contract.ts";
+import { isMomoContentUuid } from "../../../../../momo-content-ai-contract.ts";
 import {
   parseMomoMediaFinalizeResult,
   type MomoMediaFinalizeResult,
 } from "../../../../../momo-media-finalize-contract.ts";
 import {
-  VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_ASPECT_RATIO,
-  VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_DIMENSION,
   VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_SOURCE_BYTES,
-  VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_ASPECT_RATIO,
   VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_DIMENSION,
   VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_SOURCE_BYTES,
   VEROXA_PRIVATE_MEDIA_MIME_TYPES,
+  VEROXA_PRIVATE_MEDIA_MIME_PATTERN,
   type VeroxaPrivateMediaMimeType,
 } from "../../../../../veroxa-private-media-assessment.ts";
 import {
@@ -55,7 +49,7 @@ type MediaRecoveryClaim = {
   storagePath: string;
   storageObjectId: string | null;
   storageObjectVersion: string | null;
-  declaredMime: VeroxaPrivateMediaMimeType;
+  declaredMime: string;
   declaredFileSize: number;
   actorId: string;
   correlationId: string;
@@ -333,16 +327,16 @@ function recoveryClaim(
     !new RegExp(
       `^restaurants/${restaurantId}/uploads/[0-9]{4}/(0[1-9]|1[0-2])/` +
         "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-" +
-        "[89ab][0-9a-f]{3}-[0-9a-f]{12}\\.(jpg|jpeg|png)$",
+        "[89ab][0-9a-f]{3}-[0-9a-f]{12}\\.(jpg|jpeg|png|webp|image)$",
       "u",
     ).test(row.storage_path) ||
     (storageObjectVersion !== null &&
       (storageObjectVersion.length < 1 ||
         storageObjectVersion.length > MAX_STORAGE_VERSION_LENGTH)) ||
     (storageObjectId === null) !== (storageObjectVersion === null) ||
-    !VEROXA_PRIVATE_MEDIA_MIME_TYPES.includes(
-      row.declared_mime_type as VeroxaPrivateMediaMimeType,
-    ) || fileSize === null ||
+    typeof row.declared_mime_type !== "string" ||
+    !VEROXA_PRIVATE_MEDIA_MIME_PATTERN.test(row.declared_mime_type) ||
+    fileSize === null ||
     fileSize < VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_SOURCE_BYTES ||
     fileSize > VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_SOURCE_BYTES ||
     attemptCount === null || attemptCount < 1 || attemptCount > 20 ||
@@ -354,7 +348,7 @@ function recoveryClaim(
     storagePath: row.storage_path,
     storageObjectId,
     storageObjectVersion,
-    declaredMime: row.declared_mime_type as VeroxaPrivateMediaMimeType,
+    declaredMime: row.declared_mime_type,
     declaredFileSize: fileSize,
     actorId,
     correlationId,
@@ -554,7 +548,10 @@ export function createMomoMediaRecoveryHandler(
       let inspection = await inspectMomoImageBytesFully(bytes);
       let hostDecoded = false;
       if (!inspection &&
-        (magicMime === "image/jpeg" || magicMime === "image/png") &&
+        magicMime !== null &&
+        VEROXA_PRIVATE_MEDIA_MIME_TYPES.includes(
+          magicMime as VeroxaPrivateMediaMimeType,
+        ) &&
         dependencies.inspectImageWithHost) {
         const hostResult = await dependencies.inspectImageWithHost({
           bytes,
@@ -585,25 +582,25 @@ export function createMomoMediaRecoveryHandler(
       }
       observed.width = inspection?.width ?? null;
       observed.height = inspection?.height ?? null;
-      const aspectRatio = inspection ? inspection.width / inspection.height : 0;
       const extensionMatches = inspection?.mimeType === "image/jpeg"
         ? /\.(jpg|jpeg)$/u.test(claim.storagePath)
-        : inspection?.mimeType === "image/png" &&
-          claim.storagePath.endsWith(".png");
-      if (!inspection || !VEROXA_PRIVATE_MEDIA_MIME_TYPES.includes(
+        : inspection?.mimeType === "image/png"
+          ? claim.storagePath.endsWith(".png")
+          : inspection?.mimeType === "image/webp" &&
+            claim.storagePath.endsWith(".webp");
+      if (!inspection) {
+        throw new RecoveryProcessingError(
+          "media_format_conversion_required",
+          false,
+        );
+      }
+      if (!VEROXA_PRIVATE_MEDIA_MIME_TYPES.includes(
         inspection.mimeType as VeroxaPrivateMediaMimeType,
       ) || inspection.mimeType !== claim.declaredMime || !extensionMatches ||
         inspection.width < VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_DIMENSION ||
         inspection.height < VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_DIMENSION ||
-        inspection.width > Math.min(
-          MOMO_CONTENT_AI_MAX_SOURCE_WIDTH,
-          VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_DIMENSION,
-        ) || inspection.height > Math.min(
-          MOMO_CONTENT_AI_MAX_SOURCE_HEIGHT,
-          VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_DIMENSION,
-        ) || !Number.isSafeInteger(inspection.width * inspection.height) ||
-        aspectRatio < VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_ASPECT_RATIO ||
-        aspectRatio > VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_ASPECT_RATIO) {
+        !Number.isSafeInteger(inspection.width) ||
+        !Number.isSafeInteger(inspection.height)) {
         throw new RecoveryProcessingError("media_not_assessable", false);
       }
       const detectedMime = inspection.mimeType as VeroxaPrivateMediaMimeType;

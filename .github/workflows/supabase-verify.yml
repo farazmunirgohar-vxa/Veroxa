@@ -48,7 +48,7 @@ jobs:
           do
             deno check --node-modules-dir=auto "$edge_entrypoint"
           done
-      - name: Apply the frozen v4 chain with preview fixture, then the bypass lock
+      - name: Apply the frozen v4 chain, bypass lock, and media follow-up
         shell: bash
         run: |
           set -euo pipefail
@@ -56,19 +56,22 @@ jobs:
           # PR #213's exact migration-1 -> migration-65 rehearsal remains the
           # reviewed historical contract. Extract and execute that immutable
           # shell block from its exact merged main commit, while temporarily
-          # holding migration 66. The guarded preview prerequisite becomes an
+          # holding migrations 66 and 67. The guarded preview prerequisite becomes an
           # extra clean-chain migration before the historical upload-to-Ready
-          # migration. Then restore and apply only the forward hardening lock.
+          # migration. Then restore and apply the two ordered forward migrations.
           frozen_v4_commit="057ad2a2036b0a178a0da499b3823eabb51d044f"
           preview_fixture_migration="20260712213931_preview_momo_scope_fixture_v1.sql"
           legacy_lock_migration="20260824220000_momo_ready_v4_legacy_decision_bypass_lock.sql"
           legacy_lock_version="20260824220000"
+          media_followup_migration="20260824223452_restaurant_media_requirements_removal_v1.sql"
+          media_followup_version="20260824223452"
           frozen_workflow="$(mktemp)"
           frozen_script="$(mktemp)"
-          legacy_lock_hold_dir="$(mktemp -d)"
+          forward_hold_dir="$(mktemp -d)"
 
           test -f "supabase/migrations/$preview_fixture_migration"
           test -f "supabase/migrations/$legacy_lock_migration"
+          test -f "supabase/migrations/$media_followup_migration"
           git fetch --no-tags --depth=1 origin "$frozen_v4_commit"
           git show "$frozen_v4_commit:.github/workflows/supabase-verify.yml" \
             > "$frozen_workflow"
@@ -138,7 +141,9 @@ jobs:
               first_migration_marker,
               first_migration_marker
               + 'mv "supabase/migrations/$legacy_lock_migration" '
-              + '"$legacy_lock_hold_dir/"\n',
+              + '"$forward_hold_dir/"\n'
+              + 'mv "supabase/migrations/$media_followup_migration" '
+              + '"$forward_hold_dir/"\n',
               1,
           )
 
@@ -157,32 +162,40 @@ jobs:
           script = script.replace(
               diff_marker,
               'git diff --exit-code -- supabase/migrations '
-              '":(exclude)supabase/migrations/$legacy_lock_migration"\n',
+              '":(exclude)supabase/migrations/$legacy_lock_migration" '
+              '":(exclude)supabase/migrations/$media_followup_migration"\n',
               1,
           )
 
           script += r'''
 
-          test -f "$legacy_lock_hold_dir/$legacy_lock_migration"
-          mv "$legacy_lock_hold_dir/$legacy_lock_migration" supabase/migrations/
-          rmdir "$legacy_lock_hold_dir"
+          test -f "$forward_hold_dir/$legacy_lock_migration"
+          test -f "$forward_hold_dir/$media_followup_migration"
+          mv "$forward_hold_dir/$legacy_lock_migration" supabase/migrations/
+          mv "$forward_hold_dir/$media_followup_migration" supabase/migrations/
+          rmdir "$forward_hold_dir"
 
-          # Migration 66 is an additive, forward-only security lock. It cannot rewrite
-          # the reviewed PR #213 chain and must apply only after all frozen v4 assertions.
+          # Migration 66 is the additive security lock; migration 67 removes the
+          # restaurant-facing technical media profile. Both apply only after every
+          # frozen v4 assertion and neither performs an external action.
           supabase migration up --local --debug
-          expected_versions_with_lock="$(
-            printf '%s\n%s\n' "$expected_versions" "$legacy_lock_version" | sort
+          expected_versions_with_followup="$(
+            printf '%s\n%s\n%s\n' \
+              "$expected_versions" "$legacy_lock_version" "$media_followup_version" \
+              | sort
           )"
-          actual_versions_with_lock="$(
+          actual_versions_with_followup="$(
             docker exec -i "$database_container" \
               psql --tuples-only --no-align --username postgres --dbname postgres \
               --command 'select version from supabase_migrations.schema_migrations order by version'
           )"
-          test "$actual_versions_with_lock" = "$expected_versions_with_lock"
-          test "$(printf '%s\n' "$actual_versions_with_lock" | tail -n 1)" \
+          test "$actual_versions_with_followup" = "$expected_versions_with_followup"
+          test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 1)" \
+            = "$media_followup_version"
+          test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 2 | head -n 1)" \
             = "$legacy_lock_version"
-          test "$(printf '%s\n' "$actual_versions_with_lock" | wc -l)" \
-            -eq "$((candidate_migration_count + 1))"
+          test "$(printf '%s\n' "$actual_versions_with_followup" | wc -l)" \
+            -eq "$((candidate_migration_count + 2))"
           git diff --exit-code -- supabase/migrations
           '''
           script_path.write_text(script)
@@ -191,7 +204,9 @@ jobs:
           bash -n "$frozen_script"
           legacy_lock_migration="$legacy_lock_migration" \
           legacy_lock_version="$legacy_lock_version" \
-          legacy_lock_hold_dir="$legacy_lock_hold_dir" \
+          media_followup_migration="$media_followup_migration" \
+          media_followup_version="$media_followup_version" \
+          forward_hold_dir="$forward_hold_dir" \
             bash "$frozen_script"
           rm -f "$frozen_workflow" "$frozen_script"
       - name: Run database tests

@@ -5,8 +5,11 @@ import { isBackendIntegrationCandidate } from "./backend-integration-candidate";
 import { isNonceIntegrationCandidate } from "./nonce-integration-candidate";
 import { isIntegratedReleaseCandidate } from "./integrated-release-candidate";
 import { isMomoReadyV4BypassLockReconciliation } from "./momo-ready-v4-bypass-lock-reconciliation";
+import { isRestaurantMediaRequirementsRemovalReconciliation } from "./restaurant-media-requirements-removal-reconciliation";
 
-if (isMomoReadyV4BypassLockReconciliation()) {
+if (isRestaurantMediaRequirementsRemovalReconciliation()) {
+  await import("./generate-restaurant-media-requirements-removal-attestation");
+} else if (isMomoReadyV4BypassLockReconciliation()) {
   await import("./generate-momo-ready-v4-bypass-lock-attestation");
 } else if (isIntegratedReleaseCandidate()) {
   await import("./generate-integrated-release-attestation");

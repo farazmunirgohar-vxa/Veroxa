@@ -742,6 +742,8 @@ export function inspectMomoImageBytesForTrustedCompatibility(
     ? inspectPng(bytes, true)
     : mimeType === "image/jpeg"
       ? inspectJpeg(bytes, true)
+      : mimeType === "image/webp"
+        ? inspectWebp(bytes)
       : null;
   return mimeType && dimensions
     ? { mimeType, width: dimensions.width, height: dimensions.height }
