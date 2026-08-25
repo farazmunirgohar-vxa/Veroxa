@@ -675,6 +675,40 @@ for (const marker of [
     `One-step Client rights handoff is missing its fail-closed marker: ${marker}`,
   );
 }
+for (const marker of [
+  "MomoClientMediaCurrentOfferingAuthorityError",
+  'media_current_offering_owner_authority_required',
+  'begun.error?.code === "22023"',
+  'begun.error.message === "invalid_media_upload_session_request"',
+  "requestCanOnlyFailSharedValidationForOwnerAuthority",
+  "!input.expiresAt",
+]) {
+  must(
+    clientData.includes(marker),
+    `Client upload authority translation is missing its exact fail-closed marker: ${marker}`,
+  );
+}
+for (const marker of [
+  "MEDIA_UPLOAD_OWNER_AUTHORITY_MESSAGE",
+  "No image was saved.",
+  "verified restaurant-owner account",
+  "ask Team Faraz to complete owner verification",
+]) {
+  must(
+    clientUi.includes(marker),
+    `Client upload authority copy is missing its truthful marker: ${marker}`,
+  );
+}
+mustMatch(
+  clientData,
+  /begun\.error\?\.code === "22023"[\s\S]*?begun\.error\.message === "invalid_media_upload_session_request"[\s\S]*?"represents_current_restaurant_offering"[\s\S]*?requestCanOnlyFailSharedValidationForOwnerAuthority[\s\S]*?MomoClientMediaCurrentOfferingAuthorityError/,
+  "Client authority translation must require the exact shared rejection, current-offering association, and unambiguous local predicates",
+);
+mustMatch(
+  clientUi,
+  /error instanceof MomoClientMediaCurrentOfferingAuthorityError[\s\S]*?MEDIA_UPLOAD_OWNER_AUTHORITY_MESSAGE[\s\S]*?error instanceof MomoClientMediaUploadRetryError[\s\S]*?MEDIA_UPLOAD_RETRY_MESSAGE/,
+  "Client authority refusal must remain distinct from the durable-upload retry path",
+);
 for (const [source, marker] of [
   [clientUi, "Confirm all restaurant details"],
   [clientData, '"veroxa_owner_confirm_all_truth_v2"'],

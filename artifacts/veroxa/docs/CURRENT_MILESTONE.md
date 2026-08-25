@@ -1,5 +1,36 @@
 # Current Milestone — Outcome-Only Team Ready Review
 
+<!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_BEGIN -->
+## Current Client upload incident and repair
+
+The live Momo Client request was rejected correctly because the signed-in
+development-proxy account cannot attest that an image represents a current
+restaurant offering. The user-facing defect was the retry-oriented generic
+toast. The browser computed a local SHA-256, but no hash or upload session was
+persisted and no Storage object, asset, rights record, or finalization was
+created.
+
+The source-only branch `fix/client-upload-authority-message-20260825` is rooted
+at current main `fdff6e4a83a84b177af7747692003de13ddfd1cf`. It preserves a
+dedicated non-retry message only after every other client-controlled request
+predicate is valid, states that no image was saved, and directs the restaurant
+to a verified owner account or Team Faraz owner verification. Malformed and
+ambiguous requests keep the generic failure path.
+
+The real-owner gate, Client attestation, fixed Instagram/Facebook/Google
+Business scope, tenant/RLS/Storage controls, private evidence, and all
+external-action locks remain unchanged. Do not retry or re-upload the selected
+image. A real current-offering upload remains blocked until a separate genuine
+restaurant-owner account completes the established verification workflow.
+
+The observed release baseline is GitHub PR #217 main and Sites v74. Copilot
+returned a quota-limit result on PR #218. Faraz explicitly activated the
+independent exact-head review route until he says the quota is refurbished.
+Exact-head workflows, that independent review, exact-tree merge, Sites
+checkpoint, and custom-domain readback remain required. No database or Edge
+change is part of this repair.
+<!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_END -->
+
 <!-- MOMO_READY_OUTCOME_REVIEW_20260824_BEGIN -->
 ## Current outcome
 

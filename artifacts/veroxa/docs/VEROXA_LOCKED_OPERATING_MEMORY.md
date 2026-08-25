@@ -1,5 +1,45 @@
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- COPILOT_QUOTA_ALTERNATE_REVIEW_20260825_BEGIN -->
+## 2026-08-25 — temporary independent PR review while Copilot is quota-limited
+
+- Faraz explicitly reports that Copilot has reached its included quota and
+  authorizes alternate review routes until he says the quota is refurbished.
+- Do not request Copilot again during this interval and do not enable or buy
+  paid overage. A quota-limit comment is unavailability evidence, not review.
+- Use a separately spawned independent review agent that did not implement or
+  deploy the exact candidate. It owns the stable-head code review; Codex owns
+  implementation, fixes, objective gates, and authorized release execution.
+- Any material fix invalidates the prior independent review and requires a new
+  review on the next stable exact head. Green still requires all four hosted
+  workflows, mergeability, unchanged exact head, and zero unresolved
+  actionable or critical/high issue.
+- Keep merge, Sites deployment, Supabase/Edge mutation, live proof, and external
+  actions behind their existing separate authority gates.
+- Resume Copilot review only after Faraz explicitly says its quota is
+  refurbished; that future statement retires this temporary route.
+<!-- COPILOT_QUOTA_ALTERNATE_REVIEW_20260825_END -->
+
+<!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_BEGIN -->
+## 2026-08-25 — authority denials are typed, truthful, and non-retryable
+
+- A current-offering upload requires active `real_owner` evidence. Never
+  promote, relabel, or bypass a development-proxy identity to satisfy it.
+- When a backend rejection is shared by authority and input validation, expose
+  an authority-specific message only after all other caller-controlled
+  predicates are proven valid. Ambiguity stays generic and fail-closed.
+- Browser-local SHA-256 can occur before an authority refusal. If the begin RPC
+  then refuses the request, do not claim that the hash/session, image, or any
+  media evidence was persisted. Never convert that refusal into an automatic
+  retry, downgrade, association change, private-assessment substitution, or
+  claim of successful intake.
+- Filename similarity is not byte identity. Preserve the immutable IMG_4257
+  terminal boundary and never retry, re-upload, process, delete, or use it as a
+  fixture.
+- Actual owner verification is a separate evidence-backed workflow for a
+  genuine owner account. Client messaging cannot create or imply that truth.
+<!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_END -->
+
 <!-- MOMO_READY_OUTCOME_REVIEW_20260824_BEGIN -->
 ## 2026-08-24 — Ready is an outcome review, not a process console
 

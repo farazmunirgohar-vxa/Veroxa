@@ -53,7 +53,16 @@ import {
   assertRestaurantMediaRequirementsRemovalReconciliation,
   isRestaurantMediaRequirementsRemovalReconciliation,
 } from "./restaurant-media-requirements-removal-reconciliation";
-if (isReadyOutcomeReviewCandidate()) {
+import {
+  assertClientUploadAuthorityRepairCandidate,
+  isClientUploadAuthorityRepairCandidate,
+} from "./client-upload-authority-repair-candidate";
+if (isClientUploadAuthorityRepairCandidate()) {
+  assertClientUploadAuthorityRepairCandidate();
+  console.log(
+    "PASS: Client upload authority repair changes no migration or Edge source and makes no database-apply claim.",
+  );
+} else if (isReadyOutcomeReviewCandidate()) {
   assertReadyOutcomeReviewCandidate();
   console.log(
     "PASS: Ready outcome review changes no migration or Edge source and makes no database-apply claim.",

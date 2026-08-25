@@ -1,5 +1,65 @@
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- COPILOT_QUOTA_ALTERNATE_REVIEW_20260825_BEGIN -->
+## 2026-08-25 — Copilot quota exhausted; independent review route active
+
+Faraz reports that the included GitHub Copilot review quota is exhausted and
+explicitly authorizes an alternate review route until he says the quota is
+refurbished. This newer owner instruction supersedes the quota-dependent parts
+of the older single-reviewer workflow for that interval only.
+
+- Do not request another Copilot review and do not buy or enable paid overage.
+  The Copilot quota-limit comment on PR #218 proves unavailability; it is not a
+  completed code review and carries no findings or approval.
+- Codex continues to own implementation, fixes, objective verification, and
+  authorized release execution. A separately spawned independent review agent,
+  which did not implement or deploy the candidate, owns the exact-head PR code
+  review. Codex must not duplicate that review.
+- The independent reviewer must inspect the stable exact diff, report findings
+  by severity, and explicitly state whether any critical/high or actionable
+  issue remains. A material fix requires a fresh independent review of the next
+  stable head.
+- Green still requires the four hosted workflows, a mergeable unchanged head,
+  the completed independent exact-head review, and zero unresolved actionable
+  thread or known critical/high defect. Merge, Sites publication, and live
+  readback remain separate gates; all product and external-action locks remain.
+- When Faraz explicitly says Copilot quota has been refurbished, retire this
+  temporary route and resume the existing stable-head Copilot review workflow.
+<!-- COPILOT_QUOTA_ALTERNATE_REVIEW_20260825_END -->
+
+<!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_BEGIN -->
+## 2026-08-25 — Client upload authority message repair (current authority)
+
+Connected production evidence shows that the Momo Client upload attempts at
+03:38 UTC completed browser-local SHA-256, then failed at the begin RPC before
+Storage, database hash/session persistence, or finalization.
+The authenticated Client is an active `development_proxy`; a
+`represents_current_restaurant_offering` upload requires active `real_owner`
+evidence. The database refusal is correct. The defect is that the Client portal
+collapsed this non-retry authority refusal into a generic “please try again”
+toast.
+
+- **Repair:** branch `fix/client-upload-authority-message-20260825`, rooted at
+  PR #217 main `fdff6e4a83a84b177af7747692003de13ddfd1cf`, preserves a dedicated
+  non-retry Client error only when the shared database rejection is received
+  and every other client-controlled request predicate is already valid. The
+  portal states that owner verification is required and that no image was
+  saved. Ambiguous or malformed requests remain generic.
+- **Unchanged authority:** never promote or relabel the temporary Faraz/Momo
+  development identity. The real-owner predicate, tenant/RLS/Storage guards,
+  three-platform scope, current-offering attestation, and external-action locks
+  remain unchanged. Actual owner onboarding is a separate verified workflow.
+- **Incident boundary:** no upload session, alias, media asset, rights row, or
+  restaurant Storage object was created. Filename similarity cannot establish
+  byte identity. Do not retry, re-upload, hash, process, delete, or otherwise
+  touch terminal IMG_4257 or treat this failed request as new media evidence.
+- **Release boundary:** the observed baseline is GitHub PR #217 main and Sites
+  v74. This is a Sites-only source candidate until its exact head passes all
+  four workflows, the temporary independent-review route above is complete,
+  the tested tree is merged, and a Sites checkpoint plus custom-domain readback
+  succeeds. No Supabase migration or Edge deployment is included.
+<!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_END -->
+
 <!-- MOMO_READY_OUTCOME_REVIEW_20260824_BEGIN -->
 ## 2026-08-25 — Ready review shows outcomes, not processing (current authority)
 

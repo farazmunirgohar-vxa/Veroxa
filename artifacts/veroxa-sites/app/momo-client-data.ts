@@ -983,6 +983,15 @@ export class MomoClientMediaUploadRetryError extends Error {
   }
 }
 
+export class MomoClientMediaCurrentOfferingAuthorityError extends Error {
+  readonly code = "media_current_offering_owner_authority_required";
+
+  constructor() {
+    super("media_current_offering_owner_authority_required");
+    this.name = "MomoClientMediaCurrentOfferingAuthorityError";
+  }
+}
+
 export type MomoClientMediaUploadDependencies = {
   client: MomoClientMediaUploadClient;
   finalize?: typeof finalizeMomoMediaUpload;
@@ -1190,6 +1199,13 @@ export async function uploadMomoClientMediaWithDependencies(
     }
     registered = registrationIds(registration.data);
   } else {
+    const normalizedOriginalFileName = input.file.name.trim();
+    const normalizedAssociationNote = input.associationNote?.trim() || null;
+    const requestCanOnlyFailSharedValidationForOwnerAuthority =
+      normalizedOriginalFileName.length > 0 &&
+      [...normalizedOriginalFileName].length <= 255 &&
+      [...(normalizedAssociationNote ?? "")].length <= 2000 &&
+      !input.expiresAt;
     const originalSha256 = await (dependencies.sha256 ?? sha256MomoClientMediaFile)(input.file);
     if (!/^[0-9a-f]{64}$/u.test(originalSha256)) {
       throw new Error("media_upload_hash_failed");
@@ -1213,9 +1229,18 @@ export async function uploadMomoClientMediaWithDependencies(
       p_usage_scope: usageScope,
       p_expires_on: input.expiresAt || null,
       p_requested_association: input.restaurantAssociation,
-      p_association_note: input.associationNote?.trim() || null,
+      p_association_note: normalizedAssociationNote,
     });
     if (begun.error || !begun.data) {
+      if (
+        begun.error?.code === "22023" &&
+        begun.error.message === "invalid_media_upload_session_request" &&
+        input.restaurantAssociation ===
+          "represents_current_restaurant_offering" &&
+        requestCanOnlyFailSharedValidationForOwnerAuthority
+      ) {
+        throw new MomoClientMediaCurrentOfferingAuthorityError();
+      }
       throw new Error("media_upload_session_failed");
     }
     const session = mediaUploadSession(begun.data, input.restaurantId, input.file.type, originalSha256);

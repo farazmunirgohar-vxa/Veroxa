@@ -50,3 +50,34 @@ test("unconfirmed session finalization keeps the selected file and presents a re
   assert.match(run, /error instanceof MomoClientMediaUploadRetryError[\s\S]*?MEDIA_UPLOAD_RETRY_MESSAGE/);
   assert.match(portal, /Keep this file selected and choose Confirm and upload again/);
 });
+
+test("current-offering authority rejection is explicit and non-retryable", () => {
+  const ownerMessage = portal.match(
+    /const MEDIA_UPLOAD_OWNER_AUTHORITY_MESSAGE =\s*"([^"]+)"/,
+  )?.[1] || "";
+  assert.match(
+    ownerMessage,
+    /account is not yet verified to confirm this restaurant’s current offerings/u,
+  );
+  assert.match(ownerMessage, /No image was saved/u);
+  assert.doesNotMatch(ownerMessage, /try again|Confirm and upload again/iu);
+
+  const submit = media.slice(
+    media.indexOf("const submitUpload = async"),
+    media.indexOf("const newest =", media.indexOf("const submitUpload = async")),
+  );
+  assert.match(
+    submit,
+    /error instanceof MomoClientMediaCurrentOfferingAuthorityError[\s\S]*?setUploadError\(MEDIA_UPLOAD_OWNER_AUTHORITY_MESSAGE\)/,
+  );
+  assert.match(
+    run,
+    /error instanceof MomoClientMediaCurrentOfferingAuthorityError[\s\S]*?MEDIA_UPLOAD_OWNER_AUTHORITY_MESSAGE/,
+  );
+  assert.match(media, /restaurantAssociation: "represents_current_restaurant_offering"/);
+  const scope = portal.slice(
+    portal.indexOf("const MOMO_CLIENT_UPLOAD_SCOPE"),
+    portal.indexOf("] as const", portal.indexOf("const MOMO_CLIENT_UPLOAD_SCOPE")),
+  );
+  assert.match(scope, /"instagram",\s*"facebook",\s*"google_business"/);
+});

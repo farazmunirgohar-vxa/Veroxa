@@ -42,7 +42,23 @@ import {
   assertRestaurantMediaRequirementsRemovalReconciliation,
   isRestaurantMediaRequirementsRemovalReconciliation,
 } from "./restaurant-media-requirements-removal-reconciliation";
-if (isReadyOutcomeReviewCandidate()) {
+import {
+  assertClientUploadAuthorityRepairCandidate,
+  isClientUploadAuthorityRepairCandidate,
+} from "./client-upload-authority-repair-candidate";
+if (isClientUploadAuthorityRepairCandidate()) {
+  assertClientUploadAuthorityRepairCandidate();
+  const raw = readFileSync(
+    resolve(repoRoot, "artifacts/veroxa/docs/RR_RELEASE_CHECKPOINT.json"),
+    "utf8",
+  );
+  if (/^(<<<<<<<|=======|>>>>>>>)/mu.test(raw)) {
+    throw new Error("RR checkpoint contains merge markers");
+  }
+  console.log(
+    "PASS: Client upload authority repair records focused non-retry evidence, preserves immutable RR history, and makes no production mutation claim.",
+  );
+} else if (isReadyOutcomeReviewCandidate()) {
   assertReadyOutcomeReviewCandidate();
   const raw = readFileSync(
     resolve(repoRoot, "artifacts/veroxa/docs/RR_RELEASE_CHECKPOINT.json"),
