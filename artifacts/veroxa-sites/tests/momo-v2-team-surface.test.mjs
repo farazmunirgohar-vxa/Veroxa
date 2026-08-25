@@ -101,7 +101,9 @@ test("Team media supports assessment-only recognition and owns saved-instruction
   assert.match(ready, /No schedule · no posting/);
   assert.doesNotMatch(ready, /scheduled_for|scheduledFor|ready_to_post|getMomoReadyPackageStatus/);
   assert.match(ready, /external writes\s+disabled/);
-  assert.match(ready, /selected processing upload[\s\S]{0,300}rights record/);
+  assert.match(ready, /aria-label="Original and Veroxa edited images"/);
+  assert.match(ready, /aria-label="Changes Veroxa made"/);
+  assert.doesNotMatch(ready, /selected processing upload|rights record|Immutable audit evidence|Model \{|prompt \{/);
 });
 
 test("acceptance portal headings resolve the active restaurant instead of exposing Momo-only labels", async () => {

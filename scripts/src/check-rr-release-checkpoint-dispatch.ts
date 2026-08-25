@@ -31,6 +31,10 @@ import {
   isMomoReadyV4BypassLockReconciliation,
 } from "./momo-ready-v4-bypass-lock-reconciliation";
 import {
+  assertReadyOutcomeReviewCandidate,
+  isReadyOutcomeReviewCandidate,
+} from "./ready-outcome-review-candidate";
+import {
   assertCodebasePolishCandidate,
   isCodebasePolishCandidate,
 } from "./codebase-polish-candidate";
@@ -38,7 +42,19 @@ import {
   assertRestaurantMediaRequirementsRemovalReconciliation,
   isRestaurantMediaRequirementsRemovalReconciliation,
 } from "./restaurant-media-requirements-removal-reconciliation";
-if (isCodebasePolishCandidate()) {
+if (isReadyOutcomeReviewCandidate()) {
+  assertReadyOutcomeReviewCandidate();
+  const raw = readFileSync(
+    resolve(repoRoot, "artifacts/veroxa/docs/RR_RELEASE_CHECKPOINT.json"),
+    "utf8",
+  );
+  if (/^(<<<<<<<|=======|>>>>>>>)/mu.test(raw)) {
+    throw new Error("RR checkpoint contains merge markers");
+  }
+  console.log(
+    "PASS: Ready outcome review records its focused UI evidence, preserves immutable RR history, and makes no production mutation claim.",
+  );
+} else if (isCodebasePolishCandidate()) {
   assertCodebasePolishCandidate();
   const raw = readFileSync(
     resolve(repoRoot, "artifacts/veroxa/docs/RR_RELEASE_CHECKPOINT.json"),

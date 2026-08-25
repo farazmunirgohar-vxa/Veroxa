@@ -32,6 +32,10 @@ import {
   isMomoReadyV4BypassLockReconciliation,
 } from "./momo-ready-v4-bypass-lock-reconciliation";
 import {
+  assertReadyOutcomeReviewCandidate,
+  isReadyOutcomeReviewCandidate,
+} from "./ready-outcome-review-candidate";
+import {
   assertCodebasePolishCandidate,
   isCodebasePolishCandidate,
 } from "./codebase-polish-candidate";
@@ -39,7 +43,12 @@ import {
   assertRestaurantMediaRequirementsRemovalReconciliation,
   isRestaurantMediaRequirementsRemovalReconciliation,
 } from "./restaurant-media-requirements-removal-reconciliation";
-if (isCodebasePolishCandidate()) {
+if (isReadyOutcomeReviewCandidate()) {
+  assertReadyOutcomeReviewCandidate();
+  console.log(
+    "PASS: Ready outcome review preserves GitHub as canonical source and changes only the reviewed Sites outcome surface.",
+  );
+} else if (isCodebasePolishCandidate()) {
   assertCodebasePolishCandidate();
   console.log(
     "PASS: codebase polish preserves canonical GitHub/Sites source truth and changes no deployable application source.",

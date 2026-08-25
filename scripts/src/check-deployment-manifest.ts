@@ -35,6 +35,10 @@ import {
   isMomoReadyV4BypassLockReconciliation,
 } from "./momo-ready-v4-bypass-lock-reconciliation";
 import {
+  assertReadyOutcomeReviewCandidate,
+  isReadyOutcomeReviewCandidate,
+} from "./ready-outcome-review-candidate";
+import {
   assertCodebasePolishCandidate,
   isCodebasePolishCandidate,
 } from "./codebase-polish-candidate";
@@ -53,6 +57,22 @@ must(
   !/^(<<<<<<<|=======|>>>>>>>)/mu.test(raw),
   "Manifest contains merge markers.",
 );
+
+if (isReadyOutcomeReviewCandidate()) {
+  try {
+    assertReadyOutcomeReviewCandidate();
+  } catch (error) {
+    failures.push(error instanceof Error ? error.message : String(error));
+  }
+  if (failures.length > 0) {
+    for (const failure of failures) console.error("FAIL:", failure);
+    process.exit(1);
+  }
+  console.log(
+    "PASS: Ready outcome review is exactly reconciled to PR #216 main; the historical manifest is unchanged and no production action is claimed.",
+  );
+  process.exit(0);
+}
 
 if (isCodebasePolishCandidate()) {
   try {

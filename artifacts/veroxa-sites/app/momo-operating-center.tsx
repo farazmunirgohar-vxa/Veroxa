@@ -43,11 +43,12 @@ import {
   momoOwnerTruthStoredValue,
 } from "./momo-owner-truth-contract";
 import type { VeroxaPrivateMediaAssessment } from "./veroxa-private-media-assessment";
+import { MOMO_READY_V3_SCHEDULING_ATTESTATION } from "./momo-content-ai-contract";
 import {
-  MOMO_CONTENT_AI_PROMPT_VERSION,
-  MOMO_CONTENT_AI_VALIDATOR_VERSION,
-  MOMO_READY_V3_SCHEDULING_ATTESTATION,
-} from "./momo-content-ai-contract";
+  MOMO_READY_MEDIA_CHANGE_SUMMARY,
+  momoReadySeoFilename,
+  momoReadySourceFormatLabel,
+} from "./momo-media-ai-contract";
 import {
   addMomoMediaTag,
   applyMomoMediaUploadInstruction,
@@ -5637,8 +5638,7 @@ function ReadyContentPackageCard({
 function VeroxaReadyPackageCard({
   readyPackage,
   variants,
-  packageRun,
-  readyImage,
+  readyImages,
   reviewStatus,
   role,
   busy,
@@ -5647,18 +5647,48 @@ function VeroxaReadyPackageCard({
 }: {
   readyPackage: MomoWorkspaceData["veroxaReadyPackagesV2"][number];
   variants: MomoWorkspaceData["veroxaReadyVariantsV2"];
-  packageRun: MomoContentAiRun | undefined;
-  readyImage: MomoWorkspaceData["readyImagesV4"][number] | undefined;
+  readyImages: MomoWorkspaceData["readyImagesV4"];
   reviewStatus: MomoReadyReviewStatusV3 | undefined;
   role: VeroxaRole;
   busy: boolean;
   run: PanelProps["run"];
   reloadWorkspace: PanelProps["reloadWorkspace"];
 }) {
-  const [mediaUrl, setMediaUrl] = useState("");
-  const [mediaBusy, setMediaBusy] = useState(false);
+  const readyImage = readyImages.find(
+    (image) => image.ready_package_id === readyPackage.id,
+  );
+  const sourceFormatLabel = momoReadySourceFormatLabel(
+    readyPackage.source_mime_type,
+  );
+  const seoReadyFilename = momoReadySeoFilename(
+    readyPackage.output_payload.seoPhrases.map((item) => item.phrase),
+  );
+  const readyImageVersions = useMemo(() => {
+    if (!readyImage) return [];
+    const byReadyPackageId = new Map(
+      readyImages.map((image) => [image.ready_package_id, image]),
+    );
+    const lineage: MomoWorkspaceData["readyImagesV4"] = [];
+    const seen = new Set<string>();
+    let current: MomoWorkspaceData["readyImagesV4"][number] | undefined =
+      readyImage;
+    while (current && !seen.has(current.ready_package_id)) {
+      seen.add(current.ready_package_id);
+      lineage.unshift(current);
+      current = current.revision_of_ready_package_id
+        ? byReadyPackageId.get(current.revision_of_ready_package_id)
+        : undefined;
+    }
+    return lineage;
+  }, [readyImage, readyImages]);
+  const [originalMediaUrl, setOriginalMediaUrl] = useState("");
+  const [editedMediaUrls, setEditedMediaUrls] = useState<
+    Record<string, string>
+  >({});
+  const [comparisonBusy, setComparisonBusy] = useState(false);
   const [mediaError, setMediaError] = useState("");
-  const [mediaRendered, setMediaRendered] = useState(false);
+  const [originalRendered, setOriginalRendered] = useState(false);
+  const [editedRenderedIds, setEditedRenderedIds] = useState<string[]>([]);
   const [reviewConfirmedSnapshotSha256, setReviewConfirmedSnapshotSha256] =
     useState<string | null>(null);
   const [rejectionReason, setRejectionReason] = useState("");
@@ -5667,10 +5697,27 @@ function VeroxaReadyPackageCard({
   const [exportError, setExportError] = useState("");
   useEffect(
     () => () => {
-      if (mediaUrl.startsWith("blob:")) URL.revokeObjectURL(mediaUrl);
+      if (originalMediaUrl.startsWith("blob:"))
+        URL.revokeObjectURL(originalMediaUrl);
+      for (const editedMediaUrl of Object.values(editedMediaUrls)) {
+        if (editedMediaUrl.startsWith("blob:"))
+          URL.revokeObjectURL(editedMediaUrl);
+      }
     },
-    [mediaUrl],
+    [originalMediaUrl, editedMediaUrls],
   );
+  const comparisonRendered =
+    originalRendered &&
+    readyImageVersions.length > 0 &&
+    readyImageVersions.every((image) =>
+      editedRenderedIds.includes(image.candidate_id),
+    );
+  const currentEditedMediaUrl = readyImage
+    ? editedMediaUrls[readyImage.candidate_id] ?? ""
+    : "";
+  const allVersionUrlsOpen =
+    readyImageVersions.length > 0 &&
+    readyImageVersions.every((image) => editedMediaUrls[image.candidate_id]);
   const reviewConfirmed = Boolean(
     reviewStatus &&
     reviewConfirmedSnapshotSha256 ===
@@ -5686,9 +5733,6 @@ function VeroxaReadyPackageCard({
     role === "team" &&
     readyImage?.candidate_status === "pending_review" &&
     momoReadyReviewCanReject(reviewStatus);
-  const usesCurrentRecognitionContract =
-    packageRun?.prompt_version === MOMO_CONTENT_AI_PROMPT_VERSION &&
-    packageRun.validator_version === MOMO_CONTENT_AI_VALIDATOR_VERSION;
   const reviewState = reviewStatus?.review_state ?? "blocked";
   const reviewBlockers = reviewStatus?.blocker_codes ?? [
     "review_status_unavailable",
@@ -5779,22 +5823,19 @@ function VeroxaReadyPackageCard({
       <div className="momo-callout">
         <strong>Veroxa Ready · Team decision required</strong>
         <p>
-          Veroxa preserved the private original, created and byte-verified this
-          faithful enhanced PNG, and prepared factual claims, platform copy, SEO
-          phrases, hashtags, alt text, and calls to action for Instagram,
-          Facebook, and Google Business. Team Faraz enters here for the first
-          time. This package has no posting time, provider connection, schedule,
-          or external write.
+          Compare the untouched original with Veroxa’s finished versions,
+          review the image and SEO changes, then check the final Instagram,
+          Facebook, and Google Business package. This package has no posting
+          time, schedule, or external action.
         </p>
       </div>
       {reviewState === "awaiting_team_review" && (
         <div className="momo-callout">
           <strong>Approve for scheduling or reject with a reason</strong>
           <p>
-            Open and inspect the exact image and every platform package.
+            Open the comparison and inspect every finished platform package.
             Approval records an internal scheduling handoff only. Rejection
-            requires a typed reason that is retained for Veroxa’s next
-            preparation.
+            requires a typed reason for Veroxa’s next version.
           </p>
         </div>
       )}
@@ -5830,61 +5871,246 @@ function VeroxaReadyPackageCard({
           </p>
         </div>
       )}
-      <p className="momo-form-note">
-        <strong>Exact Ready image:</strong>{" "}
-        {readyImage
-          ? `byte-verified enhanced PNG · revision ${readyImage.revision_generation}`
-          : "enhanced image evidence unavailable; Team decision blocked"}
-        . The original remains private and unchanged.
-      </p>
+      {readyImage ? (
+        <p className="momo-form-note">
+          <strong>Veroxa version {readyImage.revision_generation + 1}:</strong>{" "}
+          2048 × 2048 PNG. The original remains private and unchanged.
+        </p>
+      ) : (
+        <p className="momo-warning" role="alert">
+          The finished Veroxa version is unavailable, so Team decision remains
+          blocked.
+        </p>
+      )}
       <button
         type="button"
         className="momo-preview-button"
-        disabled={mediaBusy || !readyImage}
+        disabled={comparisonBusy || !readyImage}
         onClick={() => {
           if (!readyImage) return;
-          setMediaBusy(true);
+          setComparisonBusy(true);
           setMediaError("");
-          setMediaRendered(false);
+          setOriginalRendered(false);
+          setEditedRenderedIds([]);
+          setOriginalMediaUrl("");
+          setEditedMediaUrls({});
           setReviewConfirmedSnapshotSha256(null);
-          void getMomoVerifiedMediaPreviewObjectUrl({
-            storagePath: readyImage.storage_path,
-            contentSha256: readyImage.content_sha256,
-            fileSize: readyImage.file_size,
-            mimeType: readyImage.mime_type,
-          })
-            .then(setMediaUrl)
+          void Promise.allSettled([
+            getMomoVerifiedMediaPreviewObjectUrl({
+              storagePath: readyPackage.source_storage_path,
+              contentSha256: readyPackage.source_content_sha256,
+              fileSize: readyPackage.source_file_size,
+              mimeType: readyPackage.source_mime_type,
+            }),
+            ...readyImageVersions.map((image) =>
+              getMomoVerifiedMediaPreviewObjectUrl({
+                storagePath: image.storage_path,
+                contentSha256: image.content_sha256,
+                fileSize: image.file_size,
+                mimeType: image.mime_type,
+              }),
+            ),
+          ])
+            .then((results) => {
+              const failed = results.some(
+                (result) => result.status === "rejected",
+              );
+              if (failed) {
+                for (const result of results) {
+                  if (result.status === "fulfilled")
+                    URL.revokeObjectURL(result.value);
+                }
+                throw new Error("ready_comparison_unavailable");
+              }
+              const [original, ...edited] =
+                results as PromiseFulfilledResult<string>[];
+              setOriginalMediaUrl(original.value);
+              setEditedMediaUrls(
+                Object.fromEntries(
+                  readyImageVersions.map((image, index) => [
+                    image.candidate_id,
+                    edited[index].value,
+                  ]),
+                ),
+              );
+            })
             .catch(() =>
               setMediaError(
-                "The exact private image could not be reverified. The package remains stored, unscheduled, and unposted.",
+                "The original and finished version could not both be opened. Team decision remains blocked.",
               ),
             )
-            .finally(() => setMediaBusy(false));
+            .finally(() => setComparisonBusy(false));
         }}
       >
-        {mediaBusy
-          ? "Verifying…"
-          : mediaUrl
-            ? "Reverify enhanced Ready image"
+        {comparisonBusy
+          ? "Opening comparison…"
+          : originalMediaUrl && allVersionUrlsOpen
+            ? "Refresh original & Veroxa versions"
             : readyImage
-              ? "Verify enhanced Ready image"
-              : "Enhanced Ready image unavailable"}
+              ? "Open original & Veroxa versions"
+              : "Veroxa version unavailable"}
       </button>
-      {mediaUrl && (
+      {originalMediaUrl && allVersionUrlsOpen && (
+        <section
+          className="momo-ready-comparison"
+          aria-label="Original and Veroxa edited images"
+        >
+          <figure className="momo-ready-comparison-panel">
+            <figcaption>
+              <strong>Original</strong>
+              <small>
+                Untouched {sourceFormatLabel} · {readyPackage.source_width} ×{" "}
+                {readyPackage.source_height}
+              </small>
+            </figcaption>
+            <img
+              src={originalMediaUrl}
+              alt={`Original upload · ${readyPackage.output_payload.altText}`}
+              onLoad={(event) => {
+                const exactDimensions =
+                  event.currentTarget.naturalWidth ===
+                    readyPackage.source_width &&
+                  event.currentTarget.naturalHeight ===
+                    readyPackage.source_height;
+                setOriginalRendered(exactDimensions);
+                if (!exactDimensions) {
+                  setReviewConfirmedSnapshotSha256(null);
+                  setMediaError(
+                    "The original image dimensions did not match its saved record. Team decision remains blocked.",
+                  );
+                }
+              }}
+              onError={() => {
+                setOriginalRendered(false);
+                setReviewConfirmedSnapshotSha256(null);
+                setMediaError(
+                  "The original image did not render. Team decision remains blocked.",
+                );
+              }}
+            />
+          </figure>
+          {readyImageVersions.map((image) => (
+            <figure
+              className="momo-ready-comparison-panel"
+              key={image.candidate_id}
+            >
+              <figcaption>
+                <strong>
+                  Veroxa version {image.revision_generation + 1}
+                  {image.ready_package_id === readyPackage.id
+                    ? " · Current"
+                    : ""}
+                </strong>
+                <small>
+                  Finished PNG · {image.width} × {image.height}
+                </small>
+              </figcaption>
+              <img
+                src={editedMediaUrls[image.candidate_id]}
+                alt={`Veroxa edited version ${image.revision_generation + 1} · ${readyPackage.output_payload.altText}`}
+                onLoad={(event) => {
+                  const exactDimensions =
+                    event.currentTarget.naturalWidth === image.width &&
+                    event.currentTarget.naturalHeight === image.height;
+                  setEditedRenderedIds((current) =>
+                    exactDimensions
+                      ? [...new Set([...current, image.candidate_id])]
+                      : current.filter((id) => id !== image.candidate_id),
+                  );
+                  if (!exactDimensions) {
+                    setReviewConfirmedSnapshotSha256(null);
+                    setMediaError(
+                      `Veroxa version ${image.revision_generation + 1} did not match its saved dimensions. Team decision remains blocked.`,
+                    );
+                  }
+                }}
+                onError={() => {
+                  setEditedRenderedIds((current) =>
+                    current.filter((id) => id !== image.candidate_id),
+                  );
+                  setReviewConfirmedSnapshotSha256(null);
+                  setMediaError(
+                    `Veroxa version ${image.revision_generation + 1} did not render. Team decision remains blocked.`,
+                  );
+                }}
+              />
+            </figure>
+          ))}
+        </section>
+      )}
+      {readyImage && (
+        <section
+          className="momo-ready-change-summary"
+          aria-label="Changes Veroxa made"
+        >
+          <div>
+            <p className="eyebrow">FINISHED EDIT SUMMARY</p>
+            <h3>Changes Veroxa made</h3>
+          </div>
+          <div className="momo-ready-change-grid">
+            {MOMO_READY_MEDIA_CHANGE_SUMMARY.map((change) => (
+              <article key={change.label}>
+                <strong>{change.label}</strong>
+                <p>{change.detail}</p>
+              </article>
+            ))}
+          </div>
+          <p className="momo-form-note">
+            Preserved: the photographed dish, ingredients, portion, plating,
+            packaging, restaurant marks, readable text, and factual setting.
+          </p>
+        </section>
+      )}
+      <section
+        className="momo-ready-change-summary momo-ready-seo-summary"
+        aria-label="SEO changes Veroxa made"
+      >
+        <div>
+          <p className="eyebrow">FINISHED SEO EDIT SUMMARY</p>
+          <h3>SEO changes Veroxa made</h3>
+        </div>
+        <div className="momo-ready-change-grid">
+          <article>
+            <strong>Accessible image description</strong>
+            <p>{readyPackage.output_payload.altText}</p>
+          </article>
+          <article>
+            <strong>Local search phrases</strong>
+            <div className="momo-tag-row">
+              {readyPackage.output_payload.seoPhrases.map((item) => (
+                <span key={item.id}>{item.phrase}</span>
+              ))}
+            </div>
+          </article>
+          <article>
+            <strong>Discovery hashtags</strong>
+            <div className="momo-tag-row">
+              {readyPackage.output_payload.hashtags.map((item) => (
+                <span key={item.id}>{item.tag}</span>
+              ))}
+            </div>
+          </article>
+          <article>
+            <strong>SEO-ready image filename</strong>
+            <p>{seoReadyFilename}</p>
+          </article>
+          <article>
+            <strong>Platform-ready SEO copy</strong>
+            <p>
+              The final Instagram, Facebook, and Google Business captions below
+              include the validated local search phrases selected for each
+              platform.
+            </p>
+          </article>
+        </div>
+        <p className="momo-form-note">
+          Grounded only in verified restaurant details and visible media. No
+          unsupported menu, ingredient, offer, ranking, or location claim was
+          added.
+        </p>
+      </section>
+      {currentEditedMediaUrl && (
         <>
-          <img
-            className="momo-image-preview"
-            src={mediaUrl}
-            alt={readyPackage.output_payload.altText}
-            onLoad={() => setMediaRendered(true)}
-            onError={() => {
-              setMediaRendered(false);
-              setReviewConfirmedSnapshotSha256(null);
-              setMediaError(
-                "The exact private image did not render. Approval and manual export remain blocked.",
-              );
-            }}
-          />
           {schedulingApproved && (
             <button
               type="button"
@@ -5893,8 +6119,8 @@ function VeroxaReadyPackageCard({
               onClick={() =>
                 void runFreshApprovedPackageAction(() => {
                   const link = document.createElement("a");
-                  link.href = mediaUrl;
-                  link.download = `momo-veroxa-ready-${readyPackage.id}.png`;
+                  link.href = currentEditedMediaUrl;
+                  link.download = seoReadyFilename;
                   link.click();
                 })
               }
@@ -5913,53 +6139,6 @@ function VeroxaReadyPackageCard({
         <p className="momo-warning" role="alert">
           {exportError}
         </p>
-      )}
-      {role === "team" && (
-        <section
-          className="momo-review-box"
-          aria-label="Media visual assessment"
-        >
-          <strong>
-            {usesCurrentRecognitionContract
-              ? "Food visual assessment"
-              : "Legacy visual assessment"}
-          </strong>
-          <p>{readyPackage.output_payload.assetAssessment.visualSummary}</p>
-          <small>
-            Subject:{" "}
-            {labelStatus(readyPackage.output_payload.assetAssessment.subject)} ·
-            quality {readyPackage.output_payload.assetAssessment.qualityScore}/5
-            ·{" "}
-            {readyPackage.output_payload.assetAssessment.qualityIssues
-              .map(labelStatus)
-              .join(" · ")}
-          </small>
-          {usesCurrentRecognitionContract ? (
-            <>
-              <div>
-                <strong>Generic visual tags</strong>
-                <div className="momo-tag-row">
-                  {readyPackage.output_payload.internalMediaTags.map((tag) => (
-                    <span key={tag.slug}>
-                      {tag.label} · {Math.round(tag.confidence * 100)}%
-                    </span>
-                  ))}
-                </div>
-              </div>
-              <p className="momo-form-note">
-                These tags describe visible presentation only. They do not
-                identify a dish, cuisine, brand, or ingredient; public business
-                facts remain grounded in owner-confirmed truth.
-              </p>
-            </>
-          ) : (
-            <p className="momo-warning" role="status">
-              This legacy package predates the generic-food recognition
-              contract. Its subject is shown as recorded, but legacy tags are
-              hidden; regenerate it under the current contract before approval.
-            </p>
-          )}
-        </section>
       )}
       <p className="momo-caption">
         {readyPackage.output_payload.masterCaption}
@@ -6060,7 +6239,7 @@ function VeroxaReadyPackageCard({
                         : null,
                     )
                   }
-                  disabled={!mediaRendered}
+                  disabled={!comparisonRendered}
                 />
                 <span>{MOMO_READY_V3_SCHEDULING_ATTESTATION}</span>
               </label>
@@ -6068,7 +6247,7 @@ function VeroxaReadyPackageCard({
                 <button
                   type="button"
                   className="primary-button"
-                  disabled={busy || !mediaRendered || !reviewConfirmed}
+                  disabled={busy || !comparisonRendered || !reviewConfirmed}
                   onClick={() => void decide("approved_for_scheduling")}
                 >
                   {busy ? "Saving…" : "Approve for scheduled posting"}
@@ -6117,25 +6296,6 @@ function VeroxaReadyPackageCard({
           is approved for scheduling.
         </p>
       )}
-      <details className="team-inline-advanced">
-        <summary>Immutable audit evidence</summary>
-        <p className="momo-form-note">
-          Canonical identity {readyPackage.canonical_asset_id.slice(0, 8)}… ·
-          selected processing upload {readyPackage.source_asset_id.slice(0, 8)}…
-          · rights record {readyPackage.rights_id.slice(0, 8)}… · intake
-          verification {readyPackage.intake_verification_id.slice(0, 8)}…
-        </p>
-        <p className="momo-form-note">
-          Policy {readyPackage.policy_version} · output{" "}
-          {readyPackage.output_sha256.slice(0, 12)}… · validation{" "}
-          {readyPackage.validation_sha256.slice(0, 12)}… · ready{" "}
-          {formatDate(readyPackage.ready_at)} ·{" "}
-          {packageRun?.automation_retry_generation === 1
-            ? `bounded zero-provider recovery of run ${packageRun.automation_retry_of_run_id?.slice(0, 8)}…`
-            : "initial generation"}{" "}
-          · scheduling approval is internal only · no external write
-        </p>
-      </details>
     </article>
   );
 }
@@ -6220,7 +6380,7 @@ function ContentPanel(
       <MomoIntro
         eyebrow={restaurantName.toLocaleUpperCase("en-US")}
         title="Content"
-        description="After the restaurant uploads, Veroxa handles image-quality preparation, factual copy, SEO, hashtags, alt text, and Instagram, Facebook, and Google Business variants. Team acts only when the exact package is Ready."
+        description="At Ready, Team sees the untouched original, every available Veroxa version, concise image and SEO edit summaries, and the final Instagram, Facebook, and Google Business package. Team then approves or rejects the exact result."
       />
       <SafetyBoundary role={role} />
       <div
@@ -6388,10 +6548,9 @@ function ContentPanel(
               <p className="eyebrow">VEROXA READY · TEAM DECISION</p>
               <h2>Validated {restaurantName} packages</h2>
               <small>
-                Ready means the image workflow and all three platform packages
-                are evidence-complete. Team then approves the exact package for
-                scheduling or rejects it with a typed reason. No external action
-                happens automatically.
+                Compare the original and finished versions, review the image
+                and SEO changes, then approve the exact package for scheduling
+                or reject it with a typed reason. No external action happens automatically.
               </small>
             </div>
             <span>{veroxaReadyPackages.length}</span>
@@ -6399,7 +6558,7 @@ function ContentPanel(
           {veroxaReadyPackages.length === 0 ? (
             <EmptyState
               title="Nothing is Veroxa Ready yet."
-              detail="Only an exact package with verified media, owner truth, rights, image-quality preparation, claim validation, captions, SEO, hashtags, alt text, and Instagram, Facebook, and Google Business variants can appear here."
+              detail="Finished packages will appear here with the original, all available Veroxa versions, image and SEO edit summaries, and all platform-ready copy. Team does not need to manage the processing steps."
             />
           ) : (
             <div className="momo-content-list">
@@ -6410,12 +6569,7 @@ function ContentPanel(
                   variants={data.veroxaReadyVariantsV2.filter(
                     (variant) => variant.ready_package_id === item.id,
                   )}
-                  packageRun={data.contentAiRuns.find(
-                    (run) => run.id === item.content_ai_run_id,
-                  )}
-                  readyImage={data.readyImagesV4.find(
-                    (image) => image.ready_package_id === item.id,
-                  )}
+                  readyImages={data.readyImagesV4}
                   reviewStatus={data.readyReviewStatusesV3.find(
                     (status) => status.ready_package_id === item.id,
                   )}

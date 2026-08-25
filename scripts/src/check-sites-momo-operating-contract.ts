@@ -682,7 +682,7 @@ for (const [source, marker] of [
   [data, '"veroxa_decide_momo_ready_package_v4"'],
   [ui, "Approve for scheduled posting"],
   [ui, "Required rejection reason for Veroxa"],
-  [ui, "byte-verified enhanced PNG"],
+  [ui, "Open original & Veroxa versions"],
   [ui, "replacement revision queued"],
   [ownerReadyV3Migration, "active_real_owner_client_required"],
   [ownerReadyV3Migration, "complete_truth_profile_changed_refresh_required"],
@@ -776,9 +776,11 @@ must(
   "The active v36 Team surface must not route routine uploads through the legacy manual rendition editor",
 );
 must(
-  ui.includes("selected processing upload") &&
+  ui.includes("readyPackage.source_storage_path") &&
+    ui.includes("readyImageVersions.map") &&
+    ui.includes("image.storage_path") &&
     contains(clientUi, "confirm permission and restaurant association"),
-  "Team Ready diagnostics must retain source lineage while the Client surface stays implementation-safe",
+  "Team Ready comparison must retain exact source lineage while the Client surface stays implementation-safe",
 );
 const readyCardStart = ui.indexOf("function VeroxaReadyPackageCard");
 const readyCardEnd = ui.indexOf("function ContentPanel", readyCardStart + 1);
@@ -796,6 +798,32 @@ must(
   ),
   "The active v36 Ready card must not inherit legacy scheduling or approval semantics",
 );
+for (const marker of [
+  "Open original & Veroxa versions",
+  "Original and Veroxa edited images",
+  "Changes Veroxa made",
+  "MOMO_READY_MEDIA_CHANGE_SUMMARY",
+  "SEO changes Veroxa made",
+  "readyPackage.output_payload.seoPhrases.map",
+  "readyPackage.output_payload.hashtags.map",
+  "readyPackage.output_payload.altText",
+]) {
+  must(
+    readyCard.includes(marker),
+    `The active Ready card is missing its outcome-only review marker: ${marker}`,
+  );
+}
+for (const marker of [
+  "Media visual assessment",
+  "Immutable audit evidence",
+  "packageRun.model",
+  "packageRun.prompt_version",
+]) {
+  must(
+    !readyCard.includes(marker),
+    `The active Ready card must keep backend process detail hidden: ${marker}`,
+  );
+}
 
 for (const marker of [
   "data.exceptionIncidentsV2 ?? []",

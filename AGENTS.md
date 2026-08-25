@@ -1,5 +1,34 @@
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- MOMO_READY_OUTCOME_REVIEW_20260824_BEGIN -->
+## 2026-08-25 — Ready review shows outcomes, not processing (current authority)
+
+Exact connected readback at reconciliation start observes GitHub `main` at PR
+#216 merge `30352470c4b6a2343d47c981138dc7f155122313`, Sites v73 live, and
+Supabase `ACTIVE_HEALTHY` with 68 migrations plus content lifecycle Edge v17.
+PR #217 carries the remaining polished Team outcome surface on top of that
+exact main; connected readback outranks this snapshot.
+
+- **Team Ready view:** after an exact package reaches Ready, Team sees the
+  untouched original, every available byte-verified Veroxa image revision in
+  its saved lineage, concise image and SEO change summaries, and the finished
+  Instagram, Facebook, and Google Business package. The SEO summary shows the
+  exact Ready alt text, local search phrases, discovery hashtags, and their
+  platform-ready use.
+- **No process console:** the Ready card does not expose model names, prompt
+  versions, visual-assessment internals, tags/confidence, processing stages, or
+  immutable audit payloads. Those remain backend evidence, not Team work.
+- **Decision integrity:** Team approval stays bound to the exact current image
+  hash and Ready snapshot. The original and every displayed revision must open
+  and render against saved bytes and dimensions before approval is available;
+  prior revisions never inherit the current decision.
+- **Release state:** branch `feature/momo-ready-outcome-review-20260824` is
+  reconciled onto the PR #216 merge and remains PR #217 until its exact head
+  passes all four workflows and merges. The final Sites checkpoint and custom
+  domain readback remain separate gates. No database or Edge change is
+  required, and all external-action locks remain closed.
+<!-- MOMO_READY_OUTCOME_REVIEW_20260824_END -->
+
 <!-- MOMO_RESTAURANT_MEDIA_REQUIREMENTS_REMOVAL_V1_20260825_BEGIN -->
 ## 2026-08-25 — restaurant media requirements removal (current authority)
 
@@ -8,10 +37,10 @@ Read `artifacts/veroxa/docs/CURRENT_STATE.json`, then
 `artifacts/veroxa/docs/MOMO_RESTAURANT_MEDIA_REQUIREMENTS_REMOVAL_V1_RELEASE_CANDIDATE_20260825.json`.
 Exact connected GitHub and production readback outrank written snapshots.
 
-- **Lineage:** PR #214 reviewed head
-  `8596e329b8bd30ca97ca63643432fa00432a181e` is merged as exact main
-  `2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41`. The media-requirements work is
-  a separate follow-up rooted at that merge.
+- **Lineage:** PR #215 is merged as
+  `9ec9bd5851883f7bdf4035276bffe74e38764947`; its forward migration is applied,
+  its changed lifecycle bundle is exact in production, and its Sites source is
+  included in the observed live v73 baseline.
 - **Restaurant contract:** the restaurant chooses the image it has, confirms
   permission or ownership, and confirms a current restaurant offering. Do not
   expose JPEG, byte-size, pixel-dimension, or aspect-ratio requirements.
@@ -24,9 +53,9 @@ Exact connected GitHub and production readback outrank written snapshots.
   decision, and external-action locks remain closed. No provider connection,
   schedule, post, publish, message, real-media proof, Momo GO, or founder GO is
   authorized.
-- **Release state:** publishing the exact follow-up branch and opening its
-  separate PR are authorized. Merge, Supabase apply, Edge deployment, and Sites
-  publication are distinct later actions and are not authorized here.
+- **Release state:** the media-requirements follow-up is merged and its
+  Supabase/Edge/Sites source has connected production evidence. This completion
+  does not authorize real-media proof or any external action.
 <!-- MOMO_RESTAURANT_MEDIA_REQUIREMENTS_REMOVAL_V1_20260825_END -->
 
 <!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_BEGIN -->

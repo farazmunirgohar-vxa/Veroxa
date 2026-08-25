@@ -32,6 +32,10 @@ import {
   isMomoReadyV4BypassLockReconciliation,
 } from "./momo-ready-v4-bypass-lock-reconciliation";
 import {
+  assertReadyOutcomeReviewCandidate,
+  isReadyOutcomeReviewCandidate,
+} from "./ready-outcome-review-candidate";
+import {
   assertCodebasePolishCandidate,
   isCodebasePolishCandidate,
 } from "./codebase-polish-candidate";
@@ -39,7 +43,12 @@ import {
   assertRestaurantMediaRequirementsRemovalReconciliation,
   isRestaurantMediaRequirementsRemovalReconciliation,
 } from "./restaurant-media-requirements-removal-reconciliation";
-if (isCodebasePolishCandidate()) {
+if (isReadyOutcomeReviewCandidate()) {
+  assertReadyOutcomeReviewCandidate();
+  console.log(
+    "PASS: Ready outcome review binds changed Sites source without claiming premature publication and changes no Edge source.",
+  );
+} else if (isCodebasePolishCandidate()) {
   assertCodebasePolishCandidate();
   console.log(
     "PASS: codebase polish changes no Sites, Edge, or production source and makes no deployment claim.",

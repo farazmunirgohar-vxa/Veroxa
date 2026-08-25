@@ -181,7 +181,9 @@ test("workspace and UI retain v3 status while decisions use image-bound v4 seman
   assert.match(operatingCenter, /Approve for scheduled posting/u);
   assert.match(operatingCenter, /Reject this Ready package/u);
   assert.match(operatingCenter, /Instagram, Facebook, and Google Business/u);
-  assert.match(operatingCenter, /Exact Ready image:[\s\S]*?byte-verified enhanced PNG/u);
+  assert.match(operatingCenter, /Open original & Veroxa versions/u);
+  assert.match(operatingCenter, /Changes Veroxa made/u);
+  assert.match(operatingCenter, /SEO changes Veroxa made/u);
   assert.match(clientPortal, /original is preserved and every generated image is byte-verified/u);
   assert.doesNotMatch(clientPortal, /safe enhancement when eligible/u);
 });

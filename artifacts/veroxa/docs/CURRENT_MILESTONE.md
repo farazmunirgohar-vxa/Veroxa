@@ -1,12 +1,42 @@
-# Current Milestone — Restaurant Media Requirements Removal Follow-up
+# Current Milestone — Outcome-Only Team Ready Review
 
+<!-- MOMO_READY_OUTCOME_REVIEW_20260824_BEGIN -->
+## Current outcome
+
+When media reaches Ready, Team reviews only what it needs to decide:
+
+1. the untouched original;
+2. every available Veroxa edited version in the saved revision lineage;
+3. concise explanations of the finished image and SEO changes, including the
+   exact Ready alt text, local search phrases, discovery hashtags, and the
+   sanitized SEO-ready PNG filename used for approved download; and
+4. the final Instagram, Facebook, and Google Business package showing how the
+   validated SEO phrases were applied.
+
+The processing path stays backend-only. The Team Ready card omits model,
+prompt, assessment, tag/confidence, processing-stage, and audit-payload detail.
+Backend byte identity, storage lineage, dimensions, decision history, and
+external-action locks remain intact.
+
+Original labels are derived from the saved MIME type, so JPEG, PNG, and WebP
+uploads are represented accurately. The finished-edit summary distinguishes
+faithful finishing, preserved original bytes, and the separately verified
+private output without claiming that every possible adjustment occurred.
+
+The PR #217 source is reconciled onto connected GitHub main at PR #216 merge
+`30352470c4b6a2343d47c981138dc7f155122313`. The observed production baseline
+at reconciliation start is Sites v73, Supabase migration 68, and content
+lifecycle Edge v17. Exact-head gates, merge, the final Sites checkpoint, and
+custom-domain readback remain required. The change needs no database or Edge
+mutation, and all external-action locks remain closed.
+<!-- MOMO_READY_OUTCOME_REVIEW_20260824_END -->
 <!-- MOMO_RESTAURANT_MEDIA_REQUIREMENTS_REMOVAL_V1_20260825_BEGIN -->
 ## Current verdict
 
-**SEPARATE SOURCE FOLLOW-UP IN REVIEW — PR #214 is merged at exact main
-`2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41`. This candidate removes
-restaurant-facing technical media requirements and makes Veroxa responsible
-for repair and conversion to the maximum safe supported capability.**
+**MERGED AND PRODUCTION-RECONCILED — PR #215 is merged as
+`9ec9bd5851883f7bdf4035276bffe74e38764947`; migration 68 is applied, content
+lifecycle Edge v17 is exact, and the observed Sites v73 baseline contains the
+media-requirements update.**
 
 The restaurant now chooses the image it has, confirms ownership or permission,
 and confirms that the image depicts a current offering. The UI exposes no JPEG,
@@ -20,25 +50,22 @@ decision, and external-action locks remain in force. Nothing in this candidate
 connects an account, schedules, posts, publishes, messages, or performs a
 provider write.
 
-The branch `fix/restaurant-media-requirements-removal-20260824` is based on the
-exact PR #214 merge. Its forward migration, Edge mirror, and Sites changes are
-source only. Publishing the separate review PR is authorized; merging it,
-applying Supabase, deploying Edge, publishing Sites, and running real media are
-not authorized by this follow-up.
+The media source, forward migration, changed Edge bundle, and Sites runtime
+have connected evidence. Real-media proof and every provider, scheduling,
+publishing, messaging, or other external action remain unauthorized.
 <!-- MOMO_RESTAURANT_MEDIA_REQUIREMENTS_REMOVAL_V1_20260825_END -->
 
 <!-- VEROXA_CODEBASE_POLISH_20260825_BEGIN -->
-## 2026-08-25 — repository cleanup candidate
+## 2026-08-25 — repository cleanup merged
 
-The product milestone and authority remain unchanged. A separate maintenance
-candidate on `fix/veroxa-codebase-polish-20260825`, based on GitHub main
-`2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41`, removes only verified retired
-Replit/mockup/upload artifacts and their unused root-workspace dependencies.
+The product milestone and authority remain unchanged. PR #216 merged as
+`30352470c4b6a2343d47c981138dc7f155122313` and removes only verified retired
+Replit/mockup/upload artifacts plus their unused root-workspace dependencies.
 
-The candidate changes no Sites application source, Supabase schema or Edge
-function, runtime setting, provider connection, external-action lock, or
-restaurant workflow. It must pass local and exact-head hosted gates before
-merge; it is not deployed and does not authorize deployment.
+The maintenance change affected no Sites application source, Supabase schema or
+Edge function, runtime setting, provider connection, external-action lock, or
+restaurant workflow. All four workflows passed with zero review threads before
+merge.
 <!-- VEROXA_CODEBASE_POLISH_20260825_END -->
 
 <!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_BEGIN -->
