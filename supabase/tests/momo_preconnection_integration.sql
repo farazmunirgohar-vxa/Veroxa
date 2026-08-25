@@ -720,11 +720,11 @@ begin
 end $$;
 
 -- Owner authority is never inferred from an account or a loosely shaped note.
--- Exact recent evidence is mandatory, and the development proxy can never be
--- promoted even when a caller supplies an otherwise valid-looking payload.
+-- Exact recent evidence is mandatory; a Team caller can promote an active
+-- restaurant Client only with the complete verified evidence contract.
 do $$
 declare
-  restaurant_id uuid := current_setting('veroxa.test.restaurant_id')::uuid;
+  target_restaurant_id uuid := current_setting('veroxa.test.restaurant_id')::uuid;
   promoted_id uuid;
   verified_at text := to_char(
     date_trunc('milliseconds', now()) at time zone 'UTC',
@@ -733,7 +733,7 @@ declare
 begin
   begin
     perform public.veroxa_assign_momo_real_owner_authority_v1(
-      restaurant_id,
+      target_restaurant_id,
       'owner-fixture-not-created@example.com',
       jsonb_build_object(
         'verifiedAt', verified_at,
@@ -746,7 +746,7 @@ begin
   end;
   begin
     perform public.veroxa_assign_momo_real_owner_authority_v1(
-      restaurant_id,
+      target_restaurant_id,
       'owner-fixture-not-created@example.com',
       jsonb_build_object(
         'method', 'owner_meeting',
@@ -758,7 +758,7 @@ begin
     null;
   end;
   select public.veroxa_assign_momo_real_owner_authority_v1(
-    restaurant_id,
+    target_restaurant_id,
     'faraz.munir.gohar@icloud.com',
     jsonb_build_object(
       'method', 'owner_meeting',
@@ -769,7 +769,7 @@ begin
   if promoted_id is distinct from current_setting('veroxa.test.proxy_id')::uuid
     or not exists (
       select 1 from public.veroxa_momo_evidence_authorities authority
-      where authority.restaurant_id = restaurant_id
+      where authority.restaurant_id = target_restaurant_id
         and authority.user_id = promoted_id
         and authority.evidence_class = 'real_owner'
         and authority.active
@@ -780,9 +780,14 @@ begin
   update public.veroxa_momo_evidence_authorities authority
   set evidence_class = 'development_proxy',
       notes = 'Rollback-only development proxy restored after owner-promotion proof.'
-  where authority.restaurant_id = restaurant_id
+  where authority.restaurant_id = target_restaurant_id
     and authority.user_id = promoted_id;
 end $$;
+
+reset role;
+
+-- The development proxy cannot read the consent table, receive consent rows in
+-- its snapshot, or decide an action.
 
 reset role;
 
