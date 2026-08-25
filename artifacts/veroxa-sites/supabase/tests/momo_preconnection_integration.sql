@@ -741,11 +741,6 @@ reset role;
 
 -- The development proxy cannot read the consent table, receive consent rows in
 -- its snapshot, or decide an action.
-
-reset role;
-
--- The development proxy cannot read the consent table, receive consent rows in
--- its snapshot, or decide an action.
 select set_config('request.jwt.claim.sub', current_setting('veroxa.test.proxy_id'), true);
 select set_config('request.jwt.claim.role', 'authenticated', true);
 set local role authenticated;
