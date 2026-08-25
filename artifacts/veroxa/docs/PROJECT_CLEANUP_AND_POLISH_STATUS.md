@@ -10,7 +10,7 @@ Base: GitHub `main` at
 `2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41` (PR #214 merge).
 
 Verified implementation commit:
-`4107e259b8df45a1c73db5fc940f4036b02f5dc7`.
+`4cacc8f2534df1e34cfbdab69d6546c3d6895e76`.
 
 This maintenance pass removes only source that is demonstrably retired and
 unreferenced:

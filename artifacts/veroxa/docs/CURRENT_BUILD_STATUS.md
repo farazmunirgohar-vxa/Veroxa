@@ -7,7 +7,7 @@
 
 - **Branch:** `fix/veroxa-codebase-polish-20260825`, based on main
   `2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41`; verified implementation commit
-  `4107e259b8df45a1c73db5fc940f4036b02f5dc7`; pull request not yet opened.
+  `4cacc8f2534df1e34cfbdab69d6546c3d6895e76`; pull request not yet opened.
 - **Scope:** retired root/API Replit descriptors, the generated mockup sandbox,
   four unreferenced attached assets, two obsolete Replit notes, and unused
   workspace/lockfile dependencies are removed.

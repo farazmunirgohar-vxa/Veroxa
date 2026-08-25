@@ -7,7 +7,7 @@
 
 - Base: main `2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41`.
 - Candidate: `fix/veroxa-codebase-polish-20260825`; verified implementation
-  commit `4107e259b8df45a1c73db5fc940f4036b02f5dc7`; no PR, merge, or deployment is
+  commit `4cacc8f2534df1e34cfbdab69d6546c3d6895e76`; no PR, merge, or deployment is
   preclaimed.
 - Changed boundary: root workspace membership/dependency lock and the
   retired-source removal guard.
