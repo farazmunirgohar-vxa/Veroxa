@@ -455,6 +455,8 @@ begin
     raise exception 'Complete owner truth batch lost application lineage';
   end if;
   v_truth_ids := v_applied_truth_ids;
+  perform set_config('request.jwt.claims', jsonb_build_object(
+    'sub', v_team_user_id::text, 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';
 
   -- Semantic positive cases allow framing while retaining value containment.
