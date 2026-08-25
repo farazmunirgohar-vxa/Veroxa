@@ -7,17 +7,21 @@
 
 - **Branch:** `fix/veroxa-codebase-polish-20260825`, based on main
   `2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41`; verified implementation commit
-  `4cacc8f2534df1e34cfbdab69d6546c3d6895e76`; pull request not yet opened.
+  `4cacc8f2534df1e34cfbdab69d6546c3d6895e76`. PR #216 is open at the
+  connected evidence head `aa4c4420109946b3df4776d3cadcb9b8b35e018f`.
 - **Scope:** retired root/API Replit descriptors, the generated mockup sandbox,
   four unreferenced attached assets, two obsolete Replit notes, and unused
   workspace/lockfile dependencies are removed.
 - **Guardrail:** `check-retired-source-removed` now rejects the retired paths
   and Replit/mockup dependency markers in both workspace and lockfile.
-- **Local verification:** frozen root install, lockfile policy, root build and
+- **Verification:** frozen root install, lockfile policy, root build and
   typechecks, `preverify:veroxa`, and the complete `verify:veroxa` suite pass;
   the latter includes all release/strategy/security checks and the four-case
   private evaluation harness. The exact-SHA maintenance attestation also
-  generates successfully. Exact-head hosted workflows remain required.
+  generates successfully. On the connected evidence head, CI, Sites Verify,
+  Supabase Verify, and Veroxa Verify all passed with zero review threads. This
+  status-only follow-up changes no executable source; GitHub's latest-head
+  required checks remain authoritative before merge.
 - **Release state:** not merged and not deployed. Sites, Supabase, Edge,
   providers, scheduling, publication, messaging, and all external locks are
   unchanged.

@@ -1,6 +1,6 @@
 # Veroxa OS Cleanup and Polish Status
 
-Status: candidate repository-maintenance record; not merged or deployed.
+Status: PR #216 open and hosted-verified; not merged or deployed.
 
 ## 2026-08-25 cleanup candidate
 
@@ -42,8 +42,10 @@ paths, workspace markers, and lockfile dependencies if they return.
 The frozen root install, lockfile supply-chain policy, root build/typechecks,
 `preverify:veroxa`, `verify:veroxa`, and the strengthened retired-source check
 pass locally on the implementation commit above. Its exact-SHA CI source
-attestation also generates successfully. This evidence-only continuity update
-changes no executable source. The branch still requires exact-head hosted
-workflows and review before merge. A GitHub push or pull request does not deploy
-it. The current product authority and all external-action locks remain
-unchanged.
+attestation also generates successfully. CI, Sites Verify, Supabase Verify, and
+Veroxa Verify passed on connected evidence head
+`aa4c4420109946b3df4776d3cadcb9b8b35e018f`, with zero review threads. This
+evidence-only continuity update changes no executable source; GitHub's required
+checks on the latest PR head remain authoritative before merge. Opening the PR
+did not deploy it. The current product authority and all external-action locks
+remain unchanged.
