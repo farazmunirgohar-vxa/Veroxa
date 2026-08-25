@@ -18,8 +18,11 @@
   focused Ready tests, root typechecks/build, all repository guards, the Momo
   operating contract, private harness, and exact-SHA attestation generation
   pass.
-- Remaining gate: exact-head hosted workflows and zero actionable review
-  findings. No merge, deployment, or production behavior is claimed.
+- Connected review: CI, Sites Verify, Supabase Verify, and Veroxa Verify passed
+  on evidence head `a4dd6f0f9b71b9d4b9fb9892e6327d563d7007ce`, with zero review threads. This
+  status-only follow-up changes no executable source; require GitHub's
+  latest-head checks before merge. No merge, deployment, or production behavior
+  is claimed.
 <!-- MOMO_READY_OUTCOME_REVIEW_20260824_END -->
 
 <!-- CURRENT_AUTHORITY_COHERENCE_20260823_BEGIN -->
