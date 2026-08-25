@@ -47,7 +47,16 @@ import {
   assertClientUploadAuthorityRepairCandidate,
   isClientUploadAuthorityRepairCandidate,
 } from "./client-upload-authority-repair-candidate";
-if (isClientUploadAuthorityRepairCandidate()) {
+import {
+  assertMomoRealOwnerAuthorityCandidate,
+  isMomoRealOwnerAuthorityCandidate,
+} from "./momo-real-owner-authority-candidate";
+if (isMomoRealOwnerAuthorityCandidate()) {
+  assertMomoRealOwnerAuthorityCandidate();
+  console.log(
+    "PASS: Momo owner-authority correction changes no Sites application or Edge source and makes no Sites deployment claim.",
+  );
+} else if (isClientUploadAuthorityRepairCandidate()) {
   assertClientUploadAuthorityRepairCandidate();
   console.log(
     "PASS: Client upload authority repair binds changed Sites source without claiming premature publication and changes no Edge source.",
