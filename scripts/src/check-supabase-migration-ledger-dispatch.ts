@@ -57,7 +57,16 @@ import {
   assertClientUploadAuthorityRepairCandidate,
   isClientUploadAuthorityRepairCandidate,
 } from "./client-upload-authority-repair-candidate";
-if (isClientUploadAuthorityRepairCandidate()) {
+import {
+  assertMomoRealOwnerAuthorityCandidate,
+  isMomoRealOwnerAuthorityCandidate,
+} from "./momo-real-owner-authority-candidate";
+if (isMomoRealOwnerAuthorityCandidate()) {
+  assertMomoRealOwnerAuthorityCandidate();
+  console.log(
+    "PASS: Momo owner-authority correction carries an exact mirrored forward migration and makes no premature database-apply claim.",
+  );
+} else if (isClientUploadAuthorityRepairCandidate()) {
   assertClientUploadAuthorityRepairCandidate();
   console.log(
     "PASS: Client upload authority repair changes no migration or Edge source and makes no database-apply claim.",
