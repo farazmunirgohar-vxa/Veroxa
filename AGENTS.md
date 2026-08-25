@@ -1,5 +1,30 @@
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- MOMO_READY_OUTCOME_REVIEW_20260824_BEGIN -->
+## 2026-08-24 — Ready review shows outcomes, not processing (current authority)
+
+Exact connected readback observed GitHub `main` at PR #213 merge
+`057ad2a2036b0a178a0da499b3823eabb51d044f`, Sites v71 live, and Supabase
+`ACTIVE_HEALTHY` with 65 migrations. PR #214 is a separate green, open
+source candidate and is not merged or deployed.
+
+- **Team Ready view:** after an exact package reaches Ready, Team sees the
+  untouched original, every available byte-verified Veroxa image revision in
+  its saved lineage, a concise summary of what changed, and the finished
+  Instagram, Facebook, and Google Business package.
+- **No process console:** the Ready card does not expose model names, prompt
+  versions, visual-assessment internals, tags/confidence, processing stages, or
+  immutable audit payloads. Those remain backend evidence, not Team work.
+- **Decision integrity:** Team approval stays bound to the exact current image
+  hash and Ready snapshot. The original and every displayed revision must open
+  and render against saved bytes and dimensions before approval is available;
+  prior revisions never inherit the current decision.
+- **Release state:** branch `feature/momo-ready-outcome-review-20260824` is a
+  local source-only candidate. Public GitHub push, merge, Sites publication,
+  and production readback require later explicit authority. No database or
+  Edge change is required, and all external-action locks remain closed.
+<!-- MOMO_READY_OUTCOME_REVIEW_20260824_END -->
+
 <!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_BEGIN -->
 ## 2026-08-24 — Momo owner confirmation and Veroxa Ready preparation v4 (current authority)
 

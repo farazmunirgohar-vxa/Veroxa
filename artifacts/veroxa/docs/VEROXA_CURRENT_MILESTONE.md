@@ -4,6 +4,15 @@ Status: compatibility redirect to the canonical R3 authority.
 
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- MOMO_READY_OUTCOME_REVIEW_20260824_BEGIN -->
+## 2026-08-24 — current Team Ready-review direction
+
+`CURRENT_MILESTONE.md` controls: Team sees the original, all available Veroxa
+edited revisions, the finished change summary, and final platform package only
+after Ready. Processing and audit internals stay backend-only. The change is a
+verified local source candidate and is not pushed, merged, or deployed.
+<!-- MOMO_READY_OUTCOME_REVIEW_20260824_END -->
+
 <!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_BEGIN -->
 ## 2026-08-24 — current milestone
 

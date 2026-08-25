@@ -19,6 +19,27 @@ export const MOMO_MEDIA_AI_GOALS = {
   },
 } as const;
 
+export const MOMO_READY_MEDIA_CHANGE_SUMMARY = [
+  {
+    label: "Lighting",
+    detail: "Balanced exposure and white balance where needed.",
+  },
+  {
+    label: "Color & contrast",
+    detail: "Refined natural color and gentle contrast.",
+  },
+  {
+    label: "Food focus",
+    detail:
+      "Strengthened attention on the food and reduced minor non-food background distractions.",
+  },
+  {
+    label: "Ready format",
+    detail:
+      "Prepared a high-quality 2048 × 2048 PNG for Instagram, Facebook, and Google Business.",
+  },
+] as const;
+
 export type MomoMediaAiGoal = keyof typeof MOMO_MEDIA_AI_GOALS;
 export type MomoMediaAiQuality = "high";
 export type MomoMediaAiCandidateStatus = "reserved" | "provider_running" | "pending_review" | "approved" | "rejected" | "failed";

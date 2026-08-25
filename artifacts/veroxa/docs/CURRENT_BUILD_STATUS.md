@@ -2,6 +2,27 @@
 
 # Veroxa Current Build Status
 
+<!-- MOMO_READY_OUTCOME_REVIEW_20260824_BEGIN -->
+## 2026-08-24 — outcome-only Ready comparison candidate
+
+- **Verdict:** SOURCE- AND TEST-VERIFIED, LOCAL ONLY. The Team Ready card now
+  shows the untouched original, every saved Veroxa edited revision in the
+  current lineage, the finished edit summary, and platform-ready output.
+- **Backend boundary:** model, prompt, assessment, tag/confidence, processing,
+  and audit evidence remain retained behind the Team surface. No schema, RLS,
+  Storage, Edge, provider, or external-action behavior changed.
+- **Decision gate:** the original and every displayed revision are opened
+  through exact size, MIME, SHA-256, and dimension verification. Approval still
+  binds only the current Ready snapshot and current edited-image hash.
+- **Verification:** production build and artifact validation passed; Sites lint
+  passed; all 594 application tests passed; the repository Momo operating
+  contract passed. Original/current/multi-revision, missing-image, render,
+  approval, rejection, and external-write-lock assertions are covered.
+- **Observed live baseline:** GitHub main is PR #213 merge `057ad2a2036b0a…`;
+  Sites v71 remains live; Supabase is `ACTIVE_HEALTHY` with 65 migrations. This
+  candidate is not pushed, merged, or deployed, and PR #214 remains separate.
+<!-- MOMO_READY_OUTCOME_REVIEW_20260824_END -->
+
 <!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_BEGIN -->
 ## 2026-08-24 — Momo/Veroxa Ready preparation v4 reconstructed candidate
 

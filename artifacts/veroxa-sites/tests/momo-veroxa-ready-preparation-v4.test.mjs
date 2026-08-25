@@ -50,7 +50,7 @@ test("restaurant all-details confirmation is atomic and the single-field bypass 
   assert.doesNotMatch(clientData, /\.rpc\(["']veroxa_owner_apply_truth_confirmation_v1/u);
 });
 
-test("Veroxa Ready requires immutable enhanced PNG evidence before Team sees it", () => {
+test("Veroxa Ready shows Team the verified original, all saved finished versions, and edit summary", () => {
   assert.match(migration, /create table veroxa_private\.momo_ready_images_v4/u);
   assert.match(migration, /force row level security/u);
   assert.match(migration, /awaiting_image_preparation/u);
@@ -59,15 +59,27 @@ test("Veroxa Ready requires immutable enhanced PNG evidence before Team sees it"
   assert.match(migration, /width integer not null check \(width = 2048\)/u);
   assert.match(migration, /height integer not null check \(height = 2048\)/u);
   assert.match(workspaceData, /veroxa_momo_ready_images_v4/u);
-  assert.match(operatingCenter, /byte-verified enhanced PNG/u);
-  assert.match(operatingCenter, /readyImage\.storage_path/u);
+  assert.match(operatingCenter, /Open original & Veroxa versions/u);
+  assert.match(operatingCenter, /Original and Veroxa edited images/u);
+  assert.match(operatingCenter, /readyPackage\.source_storage_path/u);
+  assert.match(operatingCenter, /readyPackage\.source_content_sha256/u);
+  assert.match(operatingCenter, /readyImageVersions\.map/u);
+  assert.match(operatingCenter, /image\.storage_path/u);
+  assert.match(operatingCenter, /revision_of_ready_package_id/u);
+  assert.match(operatingCenter, /Changes Veroxa made/u);
+  assert.match(operatingCenter, /MOMO_READY_MEDIA_CHANGE_SUMMARY\.map/u);
+  assert.match(operatingCenter, /comparisonRendered/u);
+  const card = operatingCenter.slice(
+    operatingCenter.indexOf("function VeroxaReadyPackageCard"),
+    operatingCenter.indexOf("function ContentPanel"),
+  );
   assert.doesNotMatch(
-    operatingCenter.slice(
-      operatingCenter.indexOf("function VeroxaReadyPackageCard"),
-      operatingCenter.indexOf("function ContentPanel"),
-    ),
+    card,
     /verified original\. Image enhancement is never implied/u,
   );
+  assert.doesNotMatch(card, /aria-label="Media visual assessment"/u);
+  assert.doesNotMatch(card, /output_payload\.internalMediaTags/u);
+  assert.doesNotMatch(card, /Immutable audit evidence/u);
 });
 
 test("restaurant upload starts Veroxa preparation and Team first acts at Ready", () => {
@@ -100,7 +112,7 @@ test("restaurant upload starts Veroxa preparation and Team first acts at Ready",
     migration,
     /grant execute on function public\.veroxa_claim_momo_content_ai_dispatch_v1\(/u,
   );
-  assert.match(operatingCenter, /Team Faraz enters here for the first\s+time/u);
+  assert.match(operatingCenter, /At Ready, Team sees the untouched original/u);
   assert.match(operatingCenter, /Team Faraz enters\s+only at Ready/u);
 });
 

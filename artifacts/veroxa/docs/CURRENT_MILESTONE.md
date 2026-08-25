@@ -1,4 +1,26 @@
-# Current Milestone — Momo Owner Confirmation and Veroxa Ready Preparation v4
+# Current Milestone — Outcome-Only Team Ready Review
+
+<!-- MOMO_READY_OUTCOME_REVIEW_20260824_BEGIN -->
+## Current outcome
+
+When media reaches Ready, Team reviews only what it needs to decide:
+
+1. the untouched original;
+2. every available Veroxa edited version in the saved revision lineage;
+3. a concise explanation of the finished changes; and
+4. the final Instagram, Facebook, and Google Business package.
+
+The processing path stays backend-only. The Team Ready card omits model,
+prompt, assessment, tag/confidence, processing-stage, and audit-payload detail.
+Backend byte identity, storage lineage, dimensions, decision history, and
+external-action locks remain intact.
+
+The local source-only candidate is verified by a production build, artifact
+validation, lint, 594 application tests, and the repository Momo operating
+contract. GitHub main/Sites v71/Supabase migration 65 remain the observed live
+baseline. Public GitHub push, merge, Sites publication, and live behavior are
+not claimed or authorized by this local build.
+<!-- MOMO_READY_OUTCOME_REVIEW_20260824_END -->
 
 <!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_BEGIN -->
 ## Current verdict

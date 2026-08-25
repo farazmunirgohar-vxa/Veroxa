@@ -853,6 +853,18 @@ button { color: inherit; }
 .momo-media-ai-consent input { width: 20px !important; min-height: 20px !important; height: 20px; flex-basis: 20px; }
 .momo-media-ai-generate { width: fit-content; min-height: 48px; padding: 0 22px; }
 .momo-media-ai-comparison { padding: 4px 0; }
+.momo-ready-comparison { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13px; }
+.momo-ready-comparison-panel { min-width: 0; display: grid; grid-template-rows: auto 1fr; margin: 0; overflow: hidden; background: #edf1eb; border: 1px solid var(--line); border-radius: 14px; }
+.momo-ready-comparison-panel figcaption { display: grid; gap: 3px; padding: 11px 13px; background: white; border-bottom: 1px solid var(--line); }
+.momo-ready-comparison-panel figcaption strong { color: var(--forest); font-size: 12px; }
+.momo-ready-comparison-panel figcaption small { color: var(--muted); font-size: 9px; }
+.momo-ready-comparison-panel img { width: 100%; height: 300px; display: block; object-fit: contain; background: #122019; }
+.momo-ready-change-summary { display: grid; gap: 11px; padding: 15px; background: #f3f7ed; border: 1px solid #d7e2cc; border-radius: 13px; }
+.momo-ready-change-summary h3 { margin: 2px 0 0; color: var(--forest); font-size: 17px; }
+.momo-ready-change-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.momo-ready-change-grid article { display: grid; gap: 4px; padding: 11px; background: rgba(255,255,255,.86); border: 1px solid #dce5d4; border-radius: 10px; }
+.momo-ready-change-grid strong { color: var(--forest); font-size: 11px; }
+.momo-ready-change-grid p { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
 .momo-media-ai-review .momo-decision { align-items: stretch; }
 .momo-media-ai-review .momo-decision button { min-height: 44px; padding: 0 13px; text-align: center; }
 .momo-review-box button,.momo-provider-action,.momo-preview-button { min-height: 44px; }
@@ -868,7 +880,8 @@ button { color: inherit; }
 @media (max-width: 720px) {
   .momo-media-journey { padding: 19px; }
   .momo-media-journey ol { grid-template-columns: repeat(2,1fr); }
-  .client-media-grid,.client-media-comparison.ready,.momo-editor-preview-grid { grid-template-columns: 1fr; }
+  .client-media-grid,.client-media-comparison.ready,.momo-editor-preview-grid,.momo-ready-comparison,.momo-ready-change-grid { grid-template-columns: 1fr; }
+  .momo-ready-comparison-panel img { height: 240px; }
   .client-media-preview { min-height: 210px; }
   .momo-editor-preview,.momo-editor-preview-empty { min-height: 230px; }
   .momo-editor-preview img { height: 230px; }
