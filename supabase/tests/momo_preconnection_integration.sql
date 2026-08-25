@@ -722,7 +722,7 @@ end $$;
 -- Owner authority is never inferred from an account or a loosely shaped note.
 -- Exact recent evidence is mandatory; a Team caller can promote an active
 -- restaurant Client only with the complete verified evidence contract.
-do $$
+do $owner_promotion$
 declare
   target_restaurant_id uuid := current_setting('veroxa.test.restaurant_id')::uuid;
   promoted_id uuid;
@@ -777,7 +777,7 @@ begin
     ) then
     raise exception 'momo_evidence_backed_owner_promotion_failed';
   end if;
-end $;
+end $owner_promotion$;
 
 reset role;
 
