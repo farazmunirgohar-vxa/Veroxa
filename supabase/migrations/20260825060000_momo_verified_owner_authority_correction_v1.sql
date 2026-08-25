@@ -99,7 +99,12 @@ begin
     and profile.status = 'active'
     and member.role = 'client'
     and member.status = 'active'
-    and lower(restaurant.name) = lower('Momo''s House San Antonio');
+    and lower(restaurant.name) = lower('Momo''s House San Antonio')
+    and (
+      authority.evidence_class is distinct from 'real_owner'
+      or not authority.active
+      or authority.retired_at is not null
+    );
 
   insert into public.veroxa_momo_authority_events (
     restaurant_id, user_id, event_kind, evidence_snapshot, evidence_sha256, recorded_by
@@ -117,6 +122,16 @@ begin
     and lower(restaurant.name) = lower('Momo''s House San Antonio')
     and authority.evidence_class = 'real_owner'
     and authority.active
+    and not exists (
+      select 1
+      from public.veroxa_momo_authority_events existing_event
+      where existing_event.restaurant_id = authority.restaurant_id
+        and existing_event.user_id = authority.user_id
+        and existing_event.event_kind = 'real_owner_verified'
+        and existing_event.evidence_snapshot ->> 'method' = 'signed_authorization'
+        and existing_event.evidence_snapshot ->> 'details' =
+          'Team Faraz confirmed this active Momo client login is the restaurant owner account.'
+    )
   on conflict (restaurant_id, user_id, event_kind, evidence_sha256) do nothing;
 
   if matched_count = 1 and not exists (
