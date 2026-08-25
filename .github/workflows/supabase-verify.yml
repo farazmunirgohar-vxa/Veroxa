@@ -56,15 +56,17 @@ jobs:
           # PR #213's exact migration-1 -> migration-65 rehearsal remains the
           # reviewed historical contract. Extract and execute that immutable
           # shell block from its exact merged main commit, while temporarily
-          # holding migrations 66 and 67. The guarded preview prerequisite becomes an
+          # holding migrations 66 through 68. The guarded preview prerequisite becomes an
           # extra clean-chain migration before the historical upload-to-Ready
-          # migration. Then restore and apply the two ordered forward migrations.
+          # migration. Then restore and apply the three ordered forward migrations.
           frozen_v4_commit="057ad2a2036b0a178a0da499b3823eabb51d044f"
           preview_fixture_migration="20260712213931_preview_momo_scope_fixture_v1.sql"
           legacy_lock_migration="20260824220000_momo_ready_v4_legacy_decision_bypass_lock.sql"
           legacy_lock_version="20260824220000"
           media_followup_migration="20260824223452_restaurant_media_requirements_removal_v1.sql"
           media_followup_version="20260824223452"
+          owner_correction_migration="20260825060000_momo_verified_owner_authority_correction_v1.sql"
+          owner_correction_version="20260825060000"
           frozen_workflow="$(mktemp)"
           frozen_script="$(mktemp)"
           forward_hold_dir="$(mktemp -d)"
@@ -72,6 +74,7 @@ jobs:
           test -f "supabase/migrations/$preview_fixture_migration"
           test -f "supabase/migrations/$legacy_lock_migration"
           test -f "supabase/migrations/$media_followup_migration"
+          test -f "supabase/migrations/$owner_correction_migration"
           git fetch --no-tags --depth=1 origin "$frozen_v4_commit"
           git show "$frozen_v4_commit:.github/workflows/supabase-verify.yml" \
             > "$frozen_workflow"
@@ -143,6 +146,8 @@ jobs:
               + 'mv "supabase/migrations/$legacy_lock_migration" '
               + '"$forward_hold_dir/"\n'
               + 'mv "supabase/migrations/$media_followup_migration" '
+              + '"$forward_hold_dir/"\n'
+              + 'mv "supabase/migrations/$owner_correction_migration" '
               + '"$forward_hold_dir/"\n',
               1,
           )
@@ -163,7 +168,8 @@ jobs:
               diff_marker,
               'git diff --exit-code -- supabase/migrations '
               '":(exclude)supabase/migrations/$legacy_lock_migration" '
-              '":(exclude)supabase/migrations/$media_followup_migration"\n',
+              '":(exclude)supabase/migrations/$media_followup_migration" '
+              '":(exclude)supabase/migrations/$owner_correction_migration"\n',
               1,
           )
 
@@ -171,17 +177,21 @@ jobs:
 
           test -f "$forward_hold_dir/$legacy_lock_migration"
           test -f "$forward_hold_dir/$media_followup_migration"
+          test -f "$forward_hold_dir/$owner_correction_migration"
           mv "$forward_hold_dir/$legacy_lock_migration" supabase/migrations/
           mv "$forward_hold_dir/$media_followup_migration" supabase/migrations/
+          mv "$forward_hold_dir/$owner_correction_migration" supabase/migrations/
           rmdir "$forward_hold_dir"
 
           # Migration 66 is the additive security lock; migration 67 removes the
-          # restaurant-facing technical media profile. Both apply only after every
-          # frozen v4 assertion and neither performs an external action.
+          # restaurant-facing technical media profile; migration 68 corrects the
+          # evidence-backed Momo owner authority. They apply only after every frozen
+          # v4 assertion and perform no external action.
           supabase migration up --local --debug
           expected_versions_with_followup="$(
-            printf '%s\n%s\n%s\n' \
+            printf '%s\n%s\n%s\n%s\n' \
               "$expected_versions" "$legacy_lock_version" "$media_followup_version" \
+              "$owner_correction_version" \
               | sort
           )"
           actual_versions_with_followup="$(
@@ -191,11 +201,13 @@ jobs:
           )"
           test "$actual_versions_with_followup" = "$expected_versions_with_followup"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 1)" \
-            = "$media_followup_version"
+            = "$owner_correction_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 2 | head -n 1)" \
+            = "$media_followup_version"
+          test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 3 | head -n 1)" \
             = "$legacy_lock_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | wc -l)" \
-            -eq "$((candidate_migration_count + 2))"
+            -eq "$((candidate_migration_count + 3))"
           git diff --exit-code -- supabase/migrations
           '''
           script_path.write_text(script)
@@ -206,6 +218,8 @@ jobs:
           legacy_lock_version="$legacy_lock_version" \
           media_followup_migration="$media_followup_migration" \
           media_followup_version="$media_followup_version" \
+          owner_correction_migration="$owner_correction_migration" \
+          owner_correction_version="$owner_correction_version" \
           forward_hold_dir="$forward_hold_dir" \
             bash "$frozen_script"
           rm -f "$frozen_workflow" "$frozen_script"

@@ -50,6 +50,10 @@ import {
   assertClientUploadAuthorityRepairCandidate,
   isClientUploadAuthorityRepairCandidate,
 } from "./client-upload-authority-repair-candidate";
+import {
+  assertMomoRealOwnerAuthorityCandidate,
+  isMomoRealOwnerAuthorityCandidate,
+} from "./momo-real-owner-authority-candidate";
 
 const failures: string[] = [];
 const must = (condition: boolean, message: string): void => {
@@ -61,6 +65,22 @@ must(
   !/^(<<<<<<<|=======|>>>>>>>)/mu.test(raw),
   "Manifest contains merge markers.",
 );
+
+if (isMomoRealOwnerAuthorityCandidate()) {
+  try {
+    assertMomoRealOwnerAuthorityCandidate();
+  } catch (error) {
+    failures.push(error instanceof Error ? error.message : String(error));
+  }
+  if (failures.length > 0) {
+    for (const failure of failures) console.error("FAIL:", failure);
+    process.exit(1);
+  }
+  console.log(
+    "PASS: Momo owner-authority correction is exactly rooted at current main; historical deployment evidence is unchanged and no premature production claim is made.",
+  );
+  process.exit(0);
+}
 
 if (isClientUploadAuthorityRepairCandidate()) {
   try {

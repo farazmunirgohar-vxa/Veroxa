@@ -46,7 +46,16 @@ import {
   assertClientUploadAuthorityRepairCandidate,
   isClientUploadAuthorityRepairCandidate,
 } from "./client-upload-authority-repair-candidate";
-if (isClientUploadAuthorityRepairCandidate()) {
+import {
+  assertMomoRealOwnerAuthorityCandidate,
+  isMomoRealOwnerAuthorityCandidate,
+} from "./momo-real-owner-authority-candidate";
+if (isMomoRealOwnerAuthorityCandidate()) {
+  assertMomoRealOwnerAuthorityCandidate();
+  console.log(
+    "PASS: Momo owner-authority correction preserves immutable RR history and keeps production apply behind the release gate.",
+  );
+} else if (isClientUploadAuthorityRepairCandidate()) {
   assertClientUploadAuthorityRepairCandidate();
   const raw = readFileSync(
     resolve(repoRoot, "artifacts/veroxa/docs/RR_RELEASE_CHECKPOINT.json"),

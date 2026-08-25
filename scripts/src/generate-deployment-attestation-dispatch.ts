@@ -9,8 +9,11 @@ import { isReadyOutcomeReviewCandidate } from "./ready-outcome-review-candidate"
 import { isCodebasePolishCandidate } from "./codebase-polish-candidate";
 import { isRestaurantMediaRequirementsRemovalReconciliation } from "./restaurant-media-requirements-removal-reconciliation";
 import { isClientUploadAuthorityRepairCandidate } from "./client-upload-authority-repair-candidate";
+import { isMomoRealOwnerAuthorityCandidate } from "./momo-real-owner-authority-candidate";
 
-if (isClientUploadAuthorityRepairCandidate()) {
+if (isMomoRealOwnerAuthorityCandidate()) {
+  await import("./generate-momo-real-owner-authority-attestation");
+} else if (isClientUploadAuthorityRepairCandidate()) {
   await import("./generate-client-upload-authority-repair-attestation");
 } else if (isReadyOutcomeReviewCandidate()) {
   await import("./generate-ready-outcome-review-attestation");

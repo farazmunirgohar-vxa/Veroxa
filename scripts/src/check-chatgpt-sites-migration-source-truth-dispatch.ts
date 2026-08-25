@@ -47,7 +47,16 @@ import {
   assertClientUploadAuthorityRepairCandidate,
   isClientUploadAuthorityRepairCandidate,
 } from "./client-upload-authority-repair-candidate";
-if (isClientUploadAuthorityRepairCandidate()) {
+import {
+  assertMomoRealOwnerAuthorityCandidate,
+  isMomoRealOwnerAuthorityCandidate,
+} from "./momo-real-owner-authority-candidate";
+if (isMomoRealOwnerAuthorityCandidate()) {
+  assertMomoRealOwnerAuthorityCandidate();
+  console.log(
+    "PASS: Momo owner-authority correction preserves GitHub as canonical source and mirrors the exact migration and integration test into Sites source.",
+  );
+} else if (isClientUploadAuthorityRepairCandidate()) {
   assertClientUploadAuthorityRepairCandidate();
   console.log(
     "PASS: Client upload authority repair changes only truthful Sites error handling and preserves GitHub as canonical source.",

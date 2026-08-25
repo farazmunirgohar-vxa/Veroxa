@@ -4,6 +4,19 @@ Status: highest-level current source-of-truth index. Read this file before relyi
 
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- MOMO_REAL_OWNER_AUTHORITY_CORRECTION_20260825_BEGIN -->
+## 2026-08-25 — Momo verified owner-account correction
+
+Faraz explicitly confirms that `faraz.munir.gohar@icloud.com` is the real
+owner account for Momo's House San Antonio. This supersedes the July
+development-proxy classification and prior separate-account rule. The database
+correction promotes only this active Client/Momo membership through an immutable
+verification event, and the reusable Team-only assignment RPC retains its exact
+recent-evidence contract without an email denylist. Restaurant-truth
+confirmation and authorized current-offering intake become available to this
+owner account; all external-action locks remain closed.
+<!-- MOMO_REAL_OWNER_AUTHORITY_CORRECTION_20260825_END -->
+
 <!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_BEGIN -->
 ## 2026-08-25 — Client upload authority-message repair
 

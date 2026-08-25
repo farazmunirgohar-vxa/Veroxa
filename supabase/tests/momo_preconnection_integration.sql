@@ -720,11 +720,12 @@ begin
 end $$;
 
 -- Owner authority is never inferred from an account or a loosely shaped note.
--- Exact recent evidence is mandatory, and the development proxy can never be
--- promoted even when a caller supplies an otherwise valid-looking payload.
-do $$
+-- Exact recent evidence is mandatory; a Team caller can promote an active
+-- restaurant Client only with the complete verified evidence contract.
+do $owner_promotion$
 declare
-  restaurant_id uuid := current_setting('veroxa.test.restaurant_id')::uuid;
+  target_restaurant_id uuid := current_setting('veroxa.test.restaurant_id')::uuid;
+  promoted_id uuid;
   verified_at text := to_char(
     date_trunc('milliseconds', now()) at time zone 'UTC',
     'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
@@ -732,7 +733,7 @@ declare
 begin
   begin
     perform public.veroxa_assign_momo_real_owner_authority_v1(
-      restaurant_id,
+      target_restaurant_id,
       'owner-fixture-not-created@example.com',
       jsonb_build_object(
         'verifiedAt', verified_at,
@@ -745,7 +746,7 @@ begin
   end;
   begin
     perform public.veroxa_assign_momo_real_owner_authority_v1(
-      restaurant_id,
+      target_restaurant_id,
       'owner-fixture-not-created@example.com',
       jsonb_build_object(
         'method', 'owner_meeting',
@@ -756,23 +757,35 @@ begin
   exception when sqlstate '22023' then
     null;
   end;
-  begin
-    perform public.veroxa_assign_momo_real_owner_authority_v1(
-      restaurant_id,
-      'faraz.munir.gohar@icloud.com',
-      jsonb_build_object(
-        'method', 'owner_meeting',
-        'verifiedAt', verified_at,
-        'details', 'Valid-shaped rollback evidence must not promote the development proxy.'
-      )
-    );
-    raise exception 'momo_development_proxy_owner_promotion_was_accepted';
-  exception when sqlstate '22023' then
-    null;
-  end;
-end $$;
+  select public.veroxa_assign_momo_real_owner_authority_v1(
+    target_restaurant_id,
+    'faraz.munir.gohar@icloud.com',
+    jsonb_build_object(
+      'method', 'owner_meeting',
+      'verifiedAt', verified_at,
+      'details', 'Valid recent evidence promotes the active restaurant owner account.'
+    )
+  ) into promoted_id;
+  if promoted_id is distinct from current_setting('veroxa.test.proxy_id')::uuid
+    or not exists (
+      select 1 from public.veroxa_momo_evidence_authorities authority
+      where authority.restaurant_id = target_restaurant_id
+        and authority.user_id = promoted_id
+        and authority.evidence_class = 'real_owner'
+        and authority.active
+        and authority.retired_at is null
+    ) then
+    raise exception 'momo_evidence_backed_owner_promotion_failed';
+  end if;
+end $owner_promotion$;
 
 reset role;
+
+update public.veroxa_momo_evidence_authorities authority
+set evidence_class = 'development_proxy',
+    notes = 'Rollback-only development proxy restored after owner-promotion proof.'
+where authority.restaurant_id = current_setting('veroxa.test.restaurant_id')::uuid
+  and authority.user_id = current_setting('veroxa.test.proxy_id')::uuid;
 
 -- The development proxy cannot read the consent table, receive consent rows in
 -- its snapshot, or decide an action.

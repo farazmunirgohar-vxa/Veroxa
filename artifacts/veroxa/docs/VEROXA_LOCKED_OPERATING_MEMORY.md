@@ -1,5 +1,24 @@
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- MOMO_REAL_OWNER_AUTHORITY_CORRECTION_20260825_BEGIN -->
+## 2026-08-25 — Momo owner login is a verified real-owner account
+
+- Faraz explicitly confirms that `faraz.munir.gohar@icloud.com` is the real
+  owner account for Momo's House San Antonio. This instruction supersedes the
+  July development-proxy classification and the prior separate-account rule.
+- Keep the account's active Client profile and Momo membership. Its Momo
+  evidence authority is `real_owner`, backed by an immutable
+  `real_owner_verified` event. Do not infer owner authority for any other
+  account, restaurant, or tenant from this correction.
+- Real-owner authority permits Momo to confirm current restaurant truth and
+  submit authorized current-offering media. It does not authorize Team to
+  confirm restaurant truth and does not open posting, scheduling, provider
+  connection, website writes, review replies, or any other external action.
+- Future owner assignment remains Team-only and requires recent structured
+  evidence. Account eligibility is based on the active Client identity,
+  restaurant membership, and verified evidence—not an email denylist.
+<!-- MOMO_REAL_OWNER_AUTHORITY_CORRECTION_20260825_END -->
+
 <!-- COPILOT_QUOTA_ALTERNATE_REVIEW_20260825_BEGIN -->
 ## 2026-08-25 — temporary independent PR review while Copilot is quota-limited
 
