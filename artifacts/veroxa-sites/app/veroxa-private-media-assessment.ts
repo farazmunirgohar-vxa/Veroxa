@@ -8,12 +8,13 @@ export const VEROXA_PRIVATE_MEDIA_ASSESSMENT_PROMPT_VERSION =
 export const VEROXA_PRIVATE_MEDIA_ASSESSMENT_SCHEMA_VERSION =
   "veroxa-private-media-assessment-v1" as const;
 export const VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_SOURCE_BYTES =
-  10 * 1024 * 1024;
-export const VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_SOURCE_BYTES = 10 * 1024;
-export const VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_DIMENSION = 128;
-export const VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_DIMENSION = 12_000;
-export const VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_ASPECT_RATIO = 0.4;
-export const VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_ASPECT_RATIO = 2.5;
+  20 * 1024 * 1024;
+export const VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_SOURCE_BYTES = 1;
+export const VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_DIMENSION = 1;
+export const VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_DIMENSION = 2_147_483_647;
+export const VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_ASPECT_RATIO = 0;
+export const VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_ASPECT_RATIO =
+  Number.POSITIVE_INFINITY;
 export const VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_PROVIDER_BYTES = 96 * 1024;
 export const VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_OUTPUT_TOKENS = 3_000;
 export const VEROXA_PRIVATE_MEDIA_ASSESSMENT_RESERVED_MICROUSD = 1_000_000;
@@ -23,7 +24,13 @@ export const VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_SETTLEMENT_MICROUSD =
 export const VEROXA_PRIVATE_MEDIA_MIME_TYPES = [
   "image/jpeg",
   "image/png",
+  "image/webp",
 ] as const;
+
+export const VEROXA_PRIVATE_MEDIA_MIME_PATTERN =
+  /^image\/[a-z0-9.+-]{1,64}$/u;
+
+export type VeroxaPrivateMediaDeclaredMimeType = `image/${string}`;
 
 export type VeroxaPrivateMediaMimeType =
   typeof VEROXA_PRIVATE_MEDIA_MIME_TYPES[number];
@@ -701,7 +708,8 @@ export function canProceedFromAssessmentToRestaurantContent(input: {
 }): boolean {
   return input.assessmentStatus === "completed" &&
     hasStrongPrivateFoodEvidence(input.assessment) &&
-    input.sourceMimeType === "image/jpeg" && input.platformReady &&
+    VEROXA_PRIVATE_MEDIA_MIME_TYPES.includes(input.sourceMimeType) &&
+    input.platformReady &&
     input.rightsCurrent && input.rightsEvidenceClass === "real_owner" &&
     input.association === "represents_current_restaurant_offering" &&
     input.associationEvidenceClass === "real_owner";

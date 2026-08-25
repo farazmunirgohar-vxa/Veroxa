@@ -291,11 +291,15 @@ const momoChicagoScheduleIsFuture = (value: string, now: number): boolean =>
   value > momoChicagoLocalMinute(new Date(now));
 
 const MOMO_ACTION_ERROR_MESSAGES: Readonly<Record<string, string>> = {
-  unsupported_media_type: "Use a JPG image.",
-  invalid_media_type: "Use a JPG image.",
-  invalid_media_size: "Choose a JPG between 10 KB and 5 MB.",
+  unsupported_media_type:
+    "Veroxa preserved the image and routed its format for private conversion. The restaurant does not need to retry or re-upload.",
+  invalid_media_type: "Choose an image from your phone or computer.",
+  invalid_media_size:
+    "Veroxa could not safely receive this file. Team Faraz owns the private intake exception.",
   media_not_platform_ready:
-    "Use a JPG from 320 × 250 px up to a 12,000 px maximum edge, with an aspect ratio from 4:5 to 1.91:1.",
+    "Veroxa preserved the original and owns the technical preparation exception. The restaurant does not need to retry or re-upload.",
+  media_format_conversion_required:
+    "The original is preserved privately and queued for Veroxa-managed conversion. The restaurant does not need to retry or re-upload.",
   media_verification_failed:
     "The upload was stored privately, but server byte verification did not complete. It is not eligible for content preparation.",
   media_verification_unavailable:
@@ -3736,8 +3740,6 @@ function MediaPanel(props: PanelProps) {
     ...MOMO_MEDIA_DEFAULT_SCOPE,
   ]);
   const [expiresAt, setExpiresAt] = useState("");
-  const [privateAssessmentRequested, setPrivateAssessmentRequested] =
-    useState(false);
   const [recoveryAssetId, setRecoveryAssetId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const momoToday = momoLocalDate(new Date().toISOString());
@@ -3821,12 +3823,7 @@ function MediaPanel(props: PanelProps) {
           className="momo-panel momo-upload"
           onSubmit={(event) => {
             event.preventDefault();
-            if (
-              !file ||
-              !rights ||
-              !privateAssessmentRequested ||
-              invalidExpiry
-            )
+            if (!file || !rights || invalidExpiry)
               return;
             void run(async () => {
               await uploadMomoClientMedia({
@@ -3843,7 +3840,6 @@ function MediaPanel(props: PanelProps) {
               setRights(false);
               setScope([...MOMO_MEDIA_DEFAULT_SCOPE]);
               setExpiresAt("");
-              setPrivateAssessmentRequested(false);
               if (fileInputRef.current) fileInputRef.current.value = "";
             }, "Your image and upload instruction are saved. Veroxa OS now handles private enhancement, SEO, and Instagram, Facebook, and Google preparation. Team Faraz acts only when the complete package reaches Ready; nothing was posted or connected.");
           }}
@@ -3852,9 +3848,8 @@ function MediaPanel(props: PanelProps) {
             <p className="eyebrow">PRIVATE MEDIA INTAKE</p>
             <h2>Upload one clear food image you may use</h2>
             <p>
-              It must depict a current {restaurantName} offering. JPG only · 10
-              KB–5 MB · 320 × 250 px minimum · 12,000 px maximum edge · ratio
-              4:5–1.91:1.
+              It must depict a current {restaurantName} offering. Choose the
+              image you have; Veroxa handles technical preparation.
             </p>
           </div>
           <label className="momo-file">
@@ -3862,7 +3857,7 @@ function MediaPanel(props: PanelProps) {
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/jpeg,.jpg,.jpeg"
+              accept="image/*"
               onChange={(event) => setFile(event.target.files?.[0] || null)}
               required
             />
@@ -3913,20 +3908,6 @@ function MediaPanel(props: PanelProps) {
               or connect any account.
             </span>
           </label>
-          <label className="momo-check">
-            <input
-              type="checkbox"
-              checked={privateAssessmentRequested}
-              onChange={(event) =>
-                setPrivateAssessmentRequested(event.target.checked)
-              }
-              required
-            />
-            <span>
-              Privately analyze this image now to create visual tags. This
-              request applies only to this upload.
-            </span>
-          </label>
           <p className="momo-form-note">
             The original stays private. Your rights and current-offering
             attestation are saved with the upload. After upload, Veroxa OS
@@ -3941,7 +3922,6 @@ function MediaPanel(props: PanelProps) {
               busy ||
               !file ||
               !rights ||
-              !privateAssessmentRequested ||
               scope.length === 0 ||
               invalidExpiry
             }

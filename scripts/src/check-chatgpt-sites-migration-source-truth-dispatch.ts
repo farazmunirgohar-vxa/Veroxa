@@ -35,10 +35,28 @@ import {
   assertReadyOutcomeReviewCandidate,
   isReadyOutcomeReviewCandidate,
 } from "./ready-outcome-review-candidate";
+import {
+  assertCodebasePolishCandidate,
+  isCodebasePolishCandidate,
+} from "./codebase-polish-candidate";
+import {
+  assertRestaurantMediaRequirementsRemovalReconciliation,
+  isRestaurantMediaRequirementsRemovalReconciliation,
+} from "./restaurant-media-requirements-removal-reconciliation";
 if (isReadyOutcomeReviewCandidate()) {
   assertReadyOutcomeReviewCandidate();
   console.log(
-    "PASS: Ready outcome review preserves GitHub as canonical source and makes no live Sites claim.",
+    "PASS: Ready outcome review preserves GitHub as canonical source and changes only the reviewed Sites outcome surface.",
+  );
+} else if (isCodebasePolishCandidate()) {
+  assertCodebasePolishCandidate();
+  console.log(
+    "PASS: codebase polish preserves canonical GitHub/Sites source truth and changes no deployable application source.",
+  );
+} else if (isRestaurantMediaRequirementsRemovalReconciliation()) {
+  assertRestaurantMediaRequirementsRemovalReconciliation();
+  console.log(
+    "PASS: the PR #214-rooted media follow-up binds the exact Sites, Edge, and mirrored 68-migration source while removing restaurant-facing technical requirements without claiming merge, publication, or database apply.",
   );
 } else if (isMomoReadyV4BypassLockReconciliation()) {
   assertMomoReadyV4BypassLockReconciliation();

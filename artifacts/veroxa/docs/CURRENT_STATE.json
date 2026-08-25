@@ -2,11 +2,65 @@
   "schemaVersion": 1,
   "recordKind": "veroxa_current_state",
   "stateAuthority": "current_deployed_state_and_explicit_forward_candidate",
-  "updatedAt": "2026-08-24T00:00:00Z",
-  "phase": "momo_veroxa_ready_preparation_v4_release_candidate",
-  "currentVerdict": "RELEASE CANDIDATE — RESTAURANT-ONLY COMPLETE TRUTH, AUTOMATIC VEROXA IMAGE/PACKAGE PREPARATION, AND READY-ONLY TEAM DECISION IMPLEMENTED; PUBLIC GITHUB APPROVAL, EXACT-HEAD GATES, MERGE, MIGRATION 65, EDGE DEPLOYMENT, SITES PUBLICATION, AND LIVE READBACK REMAIN OPEN",
+  "updatedAt": "2026-08-25T00:00:00Z",
+  "phase": "restaurant_media_requirements_removal_followup_in_review",
+  "currentVerdict": "SEPARATE SOURCE FOLLOW-UP IN REVIEW — PR #214 IS MERGED; RESTAURANT-FACING TECHNICAL MEDIA REQUIREMENTS ARE REMOVED AND VEROXA OWNS SAFE REPAIR/CONVERSION; FOLLOW-UP MERGE, MIGRATION APPLY, EDGE DEPLOYMENT, SITES PUBLICATION, REAL MEDIA, AND EXTERNAL ACTIONS REMAIN UNAUTHORIZED",
   "currentStatusCloseout": "artifacts/veroxa/docs/VEROXA_LIVE_STATUS_CLOSEOUT_20260823.json",
-  "currentStatusCloseoutScope": "immutable historical observation; the momoVeroxaReadyPreparationV4Candidate object and exact connected GitHub, Sites, Supabase, and Linear readback govern the current 2026-08-24 release",
+  "currentStatusCloseoutScope": "immutable historical observation; the restaurantMediaRequirementsRemovalV1Candidate object and exact connected GitHub and production readback govern the current 2026-08-25 follow-up",
+  "restaurantMediaRequirementsRemovalV1Candidate": {
+    "state": "source_followup_in_review",
+    "authorityRecord": "artifacts/veroxa/docs/MOMO_RESTAURANT_MEDIA_REQUIREMENTS_REMOVAL_V1_RELEASE_CANDIDATE_20260825.json",
+    "repository": "farazmunirgohar-vxa/Veroxa",
+    "branch": "fix/restaurant-media-requirements-removal-20260824",
+    "requiredMergedPullRequest": 214,
+    "requiredReviewedHead": "8596e329b8bd30ca97ca63643432fa00432a181e",
+    "observedCanonicalMain": "2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41",
+    "observedCanonicalMainTree": "4906e839cc1015ca886a71b2a2c9bd83940cfcfe",
+    "candidateCommit": null,
+    "futureMergeCommit": null,
+    "productionStateReverifiedByCandidate": false,
+    "migration": {
+      "filename": "20260824223452_restaurant_media_requirements_removal_v1.sql",
+      "candidateMigrationCount": 68,
+      "applied": false
+    },
+    "exactSourceBinding": {
+      "changedPathCount": 45,
+      "changedPathListSha256": "ed81d0bbab405eba9e9acf45bfe2e5c00c30334ca8812f535142d0c26f436581",
+      "sitesFileCount": 267,
+      "sitesTreeSha256": "4c7d7d1b2eb8bdfce0cee2866880445da5bc2a330827a8ef4259dec04550db0f",
+      "migrationFileCount": 68,
+      "migrationTreeSha256": "3a524e39af0e3bcd5d5b6969c56c868824c64daf01ff9d0676a464a3b2bfc0c5",
+      "edgeFileCount": 10,
+      "edgeTreeSha256": "d34cc0e77b943936974178ba6a7149f46c77e4a5cdf99171bce20f756c339a89",
+      "rootSitesMirrorsExact": true
+    },
+    "restaurantContract": {
+      "technicalMediaRequirementsShown": false,
+      "rightsAttestationRequired": true,
+      "currentOfferingAttestationRequired": true,
+      "restaurantReuploadRequiredForConversion": false
+    },
+    "veroxaPreparation": {
+      "originalPreservedBeforeInspection": true,
+      "automaticVerifiedMimeTypes": [
+        "image/jpeg",
+        "image/png",
+        "image/webp"
+      ],
+      "otherDeclaredImagesCreateDurableConversionException": true,
+      "generatedOutputMustBeByteVerified": true
+    },
+    "releaseBoundary": {
+      "branchAndPullRequestPublicationAuthorized": true,
+      "followupMergeAuthorized": false,
+      "productionMigrationApplyAuthorized": false,
+      "edgeDeploymentAuthorized": false,
+      "sitesPublicationAuthorized": false,
+      "realRestaurantMediaAuthorized": false,
+      "externalWriteAllowed": false
+    }
+  },
   "momoVeroxaReadyPreparationV4Candidate": {
     "state": "reconstructed_local_source_public_github_approval_pending",
     "authorityRecord": "artifacts/veroxa/docs/MOMO_VEROXA_READY_PREPARATION_V4_RELEASE_CANDIDATE_20260824.json",
@@ -340,11 +394,15 @@
     "github": {
       "repository": "farazmunirgohar-vxa/Veroxa",
       "defaultBranch": "main",
-      "observedMainCommit": "06e41af2fa5ff19dbd0f8d677853bf7fabead844",
-      "observedMainCommitAtPacketStart": "06e41af2fa5ff19dbd0f8d677853bf7fabead844",
-      "observedMainCommitScope": "exact PR #211 merge observed from connected GitHub before the source-only Momo v3 candidate; no future merge commit is predicted",
-      "latestMergedPullRequest": 211,
-      "latestMergedPullRequestAtPacketStart": 211,
+      "observedMainCommit": "2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41",
+      "observedMainCommitAtPacketStart": "2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41",
+      "observedMainCommitScope": "exact PR #214 merge observed from connected GitHub before the separate restaurant media requirements follow-up; no future merge commit is predicted",
+      "latestMergedPullRequest": 214,
+      "latestMergedPullRequestAtPacketStart": 214,
+      "pullRequest214Head": "8596e329b8bd30ca97ca63643432fa00432a181e",
+      "pullRequest214MergeCommit": "2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41",
+      "pullRequest214Merged": true,
+      "pullRequest214RequiredWorkflowsGreen": true,
       "pullRequest208Head": "7bb9d95a1fe0db6bbe69d333298af53c1c659335",
       "pullRequest208MergeCommit": "4e724606eb96cbf7b5ad338d8c23383a493dbca4",
       "pullRequest208MergeTreeMatchesReviewedHead": true,

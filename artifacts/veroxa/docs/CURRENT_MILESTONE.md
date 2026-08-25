@@ -23,14 +23,50 @@ uploads are represented accurately. The finished-edit summary distinguishes
 faithful finishing, preserved original bytes, and the separately verified
 private output without claiming that every possible adjustment occurred.
 
-The source-only candidate is verified by a production build, artifact
-validation, lint, 595 application tests, and the repository Momo operating
-contract. It is rebased on connected GitHub main at PR #214 merge
-`2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41`; the last separately observed
-production baseline remains Sites v71 and Supabase migration 65. Faraz
-authorized the branch push on 2026-08-25. Merge, Sites publication, and live
-behavior are not claimed or authorized by that branch-push approval.
+The PR #217 source is reconciled onto connected GitHub main at PR #216 merge
+`30352470c4b6a2343d47c981138dc7f155122313`. The observed production baseline
+at reconciliation start is Sites v73, Supabase migration 68, and content
+lifecycle Edge v17. Exact-head gates, merge, the final Sites checkpoint, and
+custom-domain readback remain required. The change needs no database or Edge
+mutation, and all external-action locks remain closed.
 <!-- MOMO_READY_OUTCOME_REVIEW_20260824_END -->
+<!-- MOMO_RESTAURANT_MEDIA_REQUIREMENTS_REMOVAL_V1_20260825_BEGIN -->
+## Current verdict
+
+**MERGED AND PRODUCTION-RECONCILED — PR #215 is merged as
+`9ec9bd5851883f7bdf4035276bffe74e38764947`; migration 68 is applied, content
+lifecycle Edge v17 is exact, and the observed Sites v73 baseline contains the
+media-requirements update.**
+
+The restaurant now chooses the image it has, confirms ownership or permission,
+and confirms that the image depicts a current offering. The UI exposes no JPEG,
+file-size, pixel-dimension, or aspect-ratio specification. The original is
+preserved before inspection. JPEG, PNG, and WebP can continue through the
+verified path; another declared image format receives a durable Veroxa-owned
+conversion exception without asking the restaurant to re-upload.
+
+Rights, tenant, current-offering, byte-verification, exact-package, Team
+decision, and external-action locks remain in force. Nothing in this candidate
+connects an account, schedules, posts, publishes, messages, or performs a
+provider write.
+
+The media source, forward migration, changed Edge bundle, and Sites runtime
+have connected evidence. Real-media proof and every provider, scheduling,
+publishing, messaging, or other external action remain unauthorized.
+<!-- MOMO_RESTAURANT_MEDIA_REQUIREMENTS_REMOVAL_V1_20260825_END -->
+
+<!-- VEROXA_CODEBASE_POLISH_20260825_BEGIN -->
+## 2026-08-25 — repository cleanup merged
+
+The product milestone and authority remain unchanged. PR #216 merged as
+`30352470c4b6a2343d47c981138dc7f155122313` and removes only verified retired
+Replit/mockup/upload artifacts plus their unused root-workspace dependencies.
+
+The maintenance change affected no Sites application source, Supabase schema or
+Edge function, runtime setting, provider connection, external-action lock, or
+restaurant workflow. All four workflows passed with zero review threads before
+merge.
+<!-- VEROXA_CODEBASE_POLISH_20260825_END -->
 
 <!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_BEGIN -->
 ## Current verdict

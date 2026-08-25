@@ -28,6 +28,7 @@ export function veroxaPrivateMediaImageVerificationMode(
 export const VEROXA_PRIVATE_MEDIA_FULL_DECODE_MIME_TYPES = [
   "image/jpeg",
   "image/png",
+  "image/webp",
 ] as const;
 
 export type VeroxaPrivateMediaFullDecodeMimeType =
@@ -79,6 +80,11 @@ export function fullyDecodeVeroxaPrivateMediaImage(input: {
         decoded.height === input.expectedHeight &&
         expectedLength !== null && decoded.data.byteLength === expectedLength;
     }
+
+    // WebP is accepted only through the trusted host decoder. Keeping it out
+    // of the isolate avoids adding a second native decoder and preserves the
+    // same bounded transformation boundary used for large originals.
+    if (input.mimeType === "image/webp") return false;
 
     const decoded = decodePng(input.bytes, { checkCrc: true });
     const expectedLength = expectedDecodedLength(
@@ -191,7 +197,7 @@ export type VeroxaPrivateMediaHostInspector = (input: {
 }) => Promise<VeroxaPrivateMediaHostInspectionResult>;
 
 /**
- * Requires a trusted decode for every accepted JPEG/PNG. High-resolution
+ * Requires a trusted decode for every accepted JPEG/PNG/WebP. High-resolution
  * originals fail closed unless the host can decode and resize them without
  * materializing the complete source raster in the Worker isolate.
  */

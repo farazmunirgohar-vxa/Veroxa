@@ -1,13 +1,13 @@
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
 <!-- MOMO_READY_OUTCOME_REVIEW_20260824_BEGIN -->
-## 2026-08-24 — Ready review shows outcomes, not processing (current authority)
+## 2026-08-25 — Ready review shows outcomes, not processing (current authority)
 
-Exact connected GitHub readback now observes `main` at PR #214 merge
-`2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41`. The last separately observed
-production baseline remains Sites v71 and Supabase `ACTIVE_HEALTHY` with 65
-migrations; this source-only Ready-review follow-up does not claim newer live
-Sites or Supabase state.
+Exact connected readback at reconciliation start observes GitHub `main` at PR
+#216 merge `30352470c4b6a2343d47c981138dc7f155122313`, Sites v73 live, and
+Supabase `ACTIVE_HEALTHY` with 68 migrations plus content lifecycle Edge v17.
+PR #217 carries the remaining polished Team outcome surface on top of that
+exact main; connected readback outranks this snapshot.
 
 - **Team Ready view:** after an exact package reaches Ready, Team sees the
   untouched original, every available byte-verified Veroxa image revision in
@@ -22,12 +22,41 @@ Sites or Supabase state.
   hash and Ready snapshot. The original and every displayed revision must open
   and render against saved bytes and dimensions before approval is available;
   prior revisions never inherit the current decision.
-- **Release state:** branch `feature/momo-ready-outcome-review-20260824` is a
-  source-only candidate rebased on the PR #214 merge. Faraz explicitly
-  authorized its public GitHub branch push on 2026-08-25; merge, Sites
-  publication, and production readback remain separate gates. No database or
-  Edge change is required, and all external-action locks remain closed.
+- **Release state:** branch `feature/momo-ready-outcome-review-20260824` is
+  reconciled onto the PR #216 merge and remains PR #217 until its exact head
+  passes all four workflows and merges. The final Sites checkpoint and custom
+  domain readback remain separate gates. No database or Edge change is
+  required, and all external-action locks remain closed.
 <!-- MOMO_READY_OUTCOME_REVIEW_20260824_END -->
+
+<!-- MOMO_RESTAURANT_MEDIA_REQUIREMENTS_REMOVAL_V1_20260825_BEGIN -->
+## 2026-08-25 — restaurant media requirements removal (current authority)
+
+Read `artifacts/veroxa/docs/CURRENT_STATE.json`, then
+`artifacts/veroxa/docs/CURRENT_MILESTONE.md`, then
+`artifacts/veroxa/docs/MOMO_RESTAURANT_MEDIA_REQUIREMENTS_REMOVAL_V1_RELEASE_CANDIDATE_20260825.json`.
+Exact connected GitHub and production readback outrank written snapshots.
+
+- **Lineage:** PR #215 is merged as
+  `9ec9bd5851883f7bdf4035276bffe74e38764947`; its forward migration is applied,
+  its changed lifecycle bundle is exact in production, and its Sites source is
+  included in the observed live v73 baseline.
+- **Restaurant contract:** the restaurant chooses the image it has, confirms
+  permission or ownership, and confirms a current restaurant offering. Do not
+  expose JPEG, byte-size, pixel-dimension, or aspect-ratio requirements.
+- **Veroxa contract:** preserve the original before inspection. Continue
+  verified JPEG, PNG, and WebP automatically. Preserve any other declared
+  image and record a Veroxa-owned conversion exception without requiring the
+  restaurant to re-upload. Repair and enhancement remain faithful and bounded
+  by byte-verified outputs.
+- **Safety:** tenant, rights, owner truth, immutable evidence, budget, Team
+  decision, and external-action locks remain closed. No provider connection,
+  schedule, post, publish, message, real-media proof, Momo GO, or founder GO is
+  authorized.
+- **Release state:** the media-requirements follow-up is merged and its
+  Supabase/Edge/Sites source has connected production evidence. This completion
+  does not authorize real-media proof or any external action.
+<!-- MOMO_RESTAURANT_MEDIA_REQUIREMENTS_REMOVAL_V1_20260825_END -->
 
 <!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_BEGIN -->
 ## 2026-08-24 — Momo owner confirmation and Veroxa Ready preparation v4 (current authority)

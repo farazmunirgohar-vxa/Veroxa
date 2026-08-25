@@ -35,7 +35,7 @@ export type MomoContentAiLifecycleRequest =
     storagePath: string;
     storageObjectId: string;
     storageObjectVersion: string;
-    detectedMime: "image/jpeg" | "image/png";
+    detectedMime: "image/jpeg" | "image/png" | "image/webp";
     fileSize: number;
     width: number;
     height: number;
@@ -273,7 +273,7 @@ export function validMomoContentAiLifecycleRequest(body: JsonObject): body is Mo
       typeof body.clientIdempotencyKey === "string" && UUID.test(body.clientIdempotencyKey) &&
       typeof body.storagePath === "string" &&
       body.storagePath.length >= 40 && body.storagePath.length <= 500 &&
-      new RegExp(`^restaurants/${body.restaurantId}/uploads/[0-9]{4}/(0[1-9]|1[0-2])/[0-9a-f-]{36}\\.(jpg|jpeg|png)$`, "u").test(body.storagePath) &&
+      new RegExp(`^restaurants/${body.restaurantId}/uploads/[0-9]{4}/(0[1-9]|1[0-2])/[0-9a-f-]{36}\\.(jpg|jpeg|png|webp|image)$`, "u").test(body.storagePath) &&
       typeof body.observedSha256 === "string" && SHA256.test(body.observedSha256) &&
       typeof body.storageObjectId === "string" && UUID.test(body.storageObjectId) &&
       typeof body.storageObjectVersion === "string" &&
@@ -290,12 +290,10 @@ export function validMomoContentAiLifecycleRequest(body: JsonObject): body is Mo
       typeof body.storagePath === "string" && body.storagePath.length >= 40 && body.storagePath.length <= 500 &&
       typeof body.storageObjectId === "string" && UUID.test(body.storageObjectId) &&
       typeof body.storageObjectVersion === "string" && body.storageObjectVersion.length >= 1 && body.storageObjectVersion.length <= 200 &&
-      ["image/jpeg", "image/png"].includes(String(body.detectedMime)) &&
-      Number.isSafeInteger(body.fileSize) && Number(body.fileSize) >= 10_240 && Number(body.fileSize) <= 10_485_760 &&
-      Number.isSafeInteger(body.width) && Number(body.width) >= 128 && Number(body.width) <= 12_000 &&
-      Number.isSafeInteger(body.height) && Number(body.height) >= 128 && Number(body.height) <= 12_000 &&
-      Number.isSafeInteger(Number(body.width) * Number(body.height)) &&
-      Number(body.width) / Number(body.height) >= 0.4 && Number(body.width) / Number(body.height) <= 2.5 &&
+      ["image/jpeg", "image/png", "image/webp"].includes(String(body.detectedMime)) &&
+      Number.isSafeInteger(body.fileSize) && Number(body.fileSize) >= 1 && Number(body.fileSize) <= 20_971_520 &&
+      Number.isSafeInteger(body.width) && Number(body.width) >= 1 &&
+      Number.isSafeInteger(body.height) && Number(body.height) >= 1 &&
       typeof body.contentSha256 === "string" && SHA256.test(body.contentSha256) &&
       isPlainObject(body.verificationSnapshot) &&
       typeof body.verificationCanonical === "string" && body.verificationCanonical.length >= 2 && body.verificationCanonical.length <= 20_000 &&

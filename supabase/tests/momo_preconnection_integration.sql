@@ -3632,26 +3632,26 @@ begin
       'restaurants/' || target_restaurant_id::text ||
         '/uploads/2000/01/rejected.webp',
       'image/webp', 12000, 'rejected.webp',
-      'WebP must fail before any private assessment spend.',
+      'WebP passes the image envelope but still requires its exact object.',
       '[]'::jsonb, null
     );
-    raise exception 'momo_ready_webp_registration_was_allowed';
-  exception when sqlstate '22023' then
-    if sqlerrm <> 'private_media_requires_jpeg_or_png' then raise; end if;
+    raise exception 'momo_ready_webp_missing_object_was_allowed';
+  exception when sqlstate '23503' then
+    if sqlerrm <> 'uploaded_storage_object_not_found' then raise; end if;
   end;
   begin
     perform 1
     from public.veroxa_register_momo_media_v2(
       target_restaurant_id,
       'restaurants/' || target_restaurant_id::text ||
-        '/uploads/2000/01/rejected.heic',
+        '/uploads/2000/01/rejected.image',
       'image/heic', 12000, 'rejected.heic',
-      'HEIC must fail before any private assessment spend.',
+      'HEIC uses the neutral suffix and still requires its exact object.',
       '[]'::jsonb, null
     );
-    raise exception 'momo_ready_heic_registration_was_allowed';
-  exception when sqlstate '22023' then
-    if sqlerrm <> 'private_media_requires_jpeg_or_png' then raise; end if;
+    raise exception 'momo_ready_heic_missing_object_was_allowed';
+  exception when sqlstate '23503' then
+    if sqlerrm <> 'uploaded_storage_object_not_found' then raise; end if;
   end;
   begin
     perform 1
@@ -3661,9 +3661,9 @@ begin
       repeat('e', 64), '{}'::jsonb, '{}', repeat('f', 64),
       repeat('0', 64), proxy_user_id
     );
-    raise exception 'momo_ready_webp_finalize_was_allowed';
-  exception when sqlstate '22023' then
-    if sqlerrm <> 'invalid_private_media_upload_verification' then raise; end if;
+    raise exception 'momo_ready_webp_missing_asset_was_allowed';
+  exception when sqlstate '23514' then
+    if sqlerrm <> 'private_media_asset_metadata_mismatch' then raise; end if;
   end;
   begin
     perform 1

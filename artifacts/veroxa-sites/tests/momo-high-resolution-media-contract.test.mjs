@@ -34,8 +34,11 @@ const [
   ), "utf8"),
 ]);
 
-test("the client and intake APIs no longer reject by total pixel count", () => {
-  assert.match(portal, /high-resolution originals supported/u);
+test("restaurant uploads expose no technical admission rules while verification remains bounded", () => {
+  assert.match(portal, /Choose the image you have/u);
+  assert.match(portal, /accept="image\/\*"/u);
+  assert.match(portal, /Veroxa preserves the original and\s+handles technical repair, conversion, and platform preparation/u);
+  assert.doesNotMatch(portal, /high-resolution originals supported|10 KB to 5 MB|320 × 250|12,000 px|ratio 4:5/u);
   assert.doesNotMatch(portal, /16,777,216|MAX_DECODED_PIXELS|total pixels/u);
   assert.doesNotMatch(finalize, /MAX_DECODED_PIXELS|16777216/u);
   assert.doesNotMatch(assessmentRoute, /MAX_DECODED_PIXELS|16777216/u);
@@ -44,10 +47,10 @@ test("the client and intake APIs no longer reject by total pixel count", () => {
     edgeContract,
     /16_777_216|16777216|MAX_DECODED_PIXELS/u,
   );
-  assert.match(edgeContract, /Number\.isSafeInteger\(Number\(body\.width\) \* Number\(body\.height\)\)/u);
-  assert.match(edgeContract, /Number\(body\.width\) <= 12_000/u);
-  assert.match(edgeContract, /Number\(body\.height\) <= 12_000/u);
-  assert.match(edgeContract, />= 0\.4[\s\S]*?<= 2\.5/u);
+  assert.doesNotMatch(edgeContract, /Number\.isSafeInteger\(Number\(body\.width\) \* Number\(body\.height\)\)/u);
+  assert.match(edgeContract, /Number\.isSafeInteger\(body\.width\) && Number\(body\.width\) >= 1/u);
+  assert.match(edgeContract, /Number\.isSafeInteger\(body\.height\) && Number\(body\.height\) >= 1/u);
+  assert.doesNotMatch(edgeContract, /Number\(body\.(?:width|height)\) <= 12_000|>= 0\.4[\s\S]*?<= 2\.5/u);
   assert.match(hostDecoder, /transform\(\{ width: 1, height: 1/u);
 });
 

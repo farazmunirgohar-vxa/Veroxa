@@ -21,7 +21,13 @@ const portalSource = await readFile(new URL(
 
 function image(type = "image/jpeg", size = 10 * 1024) {
   const value = new Blob([new Uint8Array(size)], { type });
-  const extension = type === "image/png" ? "png" : "jpg";
+  const extension = type === "image/jpeg"
+    ? "jpg"
+    : type === "image/png"
+      ? "png"
+      : type === "image/webp"
+        ? "webp"
+        : "image";
   Object.defineProperty(value, "name", { value: `food.${extension}` });
   return value;
 }
@@ -41,7 +47,13 @@ function harness(overrides = {}) {
       calls.rpc.push({ name, parameters });
       if (overrides.rpc) return overrides.rpc(name, parameters);
       if (name === "veroxa_begin_media_upload_v1") {
-        const extension = parameters.p_mime_type === "image/png" ? "png" : "jpg";
+        const extension = parameters.p_mime_type === "image/jpeg"
+          ? "jpg"
+          : parameters.p_mime_type === "image/png"
+            ? "png"
+            : parameters.p_mime_type === "image/webp"
+              ? "webp"
+              : "image";
         return { data: [{
           upload_session_id: OBJECT_ID,
           storage_path: `${SESSION_PATH_PREFIX}.${extension}`,
@@ -633,13 +645,19 @@ test("upload-session responses fail closed when the expected SHA is confused", a
   assert.equal(calls.rpc.length, 1);
 });
 
-test("client acceptance supports JPEG and PNG while rejecting WebP, HEIC, and out-of-envelope files", async () => {
+test("client intake accepts image formats without restaurant media-profile requirements", async () => {
   const { calls, dependencies } = harness();
-  const result = await uploadMomoClientMediaWithDependencies({ restaurantId: RESTAURANT_ID, file: image("image/png"), usageScope: ["instagram"], restaurantAssociation: "not_for_restaurant", rightsAttested: true }, dependencies);
-  assert.match(result.storagePath, /\.png$/u);
+  for (const [type, suffix] of [
+    ["image/png", ".png"],
+    ["image/webp", ".webp"],
+    ["image/heic", ".image"],
+  ]) {
+    const result = await uploadMomoClientMediaWithDependencies({ restaurantId: RESTAURANT_ID, file: image(type), usageScope: ["instagram"], restaurantAssociation: "not_for_restaurant", rightsAttested: true }, dependencies);
+    assert.ok(result.storagePath.endsWith(suffix), type);
+  }
   const beforeRejects = calls.upload.length;
-  await assert.rejects(() => uploadMomoClientMediaWithDependencies({ restaurantId: RESTAURANT_ID, file: image("image/webp"), usageScope: ["instagram"], restaurantAssociation: "not_for_restaurant", rightsAttested: true }, dependencies), /invalid_media_type/u);
-  await assert.rejects(() => uploadMomoClientMediaWithDependencies({ restaurantId: RESTAURANT_ID, file: image("image/heic"), usageScope: ["instagram"], restaurantAssociation: "not_for_restaurant", rightsAttested: true }, dependencies), /invalid_media_type/u);
-  await assert.rejects(() => uploadMomoClientMediaWithDependencies({ restaurantId: RESTAURANT_ID, file: image("image/jpeg", 10 * 1024 - 1), usageScope: ["instagram"], restaurantAssociation: "not_for_restaurant", rightsAttested: true }, dependencies), /invalid_media_size/u);
+  await assert.rejects(() => uploadMomoClientMediaWithDependencies({ restaurantId: RESTAURANT_ID, file: image("application/pdf"), usageScope: ["instagram"], restaurantAssociation: "not_for_restaurant", rightsAttested: true }, dependencies), /invalid_media_type/u);
+  await assert.rejects(() => uploadMomoClientMediaWithDependencies({ restaurantId: RESTAURANT_ID, file: image("image/jpeg", 0), usageScope: ["instagram"], restaurantAssociation: "not_for_restaurant", rightsAttested: true }, dependencies), /invalid_media_size/u);
+  await assert.rejects(() => uploadMomoClientMediaWithDependencies({ restaurantId: RESTAURANT_ID, file: image("image/jpeg", 20 * 1024 * 1024 + 1), usageScope: ["instagram"], restaurantAssociation: "not_for_restaurant", rightsAttested: true }, dependencies), /invalid_media_size/u);
   assert.equal(calls.upload.length, beforeRejects);
 });

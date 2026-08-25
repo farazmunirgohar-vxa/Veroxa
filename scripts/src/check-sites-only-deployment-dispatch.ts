@@ -35,10 +35,28 @@ import {
   assertReadyOutcomeReviewCandidate,
   isReadyOutcomeReviewCandidate,
 } from "./ready-outcome-review-candidate";
+import {
+  assertCodebasePolishCandidate,
+  isCodebasePolishCandidate,
+} from "./codebase-polish-candidate";
+import {
+  assertRestaurantMediaRequirementsRemovalReconciliation,
+  isRestaurantMediaRequirementsRemovalReconciliation,
+} from "./restaurant-media-requirements-removal-reconciliation";
 if (isReadyOutcomeReviewCandidate()) {
   assertReadyOutcomeReviewCandidate();
   console.log(
-    "PASS: Ready outcome review binds changed Sites source without claiming publication and changes no Edge source.",
+    "PASS: Ready outcome review binds changed Sites source without claiming premature publication and changes no Edge source.",
+  );
+} else if (isCodebasePolishCandidate()) {
+  assertCodebasePolishCandidate();
+  console.log(
+    "PASS: codebase polish changes no Sites, Edge, or production source and makes no deployment claim.",
+  );
+} else if (isRestaurantMediaRequirementsRemovalReconciliation()) {
+  assertRestaurantMediaRequirementsRemovalReconciliation();
+  console.log(
+    "PASS: the restaurant media follow-up preserves exact Sites and Edge candidate source while making no deployment or publication claim.",
   );
 } else if (isMomoReadyV4BypassLockReconciliation()) {
   assertMomoReadyV4BypassLockReconciliation();

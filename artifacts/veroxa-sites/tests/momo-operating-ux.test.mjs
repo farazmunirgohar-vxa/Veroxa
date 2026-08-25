@@ -56,7 +56,6 @@ test("a one-step upload saves the instruction, clears the form, and leaves recov
     /setRights\(false\)/,
     /setScope\(\[\.\.\.MOMO_MEDIA_DEFAULT_SCOPE\]\)/,
     /setExpiresAt\(""\)/,
-    /setPrivateAssessmentRequested\(false\)/,
     /fileInputRef\.current\.value = ""/,
   ]) assert.match(uploadAction, reset);
   assert.ok(uploadAction.indexOf("await uploadMomoClientMedia") < uploadAction.indexOf("setFile(null)"), "The form must reset only after the upload and immutable instruction are saved");

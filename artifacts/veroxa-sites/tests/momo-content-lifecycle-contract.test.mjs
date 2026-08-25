@@ -119,18 +119,19 @@ test("upload commit bridge accepts only exact server-observed object identity", 
   assert.match(edgeSource, /p_actor_id: userData\.user\.id/u);
 });
 
-test("private assessment intake accepts only its bounded JPEG and PNG envelope", () => {
+test("private assessment intake accepts verified JPEG, PNG, and WebP without a media profile", () => {
   assert.equal(validMomoContentAiLifecycleRequest(finalizeUpload()), true);
 
   for (const supported of [
     { detectedMime: "image/png" },
-    { fileSize: 10_240 },
-    { fileSize: 10_485_760 },
-    { width: 128, height: 320 },
+    { detectedMime: "image/webp" },
+    { fileSize: 1 },
+    { fileSize: 20_971_520 },
+    { width: 1, height: 320 },
     { width: 300, height: 750 },
     { width: 750, height: 300 },
     { width: 8_064, height: 6_048 },
-    { width: 12_000, height: 12_000 },
+    { width: 120_000, height: 120_000 },
   ]) {
     assert.equal(
       validMomoContentAiLifecycleRequest({ ...finalizeUpload(), ...supported }),
@@ -142,15 +143,10 @@ test("private assessment intake accepts only its bounded JPEG and PNG envelope",
   for (const mutation of [
     { detectedMime: "image/heic" },
     { detectedMime: "image/gif" },
-    { detectedMime: "image/webp" },
-    { fileSize: 10_239 },
-    { fileSize: 10_485_761 },
-    { width: 127 },
-    { height: 127 },
-    { width: 12_001 },
-    { height: 12_001 },
-    { width: 399, height: 1_000 },
-    { width: 2_501, height: 1_000 },
+    { fileSize: 0 },
+    { fileSize: 20_971_521 },
+    { width: 0 },
+    { height: 0 },
   ]) {
     assert.equal(
       validMomoContentAiLifecycleRequest({ ...finalizeUpload(), ...mutation }),

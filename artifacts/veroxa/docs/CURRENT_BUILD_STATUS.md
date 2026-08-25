@@ -3,10 +3,11 @@
 # Veroxa Current Build Status
 
 <!-- MOMO_READY_OUTCOME_REVIEW_20260824_BEGIN -->
-## 2026-08-24 — outcome-only Ready comparison candidate
+## 2026-08-25 — outcome-only Ready comparison reconciliation
 
-- **Branch:** `feature/momo-ready-outcome-review-20260824`, based on PR #214
-  main `2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41`.
+- **Branch:** `feature/momo-ready-outcome-review-20260824`, reconciled onto PR
+  #216 main `30352470c4b6a2343d47c981138dc7f155122313`; PR #217 remains the
+  connected review surface.
 - **Verdict:** SOURCE- AND HOSTED-VERIFIED, IN PR REVIEW. The Team Ready card now
   shows the untouched original, every saved Veroxa edited revision in the
   current lineage, the finished image and SEO edit summaries, and
@@ -22,26 +23,77 @@
   binds only the current Ready snapshot and current edited-image hash.
 - **Verified implementation:**
   `323bf5757f474581c134e4b2981ce96cdf4699e8`.
-- **Release-bound candidate:**
-  `323bf5757f474581c134e4b2981ce96cdf4699e8` adds the exact path/context
-  classifier and CI source attestation without changing product behavior.
-- **Verification:** production build and artifact validation passed; Sites lint
-  passed; all 595 application tests passed; the repository Momo operating
-  contract passed. Original/current/multi-revision, missing-image, render,
+- **Release-bound candidate:** the reconciliation merge combines the exact
+  reviewed outcome implementation with PR #215 media ownership and PR #216
+  repository cleanup without expanding its 24-path product/release scope.
+- **Verification:** the original candidate passed production build, artifact
+  validation, Sites lint, 595 application tests, and the repository Momo
+  operating contract. Original/current/multi-revision, missing-image, render,
   filename sanitization, format labels, approval, rejection, and
   external-write-lock assertions are covered. Root typechecks/build, all
   repository release/strategy/security guards, the four-case private harness,
   and exact-SHA attestation generation also pass on the committed candidate.
-  CI, Sites Verify, Supabase Verify, and Veroxa Verify passed on connected PR
-  evidence head `a4dd6f0f9b71b9d4b9fb9892e6327d563d7007ce`, with zero review threads.
-  This status-only follow-up changes no executable source; GitHub's latest-head
-  required checks remain authoritative before merge.
-- **Observed release baseline:** connected GitHub main is PR #214 merge
-  `2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41`. The last separately observed
-  production baseline remains Sites v71 and Supabase `ACTIVE_HEALTHY` with 65
-  migrations. Faraz authorized this follow-up branch push on 2026-08-25; it is
-  open as PR #217 and is not merged or deployed.
+  The reconciled exact head must repeat local and all four hosted gates; those
+  latest-head checks remain authoritative before merge.
+- **Observed release baseline:** GitHub main is PR #216 merge
+  `30352470c4b6a2343d47c981138dc7f155122313`. Sites v73 is live with the
+  earlier Team outcome deployment but not the final filename/format polish;
+  Supabase is `ACTIVE_HEALTHY` with 68 migrations, and content lifecycle Edge
+  v17 byte-matches canonical source. PR #217 merge and the final Sites
+  checkpoint remain required. No database or Edge change is included. All
+  external-action locks remain closed.
 <!-- MOMO_READY_OUTCOME_REVIEW_20260824_END -->
+<!-- VEROXA_CODEBASE_POLISH_20260825_BEGIN -->
+## 2026-08-25 — codebase polish merged
+
+- **Branch:** `fix/veroxa-codebase-polish-20260825`, reconciled onto the exact
+  PR #215 main release `9ec9bd5851883f7bdf4035276bffe74e38764947`.
+  PR #216 merged as `30352470c4b6a2343d47c981138dc7f155122313`.
+- **Scope:** retired root/API Replit descriptors, the generated mockup sandbox,
+  four unreferenced attached assets, two obsolete Replit notes, and unused
+  workspace/lockfile dependencies are removed.
+- **Guardrail:** `check-retired-source-removed` now rejects the retired paths
+  and Replit/mockup dependency markers in both workspace and lockfile.
+- **Verification:** frozen root install, lockfile policy, root build and
+  typechecks, `preverify:veroxa`, and the complete `verify:veroxa` suite pass;
+  the latter includes all release/strategy/security checks and the four-case
+  private evaluation harness. The exact-SHA maintenance attestation also
+  generates successfully. On the connected evidence head, CI, Sites Verify,
+  Supabase Verify, and Veroxa Verify all passed with zero review threads. This
+  connected reconciled head passed CI, Sites Verify, Supabase Verify, and
+  Veroxa Verify with zero review threads before merge.
+- **Release state:** merged repository maintenance only. Sites, Supabase, Edge,
+  providers, scheduling, publication, messaging, and all external locks were
+  unchanged.
+<!-- VEROXA_CODEBASE_POLISH_20260825_END -->
+
+<!-- MOMO_RESTAURANT_MEDIA_REQUIREMENTS_REMOVAL_V1_20260825_BEGIN -->
+## 2026-08-25 — restaurant media requirements removal follow-up
+
+- **Verdict:** MERGED AND PRODUCTION-RECONCILED. PR #215 merged as
+  `9ec9bd5851883f7bdf4035276bffe74e38764947`; migration 68 is applied,
+  content lifecycle Edge v17 is exact, and the Sites v73 baseline contains the
+  media-requirements update.
+- **Restaurant experience:** choose any declared image, retain the permission
+  and current-offering attestation, and show no technical upload profile.
+- **Veroxa responsibility:** preserve the original first; automatically verify
+  JPEG, PNG, and WebP; record a durable Team-owned conversion exception for
+  another image format; never require a conversion re-upload from the client.
+- **Safety:** tenant, rights, immutable evidence, Team decision, generated-byte
+  verification, budget, and external-write locks remain closed.
+- **Exact source:** 45 allowlisted paths at NUL-list SHA-256 `ed81d0bb…`;
+  Sites is 267 files at `4c7d7d1b…`; migrations are 68 exact root/Sites
+  mirrors at `3a524e39…`; Edge functions are 10 exact root/Sites mirrors at
+  `d34cc0e7…`.
+- **Local verification:** both TypeScript projects compile, the full Sites lint
+  and production build pass, and all 597 application tests pass. The hosted
+  exact-head Supabase workflow remains responsible for Docker migration replay,
+  pgTAP, Deno checks, and database lint because those tools are unavailable in
+  this sandbox.
+- **Release boundary:** source, database, Edge, and Sites reconciliation is
+  complete for this follow-up. Real-media proof and all external actions remain
+  separate and unauthorized.
+<!-- MOMO_RESTAURANT_MEDIA_REQUIREMENTS_REMOVAL_V1_20260825_END -->
 
 <!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_BEGIN -->
 ## 2026-08-24 — Momo/Veroxa Ready preparation v4 reconstructed candidate

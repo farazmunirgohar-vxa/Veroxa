@@ -4,18 +4,13 @@ import {
 } from "../../../momo-image-bytes.ts";
 import { momoCanonicalJson } from "../../../momo-canonical-json.ts";
 import {
-  MOMO_CONTENT_AI_MAX_SOURCE_HEIGHT,
-  MOMO_CONTENT_AI_MAX_SOURCE_WIDTH,
   isMomoContentUuid,
 } from "../../../momo-content-ai-contract.ts";
 import {
-  VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_ASPECT_RATIO,
-  VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_DIMENSION,
   VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_SOURCE_BYTES,
-  VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_ASPECT_RATIO,
-  VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_DIMENSION,
   VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_SOURCE_BYTES,
   VEROXA_PRIVATE_MEDIA_MIME_TYPES,
+  VEROXA_PRIVATE_MEDIA_MIME_PATTERN,
   type VeroxaPrivateMediaMimeType,
 } from "../../../veroxa-private-media-assessment.ts";
 import { parseMomoMediaFinalizeResult } from "../../../momo-media-finalize-contract.ts";
@@ -168,7 +163,7 @@ async function parse(request: Request): Promise<ParsedInput> {
   const keys = Object.keys(value).sort().join(",");
   if (!isMomoContentUuid(value.restaurantId) ||
     typeof value.storagePath !== "string" || value.storagePath.length > 500 ||
-    !new RegExp(`^restaurants/${value.restaurantId}/uploads/[0-9]{4}/(0[1-9]|1[0-2])/[0-9a-f-]{36}\\.(jpg|jpeg|png)$`, "u").test(value.storagePath)) throw new PublicError("invalid_request", 400);
+    !new RegExp(`^restaurants/${value.restaurantId}/uploads/[0-9]{4}/(0[1-9]|1[0-2])/[0-9a-f-]{36}\\.(jpg|jpeg|png|webp|image)$`, "u").test(value.storagePath)) throw new PublicError("invalid_request", 400);
   if (keys === "assetId,restaurantId,storagePath" &&
     isMomoContentUuid(value.assetId)) {
     return {
@@ -298,61 +293,18 @@ export function createMomoMediaFinalizeHandler(dependencies: MomoMediaFinalizeDe
       observed.observedContentType = info.contentType.slice(0, 160) || null;
       observed.declaredSize = Number.isSafeInteger(info.size) ? info.size : null;
       observed.downloadedSize = Number.isSafeInteger(blob.size) ? blob.size : null;
+      const declaredMime = info.contentType.split(";", 1)[0].trim();
       observed.failureStage = "storage_metadata";
       if (!isMomoContentUuid(info.id) || !info.version || info.version.length > 200 || info.bucketId !== "restaurant-media" ||
         info.name !== input.storagePath || !Number.isSafeInteger(info.size) ||
         info.size < VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_SOURCE_BYTES ||
         info.size > VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_SOURCE_BYTES ||
-        blob.size !== info.size) {
+        blob.size !== info.size || !VEROXA_PRIVATE_MEDIA_MIME_PATTERN.test(declaredMime)) {
         observed.failureStage = "storage_metadata";
         throw new PublicError("media_verification_failed", 422);
       }
       observed.failureStage = "byte_inspection";
       const bytes = new Uint8Array(await blob.arrayBuffer());
-      const inspection = await inspectMomoImageBytesFully(bytes);
-      observed.detectedMime = inspection?.mimeType ?? null;
-      observed.width = inspection?.width ?? null;
-      observed.height = inspection?.height ?? null;
-      const aspectRatio = inspection ? inspection.width / inspection.height : 0;
-      const expectedExtension = inspection?.mimeType === "image/png"
-        ? ".png"
-        : ".jpg";
-      if (!inspection || !VEROXA_PRIVATE_MEDIA_MIME_TYPES.includes(
-        inspection.mimeType as VeroxaPrivateMediaMimeType,
-      ) || inspection.width < VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_DIMENSION ||
-        inspection.height < VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_DIMENSION ||
-        inspection.width > Math.min(
-          MOMO_CONTENT_AI_MAX_SOURCE_WIDTH,
-          VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_DIMENSION,
-        ) || inspection.height > Math.min(
-          MOMO_CONTENT_AI_MAX_SOURCE_HEIGHT,
-          VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_DIMENSION,
-        ) || !Number.isSafeInteger(inspection.width * inspection.height) ||
-        aspectRatio < VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_ASPECT_RATIO ||
-        aspectRatio > VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_ASPECT_RATIO ||
-        info.contentType.split(";", 1)[0].trim() !== inspection.mimeType ||
-        !(inspection.mimeType === "image/jpeg"
-          ? /\.(jpg|jpeg)$/u.test(input.storagePath)
-          : input.storagePath.endsWith(expectedExtension))) {
-        observed.failureStage = "byte_inspection";
-        throw new PublicError("media_not_assessable", 422);
-      }
-      const detectedMime = inspection.mimeType as VeroxaPrivateMediaMimeType;
-      observed.failureStage = "trusted_decode";
-      if (!await decodeVeroxaPrivateMediaImage({
-        bytes,
-        mimeType: detectedMime,
-        expectedWidth: inspection.width,
-        expectedHeight: inspection.height,
-        storagePath: input.storagePath,
-        storageObjectId: info.id.toLowerCase(),
-        storageObjectVersion: info.version,
-        hostDecoder: dependencies.decodeHighResolutionImage,
-      })) {
-        observed.failureStage = "trusted_decode";
-        throw new PublicError("media_not_assessable", 422);
-      }
-      observed.failureStage = "byte_inspection";
       const contentSha256 = await momoBytesSha256(bytes);
       observed.contentSha256 = contentSha256;
       let registration: RegisteredUploadSession | null = null;
@@ -372,9 +324,44 @@ export function createMomoMediaFinalizeHandler(dependencies: MomoMediaFinalizeDe
         }
         assetId = registration.assetId;
         recordable = true;
-        observed.failureStage = "finalize_bridge";
+        observed.failureStage = "byte_inspection";
       }
       if (!assetId) throw new PublicError("media_registration_unavailable", 503);
+      const inspection = await inspectMomoImageBytesFully(bytes);
+      observed.detectedMime = inspection?.mimeType ?? null;
+      observed.width = inspection?.width ?? null;
+      observed.height = inspection?.height ?? null;
+      if (!inspection) {
+        throw new PublicError("media_format_conversion_required", 422);
+      }
+      const expectedExtension = inspection.mimeType === "image/jpeg"
+        ? /\.(?:jpg|jpeg)$/u
+        : inspection.mimeType === "image/png"
+          ? /\.png$/u
+          : /\.webp$/u;
+      if (!VEROXA_PRIVATE_MEDIA_MIME_TYPES.includes(
+        inspection.mimeType as VeroxaPrivateMediaMimeType,
+      ) || inspection.width < 1 || inspection.height < 1 ||
+        declaredMime !== inspection.mimeType ||
+        !expectedExtension.test(input.storagePath)) {
+        observed.failureStage = "byte_inspection";
+        throw new PublicError("media_not_assessable", 422);
+      }
+      const detectedMime = inspection.mimeType as VeroxaPrivateMediaMimeType;
+      observed.failureStage = "trusted_decode";
+      if (!await decodeVeroxaPrivateMediaImage({
+        bytes,
+        mimeType: detectedMime,
+        expectedWidth: inspection.width,
+        expectedHeight: inspection.height,
+        storagePath: input.storagePath,
+        storageObjectId: info.id.toLowerCase(),
+        storageObjectVersion: info.version,
+        hostDecoder: dependencies.decodeHighResolutionImage,
+      })) {
+        observed.failureStage = "trusted_decode";
+        throw new PublicError("media_not_assessable", 422);
+      }
       const verificationSnapshot = {
         schemaVersion: 3,
         verifierVersion: VERIFIER_VERSION,
@@ -443,6 +430,7 @@ export function createMomoMediaFinalizeHandler(dependencies: MomoMediaFinalizeDe
         "media_verification_failed",
         "media_not_platform_ready",
         "media_not_assessable",
+        "media_format_conversion_required",
       ].includes(publicError.code)) {
         const outcome = publicError.code === "media_verification_unavailable"
           ? "unavailable" as const

@@ -3,8 +3,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
-const BASE_COMMIT = "2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41";
-const BASE_TREE = "4906e839cc1015ca886a71b2a2c9bd83940cfcfe";
+const ORIGINAL_BASE_COMMIT = "2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41";
+const BASE_COMMIT = "30352470c4b6a2343d47c981138dc7f155122313";
+const BASE_TREE = "3b3002fb55d1adc97ff6382e68b9a41d37a62d3a";
 const HEAD_REF = "feature/momo-ready-outcome-review-20260824";
 
 const REQUIRED_CHANGED_PATHS = [
@@ -60,15 +61,15 @@ function commitParents(head: string): string[] {
   return values[0] === head ? values.slice(1) : [];
 }
 
-function hasExactLinearAncestry(head: string): boolean {
+function hasExactLinearAncestry(head: string, base: string): boolean {
   try {
     if (
-      head === BASE_COMMIT ||
-      gitOutput(["merge-base", BASE_COMMIT, head]) !== BASE_COMMIT
+      head === base ||
+      gitOutput(["merge-base", base, head]) !== base
     ) {
       return false;
     }
-    return gitOutput(["rev-list", "--parents", `${BASE_COMMIT}..${head}`])
+    return gitOutput(["rev-list", "--parents", `${base}..${head}`])
       .split("\n")
       .filter(Boolean)
       .every((line) => line.trim().split(/\s+/u).length === 2);
@@ -77,17 +78,29 @@ function hasExactLinearAncestry(head: string): boolean {
   }
 }
 
-function reviewHeadForCheckout(head: string): string | null {
-  if (hasExactLinearAncestry(head)) return head;
+function isReconciledReviewHead(head: string): boolean {
   const parents = commitParents(head);
+  return parents.length === 2 &&
+    parents[1] === BASE_COMMIT &&
+    hasExactLinearAncestry(parents[0] ?? "", ORIGINAL_BASE_COMMIT) &&
+    gitOutput(["merge-base", BASE_COMMIT, head]) === BASE_COMMIT;
+}
+
+function reviewHeadForCheckout(head: string): string | null {
+  if (hasExactLinearAncestry(head, BASE_COMMIT) || isReconciledReviewHead(head)) {
+    return head;
+  }
+  const parents = commitParents(head);
+  const reviewHead = parents[1] ?? "";
   if (
     parents.length === 2 &&
     parents[0] === BASE_COMMIT &&
-    hasExactLinearAncestry(parents[1] ?? "") &&
+    (hasExactLinearAncestry(reviewHead, BASE_COMMIT) ||
+      isReconciledReviewHead(reviewHead)) &&
     gitOutput(["rev-parse", `${head}^{tree}`]) ===
-      gitOutput(["rev-parse", `${parents[1]}^{tree}`])
+      gitOutput(["rev-parse", `${reviewHead}^{tree}`])
   ) {
-    return parents[1] ?? null;
+    return reviewHead;
   }
   return null;
 }
@@ -149,11 +162,11 @@ export function assertReadyOutcomeReviewCandidate(): void {
   const head = gitOutput(["rev-parse", "HEAD"]);
   if (!reviewHeadForCheckout(head) || !hasExactExecutionContext(head)) {
     throw new Error(
-      "Ready outcome review is not rooted at exact PR #214 main or is outside its authorized checkout context",
+      "Ready outcome review is not reconciled to exact PR #216 main or is outside its authorized checkout context",
     );
   }
   if (gitOutput(["rev-parse", `${BASE_COMMIT}^{tree}`]) !== BASE_TREE) {
-    throw new Error("Ready outcome review canonical main base tree drifted");
+    throw new Error("Ready outcome review canonical PR #216 main base tree drifted");
   }
   const changed = changedPaths("ACM");
   const forbidden = changedPaths("DRTUXB");
@@ -221,8 +234,8 @@ export function assertReadyOutcomeReviewCandidate(): void {
   const status = read("artifacts/veroxa/docs/CURRENT_BUILD_STATUS.md");
   for (const marker of [
     "feature/momo-ready-outcome-review-20260824",
-    "not merged or deployed",
-    "all 595 application tests passed",
+    "PR #217",
+    "external-action locks remain closed",
   ]) {
     if (!status.includes(marker)) {
       throw new Error(`Ready outcome status marker missing: ${marker}`);
