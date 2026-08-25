@@ -4,6 +4,26 @@ Status: highest-level current source-of-truth index. Read this file before relyi
 
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_BEGIN -->
+## 2026-08-25 — Client upload authority-message repair
+
+Read `CURRENT_MILESTONE.md`, then `CURRENT_BUILD_STATUS.md`, then
+`VEROXA_LOCKED_OPERATING_MEMORY.md`. Exact connected GitHub, Sites, and
+Supabase readback outranks written snapshots.
+
+The live upload refusal is an owner-authority boundary, not an image-format,
+Storage, dedupe, or site-availability failure. No image or media row was saved.
+The source-only repair replaces the misleading retry toast with a truthful
+owner-verification message only when all non-authority request predicates are
+valid. The real-owner gate and every external-action lock remain unchanged.
+Actual current-offering intake still requires a separately verified genuine
+owner account. The selected image is not authorized for retry or re-upload.
+
+The branch is rooted at PR #217 main
+`fdff6e4a83a84b177af7747692003de13ddfd1cf`; Sites v74 is the observed live
+baseline. Review, merge, publication, and readback remain pending.
+<!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_END -->
+
 <!-- MOMO_READY_OUTCOME_REVIEW_20260824_BEGIN -->
 ## 2026-08-25 — outcome-only Team Ready review
 

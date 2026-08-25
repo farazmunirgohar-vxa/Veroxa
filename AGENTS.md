@@ -1,5 +1,37 @@
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_BEGIN -->
+## 2026-08-25 — Client upload authority message repair (current authority)
+
+Connected production evidence shows that the Momo Client upload attempts at
+03:38 UTC failed before hashing, Storage, session creation, or finalization.
+The authenticated Client is an active `development_proxy`; a
+`represents_current_restaurant_offering` upload requires active `real_owner`
+evidence. The database refusal is correct. The defect is that the Client portal
+collapsed this non-retry authority refusal into a generic “please try again”
+toast.
+
+- **Repair:** branch `fix/client-upload-authority-message-20260825`, rooted at
+  PR #217 main `fdff6e4a83a84b177af7747692003de13ddfd1cf`, preserves a dedicated
+  non-retry Client error only when the shared database rejection is received
+  and every other client-controlled request predicate is already valid. The
+  portal states that owner verification is required and that no image was
+  saved. Ambiguous or malformed requests remain generic.
+- **Unchanged authority:** never promote or relabel the temporary Faraz/Momo
+  development identity. The real-owner predicate, tenant/RLS/Storage guards,
+  three-platform scope, current-offering attestation, and external-action locks
+  remain unchanged. Actual owner onboarding is a separate verified workflow.
+- **Incident boundary:** no upload session, alias, media asset, rights row, or
+  restaurant Storage object was created. Filename similarity cannot establish
+  byte identity. Do not retry, re-upload, hash, process, delete, or otherwise
+  touch terminal IMG_4257 or treat this failed request as new media evidence.
+- **Release boundary:** the observed baseline is GitHub PR #217 main and Sites
+  v74. This is a Sites-only source candidate until its exact head passes all
+  four workflows, the assigned Copilot review is complete, the tested tree is
+  merged, and a Sites checkpoint plus custom-domain readback succeeds. No
+  Supabase migration or Edge deployment is included.
+<!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_END -->
+
 <!-- MOMO_READY_OUTCOME_REVIEW_20260824_BEGIN -->
 ## 2026-08-25 — Ready review shows outcomes, not processing (current authority)
 

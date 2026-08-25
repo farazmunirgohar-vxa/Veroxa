@@ -1,5 +1,23 @@
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_BEGIN -->
+## 2026-08-25 — authority denials are typed, truthful, and non-retryable
+
+- A current-offering upload requires active `real_owner` evidence. Never
+  promote, relabel, or bypass a development-proxy identity to satisfy it.
+- When a backend rejection is shared by authority and input validation, expose
+  an authority-specific message only after all other caller-controlled
+  predicates are proven valid. Ambiguity stays generic and fail-closed.
+- An authority refusal before hashing/session creation means no image was
+  stored. Never convert it into an automatic retry, downgrade, association
+  change, private-assessment substitution, or claim of successful intake.
+- Filename similarity is not byte identity. Preserve the immutable IMG_4257
+  terminal boundary and never retry, re-upload, process, delete, or use it as a
+  fixture.
+- Actual owner verification is a separate evidence-backed workflow for a
+  genuine owner account. Client messaging cannot create or imply that truth.
+<!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_END -->
+
 <!-- MOMO_READY_OUTCOME_REVIEW_20260824_BEGIN -->
 ## 2026-08-24 — Ready is an outcome review, not a process console
 

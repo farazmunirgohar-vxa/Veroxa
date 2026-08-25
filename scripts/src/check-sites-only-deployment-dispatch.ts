@@ -43,7 +43,16 @@ import {
   assertRestaurantMediaRequirementsRemovalReconciliation,
   isRestaurantMediaRequirementsRemovalReconciliation,
 } from "./restaurant-media-requirements-removal-reconciliation";
-if (isReadyOutcomeReviewCandidate()) {
+import {
+  assertClientUploadAuthorityRepairCandidate,
+  isClientUploadAuthorityRepairCandidate,
+} from "./client-upload-authority-repair-candidate";
+if (isClientUploadAuthorityRepairCandidate()) {
+  assertClientUploadAuthorityRepairCandidate();
+  console.log(
+    "PASS: Client upload authority repair binds changed Sites source without claiming premature publication and changes no Edge source.",
+  );
+} else if (isReadyOutcomeReviewCandidate()) {
   assertReadyOutcomeReviewCandidate();
   console.log(
     "PASS: Ready outcome review binds changed Sites source without claiming premature publication and changes no Edge source.",

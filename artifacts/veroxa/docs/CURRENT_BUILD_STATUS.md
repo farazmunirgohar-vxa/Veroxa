@@ -2,6 +2,33 @@
 
 # Veroxa Current Build Status
 
+<!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_BEGIN -->
+## 2026-08-25 — Client upload authority-message repair
+
+- **Branch/base:** `fix/client-upload-authority-message-20260825`, exact main
+  base `fdff6e4a83a84b177af7747692003de13ddfd1cf` (PR #217).
+- **Live diagnosis:** the active Client is `development_proxy`, while the fixed
+  current-offering association requires `real_owner`. Two begin-RPC calls were
+  refused before hashing or persistence. No image bytes reached Storage; no
+  upload session, alias, media asset, rights record, or finalization exists.
+- **Repair:** a narrowly typed, non-retry authority result now produces
+  truthful persistent and toast copy. The mapping is allowed only when filename,
+  note, scope, media envelope, attestation, identity, and absence of an expiry
+  ambiguity leave real-owner authority as the shared validation failure.
+  Malformed, expired, or otherwise ambiguous requests remain generic.
+- **Security:** the real-owner gate remains unchanged. There is no automatic
+  retry, association downgrade, account promotion, RLS/Storage relaxation,
+  migration, Edge change, or external action.
+- **Verification:** focused adapter/portal coverage passes 31/31; production
+  build, artifact validation, lint, and the full Sites suite pass 605/605.
+  Root library, scripts, and API typechecks pass. Repository release guards and
+  exact-SHA attestation must pass again on the committed exact candidate.
+- **Release state:** source-only and not yet merged or deployed. The observed
+  production baseline is Sites v74. Stable-head Copilot review, all four hosted
+  workflows, exact-tree merge, Sites checkpoint, and custom-domain readback
+  remain required. Supabase and Edge remain unchanged.
+<!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_END -->
+
 <!-- MOMO_READY_OUTCOME_REVIEW_20260824_BEGIN -->
 ## 2026-08-25 — outcome-only Ready comparison reconciliation
 

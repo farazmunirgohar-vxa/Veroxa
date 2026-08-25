@@ -28,6 +28,7 @@ import {
   signOutMomoClient,
   submitMomoClientDecision,
   uploadMomoClientMedia,
+  MomoClientMediaCurrentOfferingAuthorityError,
   MomoClientMediaUploadRetryError,
   type MomoClientMessage,
   type MomoClientMediaUploadOutcome,
@@ -86,6 +87,8 @@ const MOMO_CLIENT_UPLOAD_SCOPE = [
 ] as const;
 const MEDIA_UPLOAD_RETRY_MESSAGE =
   "Your private file reached storage, but Veroxa could not confirm a durable media record. Keep this file selected and choose Confirm and upload again so the reserved upload can be reconciled safely. Nothing was posted, scheduled, or connected.";
+const MEDIA_UPLOAD_OWNER_AUTHORITY_MESSAGE =
+  "This account is not yet verified to confirm this restaurant’s current offerings. No image was saved. Sign in with a verified restaurant-owner account or ask Team Faraz to complete owner verification.";
 const clientRequestReasonLabels: Record<
   NonNullable<MomoClientRequest["requestCategory"]>,
   string
@@ -322,9 +325,11 @@ export function MomoClientPortal({
       setToast(outcomeMessage || success);
     } catch (error) {
       setToast(
-        error instanceof MomoClientMediaUploadRetryError
-          ? MEDIA_UPLOAD_RETRY_MESSAGE
-          : "That update was not saved. Nothing was changed; please try again.",
+        error instanceof MomoClientMediaCurrentOfferingAuthorityError
+          ? MEDIA_UPLOAD_OWNER_AUTHORITY_MESSAGE
+          : error instanceof MomoClientMediaUploadRetryError
+            ? MEDIA_UPLOAD_RETRY_MESSAGE
+            : "That update was not saved. Nothing was changed; please try again.",
       );
     } finally {
       setBusy(false);
@@ -1648,7 +1653,9 @@ function Media({
         }),
       );
     } catch (error) {
-      if (error instanceof MomoClientMediaUploadRetryError) {
+      if (error instanceof MomoClientMediaCurrentOfferingAuthorityError) {
+        setUploadError(MEDIA_UPLOAD_OWNER_AUTHORITY_MESSAGE);
+      } else if (error instanceof MomoClientMediaUploadRetryError) {
         setUploadError(MEDIA_UPLOAD_RETRY_MESSAGE);
       }
       throw error;

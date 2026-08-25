@@ -4,6 +4,22 @@ Status: compatibility redirect to the canonical R3 authority.
 
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_BEGIN -->
+## 2026-08-25 — current Client upload repair
+
+`CURRENT_MILESTONE.md` controls. The live Client request was rejected before
+any image persistence because the development-proxy account is not verified as
+the restaurant's real owner. The Sites-only candidate makes that boundary
+truthful and non-retryable after ruling out other shared validation predicates.
+
+No owner authority, Supabase schema, RLS/Storage policy, Edge function,
+three-platform scope, current-offering attestation, or external-action lock is
+changed. A genuine restaurant-owner account must complete the separate
+verification workflow before current-offering uploads can succeed. The branch
+is based on PR #217 main; review, merge, the Sites checkpoint, and live readback
+remain pending.
+<!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_END -->
+
 <!-- MOMO_READY_OUTCOME_REVIEW_20260824_BEGIN -->
 ## 2026-08-24 — current Team Ready-review direction
 

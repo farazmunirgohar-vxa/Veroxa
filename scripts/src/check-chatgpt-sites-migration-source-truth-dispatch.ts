@@ -43,7 +43,16 @@ import {
   assertRestaurantMediaRequirementsRemovalReconciliation,
   isRestaurantMediaRequirementsRemovalReconciliation,
 } from "./restaurant-media-requirements-removal-reconciliation";
-if (isReadyOutcomeReviewCandidate()) {
+import {
+  assertClientUploadAuthorityRepairCandidate,
+  isClientUploadAuthorityRepairCandidate,
+} from "./client-upload-authority-repair-candidate";
+if (isClientUploadAuthorityRepairCandidate()) {
+  assertClientUploadAuthorityRepairCandidate();
+  console.log(
+    "PASS: Client upload authority repair changes only truthful Sites error handling and preserves GitHub as canonical source.",
+  );
+} else if (isReadyOutcomeReviewCandidate()) {
   assertReadyOutcomeReviewCandidate();
   console.log(
     "PASS: Ready outcome review preserves GitHub as canonical source and changes only the reviewed Sites outcome surface.",

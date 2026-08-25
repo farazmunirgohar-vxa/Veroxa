@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
+  MomoClientMediaCurrentOfferingAuthorityError,
   MomoClientMediaUploadRetryError,
   uploadMomoClientMediaWithDependencies,
 } from "../app/momo-client-data.ts";
@@ -19,7 +20,11 @@ const portalSource = await readFile(new URL(
   import.meta.url,
 ), "utf8");
 
-function image(type = "image/jpeg", size = 10 * 1024) {
+function image(
+  type = "image/jpeg",
+  size = 10 * 1024,
+  name = null,
+) {
   const value = new Blob([new Uint8Array(size)], { type });
   const extension = type === "image/jpeg"
     ? "jpg"
@@ -28,7 +33,7 @@ function image(type = "image/jpeg", size = 10 * 1024) {
       : type === "image/webp"
         ? "webp"
         : "image";
-  Object.defineProperty(value, "name", { value: `food.${extension}` });
+  Object.defineProperty(value, "name", { value: name ?? `food.${extension}` });
   return value;
 }
 
@@ -176,6 +181,144 @@ test("real client upload hands the stored JPG session to server-authoritative re
   assert.equal(calls.association.length, 1);
   assert.equal(calls.association[0].rightsId, RIGHTS_ID);
   assert.equal(calls.remove.length, 0);
+});
+
+test("current-offering intake reports missing owner authority before storage", async () => {
+  const { calls, dependencies } = harness({
+    rpc: async (name) => {
+      assert.equal(name, "veroxa_begin_media_upload_v1");
+      return {
+        data: null,
+        error: {
+          code: "22023",
+          message: "invalid_media_upload_session_request",
+        },
+      };
+    },
+  });
+  await assert.rejects(
+    () =>
+      uploadMomoClientMediaWithDependencies(
+        {
+          restaurantId: RESTAURANT_ID,
+          file: image(),
+          usageScope: ["instagram", "facebook", "google_business"],
+          restaurantAssociation: "represents_current_restaurant_offering",
+          associationNote:
+            "Authenticated restaurant uploader attested that this image depicts a current restaurant offering.",
+          rightsAttested: true,
+        },
+        dependencies,
+      ),
+    (error) =>
+      error instanceof MomoClientMediaCurrentOfferingAuthorityError &&
+      error.code === "media_current_offering_owner_authority_required",
+  );
+  assert.equal(calls.rpc.length, 1);
+  assert.deepEqual(calls.rpc[0].parameters.p_usage_scope, [
+    "instagram",
+    "facebook",
+    "google_business",
+  ]);
+  assert.equal(
+    calls.rpc[0].parameters.p_requested_association,
+    "represents_current_restaurant_offering",
+  );
+  assert.deepEqual(calls.rpc[0].parameters.p_owner_attestation, {
+    schemaVersion: "veroxa-media-owner-attestation-v1",
+    ownerRightsAccepted: true,
+    currentOfferingAccepted: true,
+  });
+  assert.equal(calls.upload.length, 0);
+  assert.equal(calls.finalize.length, 0);
+  assert.equal(calls.assess.length, 0);
+  assert.equal(calls.association.length, 0);
+});
+
+test("ambiguous current-offering validation failures stay generic", async (t) => {
+  const cases = [
+    {
+      label: "overlong original filename",
+      file: image("image/jpeg", 10 * 1024, `${"x".repeat(256)}.jpg`),
+    },
+    {
+      label: "overlong association note",
+      file: image(),
+      associationNote: "x".repeat(2001),
+    },
+    {
+      label: "explicit expiry",
+      file: image(),
+      expiresAt: "2026-09-01",
+    },
+  ];
+  for (const candidate of cases) {
+    await t.test(candidate.label, async () => {
+      const { calls, dependencies } = harness({
+        rpc: async () => ({
+          data: null,
+          error: {
+            code: "22023",
+            message: "invalid_media_upload_session_request",
+          },
+        }),
+      });
+      await assert.rejects(
+        () =>
+          uploadMomoClientMediaWithDependencies(
+            {
+              restaurantId: RESTAURANT_ID,
+              file: candidate.file,
+              usageScope: ["instagram", "facebook", "google_business"],
+              restaurantAssociation: "represents_current_restaurant_offering",
+              associationNote: candidate.associationNote,
+              expiresAt: candidate.expiresAt,
+              rightsAttested: true,
+            },
+            dependencies,
+          ),
+        (error) =>
+          error instanceof Error &&
+          !(error instanceof MomoClientMediaCurrentOfferingAuthorityError) &&
+          error.message === "media_upload_session_failed",
+      );
+      assert.equal(calls.rpc.length, 1);
+      assert.equal(calls.upload.length, 0);
+      assert.equal(calls.finalize.length, 0);
+    });
+  }
+});
+
+test("non-offering session failures do not disclose owner authority", async () => {
+  const { calls, dependencies } = harness({
+    rpc: async () => ({
+      data: null,
+      error: {
+        code: "22023",
+        message: "invalid_media_upload_session_request",
+      },
+    }),
+  });
+  await assert.rejects(
+    () =>
+      uploadMomoClientMediaWithDependencies(
+        {
+          restaurantId: RESTAURANT_ID,
+          file: image(),
+          usageScope: ["instagram"],
+          restaurantAssociation: "not_for_restaurant",
+          rightsAttested: true,
+        },
+        dependencies,
+      ),
+    (error) =>
+      error instanceof Error &&
+      !(error instanceof MomoClientMediaCurrentOfferingAuthorityError) &&
+      error.message === "media_upload_session_failed",
+  );
+  assert.equal(calls.rpc.length, 1);
+  assert.equal(calls.upload.length, 0);
+  assert.equal(calls.finalize.length, 0);
 });
 
 test("current-offering uploads bind both owner claims to the begin RPC", async () => {
