@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "recordKind": "momo_restaurant_media_requirements_removal_v1_release_candidate",
+  "updatedAt": "2026-08-25T00:00:00Z",
+  "repository": "farazmunirgohar-vxa/Veroxa",
+  "state": "source_followup_in_review",
+  "lineage": {
+    "requiredMergedPullRequest": 214,
+    "requiredReviewedHead": "8596e329b8bd30ca97ca63643432fa00432a181e",
+    "exactMainBaseCommit": "2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41",
+    "requiredPullRequestMerged": true
+  },
+  "candidate": {
+    "branch": "fix/restaurant-media-requirements-removal-20260824",
+    "pullRequest": null,
+    "pullRequestAssignedOnlyAfterPublication": true,
+    "migration": "20260824223452_restaurant_media_requirements_removal_v1.sql",
+    "migrationAppliedToProduction": false,
+    "sitesPublished": false,
+    "edgeDeployed": false,
+    "productionStateReverifiedByCandidate": false
+  },
+  "restaurantContract": {
+    "technicalMediaRequirementsShown": false,
+    "restaurantSupplies": [
+      "one image",
+      "permission or ownership attestation",
+      "current restaurant offering attestation"
+    ],
+    "veroxaOwns": [
+      "original preservation",
+      "byte verification",
+      "safe technical repair",
+      "format conversion",
+      "faithful enhancement",
+      "platform preparation",
+      "durable exception handling"
+    ],
+    "automaticVerifiedFormats": [
+      "image/jpeg",
+      "image/png",
+      "image/webp"
+    ],
+    "otherImageFormats": "preserved_before_a_durable_veroxa_owned_conversion_exception",
+    "restaurantReuploadRequiredForConversion": false
+  },
+  "safety": {
+    "rightsAttestationRequired": true,
+    "currentOfferingAttestationRequired": true,
+    "originalPreserved": true,
+    "generatedImageMustBeByteVerified": true,
+    "externalWriteAllowed": false,
+    "providerConnectionAllowed": false,
+    "schedulingAllowed": false,
+    "postingAllowed": false,
+    "publishingAllowed": false,
+    "messagingAllowed": false,
+    "founderGoClaimed": false,
+    "momoGoClaimed": false
+  },
+  "sourceEvidence": {
+    "exactChangedPathCount": 45,
+    "exactChangedPathListSha256": "ed81d0bbab405eba9e9acf45bfe2e5c00c30334ca8812f535142d0c26f436581",
+    "sitesFileCount": 267,
+    "sitesTreeSha256": "4c7d7d1b2eb8bdfce0cee2866880445da5bc2a330827a8ef4259dec04550db0f",
+    "migrationFileCount": 68,
+    "migrationTreeSha256": "3a524e39af0e3bcd5d5b6969c56c868824c64daf01ff9d0676a464a3b2bfc0c5",
+    "edgeFileCount": 10,
+    "edgeTreeSha256": "d34cc0e77b943936974178ba6a7149f46c77e4a5cdf99171bce20f756c339a89",
+    "rootSitesMigrationMirrorExact": true,
+    "rootSitesEdgeMirrorExact": true
+  },
+  "releaseBoundary": {
+    "authorizedNow": [
+      "publish the exact source branch",
+      "open a separate follow-up pull request",
+      "run exact-head repository verification"
+    ],
+    "notAuthorizedByThisCandidate": [
+      "merge the follow-up pull request",
+      "apply the production migration",
+      "deploy Edge functions",
+      "publish Sites",
+      "run a real restaurant media proof",
+      "perform any external action"
+    ]
+  }
+}

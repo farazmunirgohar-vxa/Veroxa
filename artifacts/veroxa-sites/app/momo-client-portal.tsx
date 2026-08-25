@@ -638,8 +638,7 @@ function Dashboard({
         <a href={clientRoutes.media}>
           <strong>Media library</strong>
           <span>
-            Share a private JPG food image and follow it to unscheduled Veroxa
-            Ready.
+            Share a private food image and follow it to unscheduled Veroxa Ready.
           </span>
           <b>Open media →</b>
         </a>
@@ -1575,45 +1574,10 @@ function Media({
     setFile(null);
     setFileValidationBusy(Boolean(next));
     if (!next) return;
-    if (next.type !== "image/jpeg") {
-      setUploadError(
-        "Choose a JPEG image. PNG, WebP, HEIC/HEIF, and video can be assessed separately but do not enter this Ready workflow.",
-      );
+    if (!/^image\/[a-z0-9.+-]{1,64}$/u.test(next.type)) {
+      setUploadError("Choose an image from your phone or computer.");
       setFileValidationBusy(false);
       return;
-    }
-    if (next.size < 10 * 1024 || next.size > 5 * 1024 * 1024) {
-      setUploadError("Choose a JPEG between 10 KB and 5 MB.");
-      setFileValidationBusy(false);
-      return;
-    }
-    if (typeof createImageBitmap === "function") {
-      try {
-        const bitmap = await createImageBitmap(next);
-        const ratio = bitmap.width / bitmap.height;
-        const readyDimensions =
-          bitmap.width >= 320 &&
-          bitmap.height >= 250 &&
-          bitmap.width <= 12_000 &&
-          bitmap.height <= 12_000 &&
-          ratio >= 0.8 &&
-          ratio <= 1.91;
-        bitmap.close();
-        if (!readyDimensions) {
-          setUploadError(
-            "Choose a JPEG at least 320 × 250 px, no more than 12,000 px on either edge, with a 4:5 to 1.91:1 aspect ratio.",
-          );
-          setFileValidationBusy(false);
-          return;
-        }
-      } catch {
-        if (selectionToken !== fileSelectionSequence.current) return;
-        setUploadError(
-          "This image could not be fully decoded. Choose a valid JPEG file.",
-        );
-        setFileValidationBusy(false);
-        return;
-      }
     }
     if (selectionToken !== fileSelectionSequence.current) return;
     setFile(next);
@@ -1692,7 +1656,7 @@ function Media({
   };
   const newest = snapshot.media[0];
   const newestAssessable = Boolean(
-    newest && ["image/jpeg", "image/png"].includes(newest.mimeType),
+    newest && ["image/jpeg", "image/png", "image/webp"].includes(newest.mimeType),
   );
   const newestSourceMediaDiscarded = newest?.sourceMediaDiscarded === true;
   const newestRestaurantContentEligible = Boolean(
@@ -1701,7 +1665,7 @@ function Media({
     newest.privateAssessmentStatus === "completed" &&
     newest.platformReady &&
     hasStrongPrivateFoodEvidence(newest.privateAssessment) &&
-    newest.mimeType === "image/jpeg" &&
+    ["image/jpeg", "image/png", "image/webp"].includes(newest.mimeType) &&
     newest.restaurantAssociation === "represents_current_restaurant_offering" &&
     newest.associationEvidenceClass === "real_owner",
   );
@@ -1747,7 +1711,7 @@ function Media({
       <Intro
         eyebrow="PRIVATE MEDIA"
         title="Upload once; Veroxa prepares the complete package"
-        description="After your eligible JPEG upload, Veroxa handles private assessment, faithful image enhancement, factual copy, SEO, hashtags, alt text, and Instagram, Facebook, and Google Business variants. The original is preserved and every generated image is byte-verified. Nothing is posted from this screen."
+        description="After your upload, Veroxa handles private assessment, technical image repair, faithful enhancement, factual copy, SEO, hashtags, alt text, and Instagram, Facebook, and Google Business variants. The original is preserved and every generated image is byte-verified. Nothing is posted from this screen."
       />
       <section className="momo-media-journey" aria-label="Media workflow">
         <div>
@@ -1796,7 +1760,7 @@ function Media({
                                     ? "Team Faraz will contact you if the permission record needs to be renewed."
                                     : newest
                                       ? "Your upload is saved and Veroxa is handling it."
-                                      : "Choose an eligible JPEG. Veroxa will preserve the original, create only a faithful byte-verified enhancement, and prepare the complete platform package."}
+                                      : "Choose a food image you are authorized to use. Veroxa will preserve the original, repair it to the maximum safe capability, create only a faithful byte-verified enhancement, and prepare the complete platform package."}
           </p>
         </div>
         <ol>
@@ -1893,9 +1857,8 @@ function Media({
             <p className="eyebrow">STEP 1 · UPLOAD</p>
             <h2>Add a food image</h2>
             <small>
-              JPEG · high-resolution originals supported · 10 KB to 5 MB · 320 ×
-              250 px minimum · 12,000 px maximum edge · ratio 4:5–1.91:1 ·
-              original unchanged.
+              Choose the image you have. Veroxa preserves the original and
+              handles technical repair, conversion, and platform preparation.
             </small>
           </div>
         </div>
@@ -1905,7 +1868,7 @@ function Media({
             key={uploadKey}
             type="file"
             disabled={busy}
-            accept="image/jpeg,.jpg,.jpeg"
+            accept="image/*"
             onChange={(event) =>
               void chooseFile(event.target.files?.[0] || null)
             }
@@ -1950,12 +1913,13 @@ function Media({
         </label>
         <p className="momo-form-note">
           Choose the image, confirm permission and restaurant association, and
-          stop there. Veroxa handles image-quality verification, SEO, and all
-          three platform packages. A separate enhancement is represented only
-          after its generated file is byte-verified. Team Faraz sees the
-          completed package after Veroxa Ready, unless a specific exception
-          needs attention. Nothing is scheduled, posted, or connected from this
-          screen.
+          stop there. Veroxa handles image-quality verification, safe technical
+          repair and conversion, SEO, and all three platform packages to the
+          maximum supported capability. A separate enhancement is represented
+          only after its generated file is byte-verified. If a format needs
+          special conversion, Veroxa routes that exception to Team Faraz without
+          asking you to upload another copy. Nothing is scheduled, posted, or
+          connected from this screen.
         </p>
         <button
           className="primary-button"
@@ -2046,7 +2010,9 @@ function ClientMediaCard({
     renditionStatus: item.renditionStatus,
   });
 
-  const assessableImage = ["image/jpeg", "image/png"].includes(item.mimeType);
+  const assessableImage = ["image/jpeg", "image/png", "image/webp"].includes(
+    item.mimeType,
+  );
   const verificationPending =
     !item.sourceMediaDiscarded &&
     assessableImage &&
@@ -2057,7 +2023,7 @@ function ClientMediaCard({
     item.privateAssessmentStatus === "completed" &&
     hasStrongPrivateFoodEvidence(item.privateAssessment) &&
     item.platformReady &&
-    item.mimeType === "image/jpeg" &&
+    ["image/jpeg", "image/png", "image/webp"].includes(item.mimeType) &&
     item.restaurantAssociation === "represents_current_restaurant_offering" &&
     item.associationEvidenceClass === "real_owner";
   const v2Known = item.pipelineStatus !== null;
@@ -2182,15 +2148,8 @@ function ClientMediaCard({
       )}
       {!item.sourceMediaDiscarded && !assessableImage && (
         <p className="momo-warning">
-          This earlier file remains private, but its format cannot enter the
-          current verified assessment workflow. Team Faraz will contact you only
-          if a replacement is genuinely needed.
-        </p>
-      )}
-      {assessableImage && item.mimeType !== "image/jpeg" && (
-        <p className="momo-form-note">
-          PNG can be fully assessed and tagged privately, but only an eligible
-          unchanged JPEG can proceed to restaurant content or Veroxa Ready.
+          Your original remains private. Veroxa is handling the format conversion
+          needed for verified assessment and will not ask you to re-upload it.
         </p>
       )}
       {item.privateAssessment && (

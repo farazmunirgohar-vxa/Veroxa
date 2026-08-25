@@ -139,7 +139,11 @@ function safeStoragePath(
 ): value is string {
   if (!value || value.length > 500 || value.includes("..") ||
     value.startsWith("/") || value.includes("\\")) return false;
-  const extension = mimeType === "image/jpeg" ? "(?:jpg|jpeg)" : "png";
+  const extension = mimeType === "image/jpeg"
+    ? "(?:jpg|jpeg)"
+    : mimeType === "image/png"
+      ? "png"
+      : "webp";
   const restaurant = new RegExp(
     "^restaurants/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-" +
       "[89ab][0-9a-f]{3}-[0-9a-f]{12}/uploads/[0-9]{4}/" +

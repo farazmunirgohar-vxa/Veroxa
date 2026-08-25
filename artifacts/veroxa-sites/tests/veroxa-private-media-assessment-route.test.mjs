@@ -394,7 +394,7 @@ test("a high-resolution source fails closed before OpenAI when host decoding fai
   assert.equal(calls.fail[0].errorCode, "source_verification_failed");
 });
 
-test("a legacy WebP reservation fails closed before any paid assessment call", async () => {
+test("a WebP reservation with mismatched source bytes fails before any paid assessment call", async () => {
   const { calls, handler, reservation } = await harness({
     async reserve(input) {
       calls.reserve.push(input);
@@ -408,13 +408,13 @@ test("a legacy WebP reservation fails closed before any paid assessment call", a
   const response = await handler(request());
   assert.equal(response.status, 409);
   assert.deepEqual(await response.json(), {
-    error: "private_media_assessment_format_unsupported",
+    error: "private_media_assessment_source_not_ready",
   });
-  assert.equal(calls.download.length, 0);
+  assert.equal(calls.download.length, 1);
   assert.equal(calls.start.length, 0);
   assert.equal(calls.openai.length, 0);
   assert.equal(calls.fail.length, 1);
-  assert.equal(calls.fail[0].errorCode, "source_full_decode_unsupported");
+  assert.equal(calls.fail[0].errorCode, "source_verification_failed");
   assert.equal(calls.fail[0].providerCalled, false);
 });
 

@@ -339,7 +339,7 @@ test("recovers a declared JPEG through the trusted host when strict structural i
   );
 });
 
-test("host compatibility inspection remains fail-closed for wrong magic, decode failure, size drift, and unsafe dimensions", async () => {
+test("host compatibility failures become a durable Veroxa conversion exception", async () => {
   const compatible = jpegWithTrailingBytes();
   const malformed = malformedJpegWithMagic();
   const scenarios = [
@@ -385,7 +385,7 @@ test("host compatibility inspection remains fail-closed for wrong magic, decode 
     const { calls, handler } = harness(options);
     const response = await handler(recoveryRequest());
     assert.equal(response.status, 200);
-    assert.equal((await response.json()).error, "media_not_assessable");
+    assert.equal((await response.json()).error, "media_format_conversion_required");
     assert.equal(calls.inspect.length, options.expectedHostCalls);
     assert.equal(calls.complete.length, 0);
     assert.equal(calls.fail.length, 1);

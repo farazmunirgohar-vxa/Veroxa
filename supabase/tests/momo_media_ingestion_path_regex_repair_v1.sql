@@ -68,7 +68,7 @@ select is(
     where constraint_record.conrelid =
       'veroxa_private.momo_media_ingestion_outbox_v1'::regclass
       and constraint_record.conname =
-        'momo_media_ingestion_outbox_storage_path_v2_check'
+        'momo_media_ingestion_storage_path_v3_check'
       and constraint_record.contype = 'c'
   ),
   1,
@@ -81,9 +81,9 @@ select ok(
     where constraint_record.conrelid =
       'veroxa_private.momo_media_ingestion_outbox_v1'::regclass
       and constraint_record.conname =
-        'momo_media_ingestion_outbox_storage_path_v2_check'
-  ) like '%[.](jpg|jpeg|png)$%',
-  'the catalog stores the backslash-independent extension boundary'
+        'momo_media_ingestion_storage_path_v3_check'
+  ) like '%[.](jpg|jpeg|png|webp|image)$%',
+  'the catalog stores the image-envelope extension boundary'
 );
 select is(
   (

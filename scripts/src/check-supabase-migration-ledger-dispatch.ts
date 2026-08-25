@@ -41,7 +41,16 @@ import {
   assertMomoReadyV4BypassLockReconciliation,
   isMomoReadyV4BypassLockReconciliation,
 } from "./momo-ready-v4-bypass-lock-reconciliation";
-if (isMomoReadyV4BypassLockReconciliation()) {
+import {
+  assertRestaurantMediaRequirementsRemovalReconciliation,
+  isRestaurantMediaRequirementsRemovalReconciliation,
+} from "./restaurant-media-requirements-removal-reconciliation";
+if (isRestaurantMediaRequirementsRemovalReconciliation()) {
+  assertRestaurantMediaRequirementsRemovalReconciliation();
+  console.log(
+    "PASS: the restaurant media follow-up carries the exact mirrored 68-file source chain with its forward-only final migration unapplied to production.",
+  );
+} else if (isMomoReadyV4BypassLockReconciliation()) {
   assertMomoReadyV4BypassLockReconciliation();
   console.log(
     "PASS: PR #214 carries the exact mirrored 67-file source chain, including the guarded pre-target preview fixture and forward-only migration 66, without claiming either is applied to production.",

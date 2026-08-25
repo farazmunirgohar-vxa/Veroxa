@@ -2,6 +2,32 @@
 
 # Veroxa Current Build Status
 
+<!-- MOMO_RESTAURANT_MEDIA_REQUIREMENTS_REMOVAL_V1_20260825_BEGIN -->
+## 2026-08-25 — restaurant media requirements removal follow-up
+
+- **Verdict:** SOURCE FOLLOW-UP IN REVIEW. PR #214 merged at exact main
+  `2e19d640…`; this separate branch is not merged or deployed.
+- **Restaurant experience:** choose any declared image, retain the permission
+  and current-offering attestation, and show no technical upload profile.
+- **Veroxa responsibility:** preserve the original first; automatically verify
+  JPEG, PNG, and WebP; record a durable Team-owned conversion exception for
+  another image format; never require a conversion re-upload from the client.
+- **Safety:** tenant, rights, immutable evidence, Team decision, generated-byte
+  verification, budget, and external-write locks remain closed.
+- **Exact source:** 45 allowlisted paths at NUL-list SHA-256 `ed81d0bb…`;
+  Sites is 267 files at `4c7d7d1b…`; migrations are 68 exact root/Sites
+  mirrors at `3a524e39…`; Edge functions are 10 exact root/Sites mirrors at
+  `d34cc0e7…`.
+- **Local verification:** both TypeScript projects compile, the full Sites lint
+  and production build pass, and all 597 application tests pass. The hosted
+  exact-head Supabase workflow remains responsible for Docker migration replay,
+  pgTAP, Deno checks, and database lint because those tools are unavailable in
+  this sandbox.
+- **Release boundary:** branch and separate PR publication are authorized.
+  Follow-up merge, database apply, Edge deployment, Sites publication, real
+  media proof, and external actions remain separate and unauthorized.
+<!-- MOMO_RESTAURANT_MEDIA_REQUIREMENTS_REMOVAL_V1_20260825_END -->
+
 <!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_BEGIN -->
 ## 2026-08-24 — Momo/Veroxa Ready preparation v4 reconstructed candidate
 
