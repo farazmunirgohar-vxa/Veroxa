@@ -228,7 +228,7 @@ export function assertClientUploadAuthorityRepairCandidate(): void {
   for (const marker of [
     HEAD_REF,
     BASE_COMMIT,
-    "No image bytes reached Storage",
+    "browser-local SHA-256",
     "real-owner gate remains unchanged",
     "independent exact-head review route",
   ]) {

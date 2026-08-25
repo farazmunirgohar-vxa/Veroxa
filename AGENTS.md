@@ -31,7 +31,8 @@ of the older single-reviewer workflow for that interval only.
 ## 2026-08-25 — Client upload authority message repair (current authority)
 
 Connected production evidence shows that the Momo Client upload attempts at
-03:38 UTC failed before hashing, Storage, session creation, or finalization.
+03:38 UTC completed browser-local SHA-256, then failed at the begin RPC before
+Storage, database hash/session persistence, or finalization.
 The authenticated Client is an active `development_proxy`; a
 `represents_current_restaurant_offering` upload requires active `real_owner`
 evidence. The database refusal is correct. The defect is that the Client portal

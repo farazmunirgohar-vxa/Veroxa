@@ -28,9 +28,11 @@
 - When a backend rejection is shared by authority and input validation, expose
   an authority-specific message only after all other caller-controlled
   predicates are proven valid. Ambiguity stays generic and fail-closed.
-- An authority refusal before hashing/session creation means no image was
-  stored. Never convert it into an automatic retry, downgrade, association
-  change, private-assessment substitution, or claim of successful intake.
+- Browser-local SHA-256 can occur before an authority refusal. If the begin RPC
+  then refuses the request, do not claim that the hash/session, image, or any
+  media evidence was persisted. Never convert that refusal into an automatic
+  retry, downgrade, association change, private-assessment substitution, or
+  claim of successful intake.
 - Filename similarity is not byte identity. Preserve the immutable IMG_4257
   terminal boundary and never retry, re-upload, process, delete, or use it as a
   fixture.

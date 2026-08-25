@@ -6,8 +6,9 @@
 The live Momo Client request was rejected correctly because the signed-in
 development-proxy account cannot attest that an image represents a current
 restaurant offering. The user-facing defect was the retry-oriented generic
-toast. No hash, upload session, Storage object, asset, rights record, or
-finalization was created.
+toast. The browser computed a local SHA-256, but no hash or upload session was
+persisted and no Storage object, asset, rights record, or finalization was
+created.
 
 The source-only branch `fix/client-upload-authority-message-20260825` is rooted
 at current main `fdff6e4a83a84b177af7747692003de13ddfd1cf`. It preserves a

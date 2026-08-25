@@ -8,9 +8,10 @@
 - **Branch/base:** `fix/client-upload-authority-message-20260825`, exact main
   base `fdff6e4a83a84b177af7747692003de13ddfd1cf` (PR #217).
 - **Live diagnosis:** the active Client is `development_proxy`, while the fixed
-  current-offering association requires `real_owner`. Two begin-RPC calls were
-  refused before hashing or persistence. No image bytes reached Storage; no
-  upload session, alias, media asset, rights record, or finalization exists.
+  current-offering association requires `real_owner`. Each attempt computed a
+  browser-local SHA-256, then the begin RPC refused it before persistence. No
+  hash or image bytes reached the database/Storage boundary; no upload session,
+  alias, media asset, rights record, or finalization exists.
 - **Repair:** a narrowly typed, non-retry authority result now produces
   truthful persistent and toast copy. The mapping is allowed only when filename,
   note, scope, media envelope, attestation, identity, and absence of an expiry

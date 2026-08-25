@@ -7,8 +7,9 @@
 
 - Base: PR #217 main `fdff6e4a83a84b177af7747692003de13ddfd1cf`;
   branch `fix/client-upload-authority-message-20260825`.
-- Observed incident: the development-proxy Client received the expected
-  real-owner refusal before hashing, Storage, or any media/session write.
+- Observed incident: after browser-local SHA-256, the development-proxy Client
+  received the expected real-owner refusal before any database hash/session,
+  Storage object, or media write was persisted.
 - Changed boundary: exact, client-safe, non-retry translation plus regression
   coverage for authority, malformed-request ambiguity, zero Storage/finalize,
   fixed current-offering association, and fixed three-platform scope.
