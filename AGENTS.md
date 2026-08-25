@@ -1,5 +1,26 @@
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- MOMO_REAL_OWNER_AUTHORITY_CORRECTION_20260825_BEGIN -->
+## 2026-08-25 — Momo iCloud login is the verified owner account
+
+Faraz explicitly confirms that `faraz.munir.gohar@icloud.com` is the real
+owner account for Momo's House San Antonio and instructs Veroxa to treat it as
+such. This newest owner instruction supersedes every older statement that this
+login is a development proxy, must never be promoted, or requires a separate
+owner account.
+
+- Correct only this active Client identity and its active Momo restaurant
+  membership to evidence class `real_owner`; retain an immutable
+  `real_owner_verified` event and the earlier development history.
+- Future real-owner assignment remains Team-only and requires exact recent
+  structured verification evidence. Do not use an email denylist as an
+  authority control, and do not infer authority for another identity or tenant.
+- This owner can confirm Momo restaurant truth and submit authorized
+  current-offering media. Team still cannot confirm owner truth.
+- Posting, external scheduling, provider/account connections, review replies,
+  website writes, advertising, and every other external action remain locked.
+<!-- MOMO_REAL_OWNER_AUTHORITY_CORRECTION_20260825_END -->
+
 <!-- COPILOT_QUOTA_ALTERNATE_REVIEW_20260825_BEGIN -->
 ## 2026-08-25 — Copilot quota exhausted; independent review route active
 
