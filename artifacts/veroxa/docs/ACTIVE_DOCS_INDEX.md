@@ -4,6 +4,16 @@ Status: highest-level current source-of-truth index. Read this file before relyi
 
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- VEROXA_CODEBASE_POLISH_20260825_BEGIN -->
+## 2026-08-25 — repository cleanup candidate
+
+Read `PROJECT_CLEANUP_AND_POLISH_STATUS.md` for the exact maintenance scope.
+The branch is not merged or deployed and does not replace the v4 product
+authority below. The removed Replit status/hygiene notes and generated mockup
+workspace are retired history available through Git; they are not active docs
+or runtime source.
+<!-- VEROXA_CODEBASE_POLISH_20260825_END -->
+
 <!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_BEGIN -->
 ## 2026-08-24 — Momo owner confirmation and Veroxa Ready preparation v4
 

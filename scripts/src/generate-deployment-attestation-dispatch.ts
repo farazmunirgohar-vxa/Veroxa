@@ -5,8 +5,11 @@ import { isBackendIntegrationCandidate } from "./backend-integration-candidate";
 import { isNonceIntegrationCandidate } from "./nonce-integration-candidate";
 import { isIntegratedReleaseCandidate } from "./integrated-release-candidate";
 import { isMomoReadyV4BypassLockReconciliation } from "./momo-ready-v4-bypass-lock-reconciliation";
+import { isCodebasePolishCandidate } from "./codebase-polish-candidate";
 
-if (isMomoReadyV4BypassLockReconciliation()) {
+if (isCodebasePolishCandidate()) {
+  await import("./generate-codebase-polish-attestation");
+} else if (isMomoReadyV4BypassLockReconciliation()) {
   await import("./generate-momo-ready-v4-bypass-lock-attestation");
 } else if (isIntegratedReleaseCandidate()) {
   await import("./generate-integrated-release-attestation");

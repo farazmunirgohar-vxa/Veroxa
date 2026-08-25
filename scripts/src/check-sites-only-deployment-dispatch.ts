@@ -31,7 +31,16 @@ import {
   assertMomoReadyV4BypassLockReconciliation,
   isMomoReadyV4BypassLockReconciliation,
 } from "./momo-ready-v4-bypass-lock-reconciliation";
-if (isMomoReadyV4BypassLockReconciliation()) {
+import {
+  assertCodebasePolishCandidate,
+  isCodebasePolishCandidate,
+} from "./codebase-polish-candidate";
+if (isCodebasePolishCandidate()) {
+  assertCodebasePolishCandidate();
+  console.log(
+    "PASS: codebase polish changes no Sites, Edge, or production source and makes no deployment claim.",
+  );
+} else if (isMomoReadyV4BypassLockReconciliation()) {
   assertMomoReadyV4BypassLockReconciliation();
   console.log(
     "PASS: PR #214 preserves the exact 265-file Sites and ten-file Edge source while making no Sites or Edge deployment claim.",

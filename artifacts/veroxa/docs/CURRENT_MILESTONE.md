@@ -1,5 +1,19 @@
 # Current Milestone — Momo Owner Confirmation and Veroxa Ready Preparation v4
 
+<!-- VEROXA_CODEBASE_POLISH_20260825_BEGIN -->
+## 2026-08-25 — repository cleanup candidate
+
+The product milestone and authority remain unchanged. A separate maintenance
+candidate on `fix/veroxa-codebase-polish-20260825`, based on GitHub main
+`2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41`, removes only verified retired
+Replit/mockup/upload artifacts and their unused root-workspace dependencies.
+
+The candidate changes no Sites application source, Supabase schema or Edge
+function, runtime setting, provider connection, external-action lock, or
+restaurant workflow. It must pass local and exact-head hosted gates before
+merge; it is not deployed and does not authorize deployment.
+<!-- VEROXA_CODEBASE_POLISH_20260825_END -->
+
 <!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_BEGIN -->
 ## Current verdict
 

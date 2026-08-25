@@ -44,13 +44,6 @@ Thumbs.db
 .cursor/rules/nx-rules.mdc
 .github/instructions/nx.instructions.md
 
-# Replit
+# workspace-local caches
 .cache/
 .local/
-
-# Replit "pasted text" prompt drops — should never be committed.
-# These are agent prompt scratch files saved by the workspace; tracking them
-# pollutes git history and re-triggers scan loops. Keep .zip / image uploads
-# in attached_assets/, but never the raw Pasted-*.txt prompt dumps.
-attached_assets/Pasted-*.txt
-**/attached_assets/Pasted-*.txt

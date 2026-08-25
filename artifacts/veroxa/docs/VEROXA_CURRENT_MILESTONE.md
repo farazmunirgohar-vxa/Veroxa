@@ -4,6 +4,19 @@ Status: compatibility redirect to the canonical R3 authority.
 
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- VEROXA_CODEBASE_POLISH_20260825_BEGIN -->
+## 2026-08-25 — maintenance candidate; product authority unchanged
+
+`fix/veroxa-codebase-polish-20260825` removes retired repository-only Replit,
+mockup, upload, and dependency artifacts from main
+`2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41`. Read
+`PROJECT_CLEANUP_AND_POLISH_STATUS.md` for its exact scope.
+
+This candidate is not merged or deployed. It changes no Momo product behavior,
+database/Edge/Sites source, production state, or external-action authority.
+The v4 milestone below remains controlling product authority.
+<!-- VEROXA_CODEBASE_POLISH_20260825_END -->
+
 <!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_BEGIN -->
 ## 2026-08-24 — current milestone
 

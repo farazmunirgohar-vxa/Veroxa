@@ -30,7 +30,23 @@ import {
   assertMomoReadyV4BypassLockReconciliation,
   isMomoReadyV4BypassLockReconciliation,
 } from "./momo-ready-v4-bypass-lock-reconciliation";
-if (isMomoReadyV4BypassLockReconciliation()) {
+import {
+  assertCodebasePolishCandidate,
+  isCodebasePolishCandidate,
+} from "./codebase-polish-candidate";
+if (isCodebasePolishCandidate()) {
+  assertCodebasePolishCandidate();
+  const raw = readFileSync(
+    resolve(repoRoot, "artifacts/veroxa/docs/RR_RELEASE_CHECKPOINT.json"),
+    "utf8",
+  );
+  if (/^(<<<<<<<|=======|>>>>>>>)/mu.test(raw)) {
+    throw new Error("RR checkpoint contains merge markers");
+  }
+  console.log(
+    "PASS: codebase polish preserves immutable RR history, records its focused maintenance review, and makes no production mutation claim.",
+  );
+} else if (isMomoReadyV4BypassLockReconciliation()) {
   assertMomoReadyV4BypassLockReconciliation();
   const raw = readFileSync(
     resolve(repoRoot, "artifacts/veroxa/docs/RR_RELEASE_CHECKPOINT.json"),

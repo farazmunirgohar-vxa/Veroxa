@@ -2,6 +2,27 @@
 
 # Veroxa Current Build Status
 
+<!-- VEROXA_CODEBASE_POLISH_20260825_BEGIN -->
+## 2026-08-25 — codebase polish candidate
+
+- **Branch:** `fix/veroxa-codebase-polish-20260825`, based on main
+  `2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41`; verified implementation commit
+  `4107e259b8df45a1c73db5fc940f4036b02f5dc7`; pull request not yet opened.
+- **Scope:** retired root/API Replit descriptors, the generated mockup sandbox,
+  four unreferenced attached assets, two obsolete Replit notes, and unused
+  workspace/lockfile dependencies are removed.
+- **Guardrail:** `check-retired-source-removed` now rejects the retired paths
+  and Replit/mockup dependency markers in both workspace and lockfile.
+- **Local verification:** frozen root install, lockfile policy, root build and
+  typechecks, `preverify:veroxa`, and the complete `verify:veroxa` suite pass;
+  the latter includes all release/strategy/security checks and the four-case
+  private evaluation harness. The exact-SHA maintenance attestation also
+  generates successfully. Exact-head hosted workflows remain required.
+- **Release state:** not merged and not deployed. Sites, Supabase, Edge,
+  providers, scheduling, publication, messaging, and all external locks are
+  unchanged.
+<!-- VEROXA_CODEBASE_POLISH_20260825_END -->
+
 <!-- MOMO_VEROXA_READY_PREPARATION_V4_20260824_BEGIN -->
 ## 2026-08-24 — Momo/Veroxa Ready preparation v4 reconstructed candidate
 
