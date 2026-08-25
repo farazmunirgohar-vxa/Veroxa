@@ -22,10 +22,12 @@ external-action locks remain unchanged. Do not retry or re-upload the selected
 image. A real current-offering upload remains blocked until a separate genuine
 restaurant-owner account completes the established verification workflow.
 
-The observed release baseline is GitHub PR #217 main and Sites v74. Exact-head
-workflows, the assigned Copilot review, exact-tree merge, Sites checkpoint, and
-custom-domain readback remain required. No database or Edge change is part of
-this repair.
+The observed release baseline is GitHub PR #217 main and Sites v74. Copilot
+returned a quota-limit result on PR #218. Faraz explicitly activated the
+independent exact-head review route until he says the quota is refurbished.
+Exact-head workflows, that independent review, exact-tree merge, Sites
+checkpoint, and custom-domain readback remain required. No database or Edge
+change is part of this repair.
 <!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_END -->
 
 <!-- MOMO_READY_OUTCOME_REVIEW_20260824_BEGIN -->

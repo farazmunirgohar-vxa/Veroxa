@@ -1,5 +1,32 @@
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- COPILOT_QUOTA_ALTERNATE_REVIEW_20260825_BEGIN -->
+## 2026-08-25 — Copilot quota exhausted; independent review route active
+
+Faraz reports that the included GitHub Copilot review quota is exhausted and
+explicitly authorizes an alternate review route until he says the quota is
+refurbished. This newer owner instruction supersedes the quota-dependent parts
+of the older single-reviewer workflow for that interval only.
+
+- Do not request another Copilot review and do not buy or enable paid overage.
+  The Copilot quota-limit comment on PR #218 proves unavailability; it is not a
+  completed code review and carries no findings or approval.
+- Codex continues to own implementation, fixes, objective verification, and
+  authorized release execution. A separately spawned independent review agent,
+  which did not implement or deploy the candidate, owns the exact-head PR code
+  review. Codex must not duplicate that review.
+- The independent reviewer must inspect the stable exact diff, report findings
+  by severity, and explicitly state whether any critical/high or actionable
+  issue remains. A material fix requires a fresh independent review of the next
+  stable head.
+- Green still requires the four hosted workflows, a mergeable unchanged head,
+  the completed independent exact-head review, and zero unresolved actionable
+  thread or known critical/high defect. Merge, Sites publication, and live
+  readback remain separate gates; all product and external-action locks remain.
+- When Faraz explicitly says Copilot quota has been refurbished, retire this
+  temporary route and resume the existing stable-head Copilot review workflow.
+<!-- COPILOT_QUOTA_ALTERNATE_REVIEW_20260825_END -->
+
 <!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_BEGIN -->
 ## 2026-08-25 — Client upload authority message repair (current authority)
 
@@ -27,9 +54,9 @@ toast.
   touch terminal IMG_4257 or treat this failed request as new media evidence.
 - **Release boundary:** the observed baseline is GitHub PR #217 main and Sites
   v74. This is a Sites-only source candidate until its exact head passes all
-  four workflows, the assigned Copilot review is complete, the tested tree is
-  merged, and a Sites checkpoint plus custom-domain readback succeeds. No
-  Supabase migration or Edge deployment is included.
+  four workflows, the temporary independent-review route above is complete,
+  the tested tree is merged, and a Sites checkpoint plus custom-domain readback
+  succeeds. No Supabase migration or Edge deployment is included.
 <!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_END -->
 
 <!-- MOMO_READY_OUTCOME_REVIEW_20260824_BEGIN -->

@@ -21,7 +21,10 @@ owner account. The selected image is not authorized for retry or re-upload.
 
 The branch is rooted at PR #217 main
 `fdff6e4a83a84b177af7747692003de13ddfd1cf`; Sites v74 is the observed live
-baseline. Review, merge, publication, and readback remain pending.
+baseline. PR #218 received a Copilot quota-limit result. Faraz activated a
+separately owned independent exact-head review route until he says the quota is
+refurbished; no paid overage is authorized. Review, merge, publication, and
+readback remain pending.
 <!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_END -->
 
 <!-- MOMO_READY_OUTCOME_REVIEW_20260824_BEGIN -->

@@ -16,8 +16,10 @@ No owner authority, Supabase schema, RLS/Storage policy, Edge function,
 three-platform scope, current-offering attestation, or external-action lock is
 changed. A genuine restaurant-owner account must complete the separate
 verification workflow before current-offering uploads can succeed. The branch
-is based on PR #217 main; review, merge, the Sites checkpoint, and live readback
-remain pending.
+is based on PR #217 main. Copilot is quota-limited, so Faraz activated a
+separately owned independent exact-head review route until he says the quota is
+refurbished. Review, merge, the Sites checkpoint, and live readback remain
+pending.
 <!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_END -->
 
 <!-- MOMO_READY_OUTCOME_REVIEW_20260824_BEGIN -->

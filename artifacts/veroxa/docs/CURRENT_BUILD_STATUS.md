@@ -23,10 +23,13 @@
   build, artifact validation, lint, and the full Sites suite pass 605/605.
   Root library, scripts, and API typechecks pass. Repository release guards and
   exact-SHA attestation must pass again on the committed exact candidate.
-- **Release state:** source-only and not yet merged or deployed. The observed
-  production baseline is Sites v74. Stable-head Copilot review, all four hosted
+- **Release state:** PR #218 is source-only and not yet merged or deployed. The
+  observed production baseline is Sites v74. Copilot returned a quota-limit
+  result, so Faraz activated the temporary independent exact-head review route
+  until he says the quota is refurbished. That review, all four hosted
   workflows, exact-tree merge, Sites checkpoint, and custom-domain readback
-  remain required. Supabase and Edge remain unchanged.
+  remain required. Supabase and Edge remain unchanged; paid overage is not
+  authorized.
 <!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_END -->
 
 <!-- MOMO_READY_OUTCOME_REVIEW_20260824_BEGIN -->

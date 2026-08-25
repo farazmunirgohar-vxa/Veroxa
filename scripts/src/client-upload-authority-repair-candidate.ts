@@ -230,6 +230,7 @@ export function assertClientUploadAuthorityRepairCandidate(): void {
     BASE_COMMIT,
     "No image bytes reached Storage",
     "real-owner gate remains unchanged",
+    "independent exact-head review route",
   ]) {
     if (!status.includes(marker)) {
       throw new Error(`Client upload authority status marker missing: ${marker}`);

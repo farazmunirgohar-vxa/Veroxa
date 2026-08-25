@@ -16,7 +16,10 @@
   Storage policies, Edge functions, external locks, and historical media.
 - Local evidence: focused coverage passes 31/31; production build, artifact
   validation, lint, full Sites coverage 605/605, and root typechecks pass.
-  Stable-head Copilot review and all four hosted workflows remain required.
+  Copilot returned a quota-limit result on PR #218. Per Faraz's explicit
+  temporary instruction, a separately owned independent exact-head review and
+  all four hosted workflows remain required until he says the quota is
+  refurbished. No paid overage is authorized.
 - Production boundary: source-only. No database apply, Edge deploy, image
   retry, owner promotion, provider action, schedule, post, or publication is
   claimed. Sites v74 remains the observed baseline until checkpoint readback.

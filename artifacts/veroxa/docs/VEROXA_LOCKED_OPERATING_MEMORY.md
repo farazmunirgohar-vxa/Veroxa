@@ -1,5 +1,25 @@
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- COPILOT_QUOTA_ALTERNATE_REVIEW_20260825_BEGIN -->
+## 2026-08-25 — temporary independent PR review while Copilot is quota-limited
+
+- Faraz explicitly reports that Copilot has reached its included quota and
+  authorizes alternate review routes until he says the quota is refurbished.
+- Do not request Copilot again during this interval and do not enable or buy
+  paid overage. A quota-limit comment is unavailability evidence, not review.
+- Use a separately spawned independent review agent that did not implement or
+  deploy the exact candidate. It owns the stable-head code review; Codex owns
+  implementation, fixes, objective gates, and authorized release execution.
+- Any material fix invalidates the prior independent review and requires a new
+  review on the next stable exact head. Green still requires all four hosted
+  workflows, mergeability, unchanged exact head, and zero unresolved
+  actionable or critical/high issue.
+- Keep merge, Sites deployment, Supabase/Edge mutation, live proof, and external
+  actions behind their existing separate authority gates.
+- Resume Copilot review only after Faraz explicitly says its quota is
+  refurbished; that future statement retires this temporary route.
+<!-- COPILOT_QUOTA_ALTERNATE_REVIEW_20260825_END -->
+
 <!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_BEGIN -->
 ## 2026-08-25 — authority denials are typed, truthful, and non-retryable
 
