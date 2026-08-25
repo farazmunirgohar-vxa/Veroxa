@@ -21,9 +21,9 @@
   through exact size, MIME, SHA-256, and dimension verification. Approval still
   binds only the current Ready snapshot and current edited-image hash.
 - **Verified implementation:**
-  `d300fc935f0e2bf5e2f4ae75685bbd2e09c9b3e9`.
+  `323bf5757f474581c134e4b2981ce96cdf4699e8`.
 - **Release-bound candidate:**
-  `6ed0870c6fa332f3c2d07a47b6b3336e94acebd2` adds the exact path/context
+  `323bf5757f474581c134e4b2981ce96cdf4699e8` adds the exact path/context
   classifier and CI source attestation without changing product behavior.
 - **Verification:** production build and artifact validation passed; Sites lint
   passed; all 595 application tests passed; the repository Momo operating

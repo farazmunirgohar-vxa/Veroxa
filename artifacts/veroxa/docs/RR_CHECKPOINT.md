@@ -7,9 +7,9 @@
 
 - Base: main `2e19d640d81192f11fbf2bf0e82b4b06ea0dcd41`.
 - Branch: `feature/momo-ready-outcome-review-20260824`; verified UI
-  implementation `d300fc935f0e2bf5e2f4ae75685bbd2e09c9b3e9`.
+  implementation `323bf5757f474581c134e4b2981ce96cdf4699e8`.
 - Release-bound candidate:
-  `6ed0870c6fa332f3c2d07a47b6b3336e94acebd2`.
+  `323bf5757f474581c134e4b2981ce96cdf4699e8`.
 - Changed boundary: Team Ready presentation, exact original/revision rendering,
   outcome summaries, MIME-derived format label, and SEO-ready filename.
 - Unchanged boundary: database, RLS, Storage, Edge functions, provider calls,
