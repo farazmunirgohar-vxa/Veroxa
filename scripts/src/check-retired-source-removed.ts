@@ -9,6 +9,14 @@ const must = (condition: boolean, message: string) => {
 };
 
 const retiredPaths = [
+  ".replit",
+  ".replitignore",
+  "replit.md",
+  "attached_assets",
+  "artifacts/api-server/.replit-artifact",
+  "artifacts/mockup-sandbox",
+  "artifacts/veroxa/docs/CURRENT_REPLIT_BUILD_STATUS.md",
+  "artifacts/veroxa/docs/REPLIT_PROMPT_FILE_HYGIENE.md",
   "artifacts/veroxa/src",
   "artifacts/veroxa/public",
   "artifacts/veroxa/e2e",
@@ -154,6 +162,20 @@ must(
   workspace.includes("!artifacts/veroxa-sites"),
   "ChatGPT Sites must remain isolated from the root pnpm lifecycle.",
 );
+for (const marker of ["@replit/", "stripe-replit-sync", "mockup-sandbox"]) {
+  must(
+    !workspace.includes(marker),
+    `Retired workspace dependency returned: ${marker}`,
+  );
+}
+
+const rootLock = readFileSync(absolute("pnpm-lock.yaml"), "utf8");
+for (const marker of ["@replit/", "stripe-replit-sync", "mockup-sandbox"]) {
+  must(
+    !rootLock.includes(marker),
+    `Retired lockfile dependency returned: ${marker}`,
+  );
+}
 
 for (const path of [
   "artifacts/veroxa/docs",
@@ -173,5 +195,5 @@ if (failures.length) {
 }
 
 console.log(
-  "Retired-source removal guardrail passed: the Vite/Replit tree is absent, active Sites/docs/Supabase source is preserved, current contract pointers are enforced, and automation references resolve.",
+  "Retired-source removal guardrail passed: legacy workspace and upload artifacts are absent, active Sites/docs/Supabase source is preserved, current contract pointers are enforced, and automation references resolve.",
 );

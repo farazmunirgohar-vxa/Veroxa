@@ -31,10 +31,26 @@ import {
   isMomoReadyV4BypassLockReconciliation,
 } from "./momo-ready-v4-bypass-lock-reconciliation";
 import {
+  assertCodebasePolishCandidate,
+  isCodebasePolishCandidate,
+} from "./codebase-polish-candidate";
+import {
   assertRestaurantMediaRequirementsRemovalReconciliation,
   isRestaurantMediaRequirementsRemovalReconciliation,
 } from "./restaurant-media-requirements-removal-reconciliation";
-if (isRestaurantMediaRequirementsRemovalReconciliation()) {
+if (isCodebasePolishCandidate()) {
+  assertCodebasePolishCandidate();
+  const raw = readFileSync(
+    resolve(repoRoot, "artifacts/veroxa/docs/RR_RELEASE_CHECKPOINT.json"),
+    "utf8",
+  );
+  if (/^(<<<<<<<|=======|>>>>>>>)/mu.test(raw)) {
+    throw new Error("RR checkpoint contains merge markers");
+  }
+  console.log(
+    "PASS: codebase polish preserves immutable RR history, records its focused maintenance review, and makes no production mutation claim.",
+  );
+} else if (isRestaurantMediaRequirementsRemovalReconciliation()) {
   assertRestaurantMediaRequirementsRemovalReconciliation();
   const raw = readFileSync(
     resolve(repoRoot, "artifacts/veroxa/docs/RR_RELEASE_CHECKPOINT.json"),

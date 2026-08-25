@@ -35,6 +35,10 @@ import {
   isMomoReadyV4BypassLockReconciliation,
 } from "./momo-ready-v4-bypass-lock-reconciliation";
 import {
+  assertCodebasePolishCandidate,
+  isCodebasePolishCandidate,
+} from "./codebase-polish-candidate";
+import {
   assertRestaurantMediaRequirementsRemovalReconciliation,
   isRestaurantMediaRequirementsRemovalReconciliation,
 } from "./restaurant-media-requirements-removal-reconciliation";
@@ -49,6 +53,22 @@ must(
   !/^(<<<<<<<|=======|>>>>>>>)/mu.test(raw),
   "Manifest contains merge markers.",
 );
+
+if (isCodebasePolishCandidate()) {
+  try {
+    assertCodebasePolishCandidate();
+  } catch (error) {
+    failures.push(error instanceof Error ? error.message : String(error));
+  }
+  if (failures.length > 0) {
+    for (const failure of failures) console.error("FAIL:", failure);
+    process.exit(1);
+  }
+  console.log(
+    "PASS: codebase polish is exactly reconciled to PR #215 main; the historical deployment manifest is unchanged and no production action is claimed.",
+  );
+  process.exit(0);
+}
 
 if (isRestaurantMediaRequirementsRemovalReconciliation()) {
   try {

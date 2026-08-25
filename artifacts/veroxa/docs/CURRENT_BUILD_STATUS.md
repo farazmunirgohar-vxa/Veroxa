@@ -2,6 +2,31 @@
 
 # Veroxa Current Build Status
 
+<!-- VEROXA_CODEBASE_POLISH_20260825_BEGIN -->
+## 2026-08-25 — codebase polish candidate
+
+- **Branch:** `fix/veroxa-codebase-polish-20260825`, reconciled onto the exact
+  PR #215 main release `9ec9bd5851883f7bdf4035276bffe74e38764947`.
+  PR #216 remains the connected review surface; its latest connected head and
+  required checks are authoritative until merge.
+- **Scope:** retired root/API Replit descriptors, the generated mockup sandbox,
+  four unreferenced attached assets, two obsolete Replit notes, and unused
+  workspace/lockfile dependencies are removed.
+- **Guardrail:** `check-retired-source-removed` now rejects the retired paths
+  and Replit/mockup dependency markers in both workspace and lockfile.
+- **Verification:** frozen root install, lockfile policy, root build and
+  typechecks, `preverify:veroxa`, and the complete `verify:veroxa` suite pass;
+  the latter includes all release/strategy/security checks and the four-case
+  private evaluation harness. The exact-SHA maintenance attestation also
+  generates successfully. On the connected evidence head, CI, Sites Verify,
+  Supabase Verify, and Veroxa Verify all passed with zero review threads. This
+  status-only follow-up changes no executable source. The reconciled exact head
+  must pass all four required workflows before merge.
+- **Release state:** not merged and not deployed. Sites, Supabase, Edge,
+  providers, scheduling, publication, messaging, and all external locks are
+  unchanged.
+<!-- VEROXA_CODEBASE_POLISH_20260825_END -->
+
 <!-- MOMO_RESTAURANT_MEDIA_REQUIREMENTS_REMOVAL_V1_20260825_BEGIN -->
 ## 2026-08-25 — restaurant media requirements removal follow-up
 
