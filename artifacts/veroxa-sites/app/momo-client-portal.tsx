@@ -63,7 +63,7 @@ type MomoClientRun = (
 const clientRoutes: Record<ClientView, string> = {
   dashboard: "/client/dashboard",
   requests: "/client/requests",
-  setup: "/client/onboarding",
+  setup: "/client/restaurant",
   media: "/client/media",
   content: "/client/content",
   reports: "/client/reports",
@@ -73,11 +73,11 @@ const clientRoutes: Record<ClientView, string> = {
 const clientLabels: Record<ClientView, string> = {
   dashboard: "Overview",
   requests: "Requests",
-  setup: "Setup",
+  setup: "Restaurant",
   media: "Media",
   content: "Content",
   reports: "Reports",
-  services: "Services",
+  services: "Platforms",
 };
 
 const MOMO_CLIENT_UPLOAD_SCOPE = [
@@ -111,7 +111,7 @@ const EMPTY_SNAPSHOT: MomoClientSnapshot = {
   mediaReadbackAvailable: false,
   mediaPipelineReadbackAvailable: false,
   mediaAssessmentReadbackAvailable: false,
-  profile: { truthFields: [], contacts: [], steps: [], presence: [] },
+  profile: { truthFields: [], contacts: [], presence: [] },
   decisions: [],
   actionConsents: [],
   media: [],
@@ -549,10 +549,10 @@ export function MomoClientPortal({
                 <strong>{clientLabels[item]}</strong>
                 <span>
                   {item === "setup"
-                    ? "Review restaurant details"
+                    ? "Confirm restaurant details"
                     : item === "reports"
                       ? "Read approved updates"
-                      : "Review online presence records"}
+                      : "Review connected platforms"}
                 </span>
               </a>
             ))}
@@ -636,9 +636,9 @@ function Dashboard({
           <b>Open requests →</b>
         </a>
         <a href={clientRoutes.setup}>
-          <strong>Restaurant setup</strong>
-          <span>Review the business details Veroxa has on file.</span>
-          <b>Review setup →</b>
+          <strong>Restaurant profile</strong>
+          <span>Confirm business details, then review connected platforms.</span>
+          <b>Review details →</b>
         </a>
         <a href={clientRoutes.media}>
           <strong>Media library</strong>
@@ -661,11 +661,12 @@ function Dashboard({
           <b>Open reports →</b>
         </a>
         <a href={clientRoutes.services}>
-          <strong>Services</strong>
+          <strong>Connected platforms</strong>
           <span>
-            See public profile records and what information may be needed later.
+            Required only before publishing. Media work can start without a
+            connection.
           </span>
-          <b>Review records →</b>
+          <b>Review platforms →</b>
         </a>
       </section>
     </div>
@@ -1262,13 +1263,6 @@ function Setup({
     ownerSnapshotLoad.signature === truthSignature
       ? ownerSnapshotLoad.state
       : "loading";
-  const pendingFor = (subjectId: string) =>
-    snapshot.decisions.some(
-      (item) =>
-        item.subjectId === subjectId &&
-        ["pending", "in_review"].includes(item.status),
-    );
-
   useEffect(() => {
     let active = true;
     void loadMomoOwnerTruthSubjectSnapshots(restaurantId)
@@ -1307,6 +1301,11 @@ function Setup({
     snapshot.profile.truthFields.every((item) =>
       Boolean(ownerSnapshots[item.id] && (values[item.id] || "").trim()),
     );
+  const restaurantDetailsConfirmed =
+    snapshot.profile.truthFields.length > 0 &&
+    snapshot.profile.truthFields.every(
+      (item) => item.status === "owner_confirmed",
+    );
   const confirmCompleteProfile = async (): Promise<string> => {
     if (!completeProfile) throw new Error("owner_truth_confirmation_invalid");
     const result = await confirmAllMomoOwnerTruth({
@@ -1333,7 +1332,7 @@ function Setup({
   return (
     <div className="view">
       <Intro
-        eyebrow="RESTAURANT SETUP"
+        eyebrow="RESTAURANT PROFILE"
         title={`Confirm ${restaurantName} details`}
         description="Review every business detail, correct anything that is wrong, then confirm the complete restaurant profile directly."
       />
@@ -1460,65 +1459,44 @@ function Setup({
       <section className="momo-panel">
         <div className="momo-panel-heading">
           <div>
-            <p className="eyebrow">SETUP CHECKLIST</p>
-            <h2>Items for your review</h2>
+            <p className="eyebrow">CONNECTED PLATFORMS</p>
+            <h2>Platform access and profile status</h2>
           </div>
-          <span>{snapshot.profile.steps.length}</span>
+          <span>
+            {restaurantDetailsConfirmed ? snapshot.profile.presence.length : 0}
+          </span>
         </div>
-        {snapshot.profile.steps.map((step) => {
-          const pending = pendingFor(step.id);
-          return (
-            <article className="momo-mini" key={step.id}>
-              <span>
-                <strong>{step.title}</strong>
-                <small>{label(step.status)}</small>
-              </span>
-              <Status value={pending ? "pending" : step.status} />
-              <div className="momo-decision">
-                <button
-                  disabled={
-                    busy || pending || step.status !== "ready_for_review"
-                  }
-                  onClick={() =>
-                    void run(
-                      () =>
-                        submitMomoClientDecision({
-                          restaurantId,
-                          subjectType: "onboarding_step",
-                          subjectId: step.id,
-                          kind: "onboarding",
-                          decision: "confirm",
-                          proposedValue: { stepKey: step.stepKey },
-                        }),
-                      "This setup item was submitted as complete.",
-                    )
-                  }
-                >
-                  Confirm complete
-                </button>
-                <button
-                  disabled={busy || pending}
-                  onClick={() =>
-                    void run(
-                      () =>
-                        submitMomoClientDecision({
-                          restaurantId,
-                          subjectType: "onboarding_step",
-                          subjectId: step.id,
-                          kind: "onboarding",
-                          decision: "needs_help",
-                          notes: `Help requested for ${step.title}.`,
-                        }),
-                      "Veroxa was asked to help with this setup item.",
-                    )
-                  }
-                >
-                  Need help
-                </button>
-              </div>
-            </article>
-          );
-        })}
+        {!restaurantDetailsConfirmed ? (
+          <Empty
+            title="Confirm restaurant details first."
+            detail="Connected-platform records appear here after the complete restaurant profile is owner-confirmed."
+          />
+        ) : snapshot.profile.presence.length === 0 ? (
+          <Empty
+            title="No connected-platform record is ready."
+            detail="Veroxa will add Google, Instagram, Facebook, website, or ordering records here when they are available."
+          />
+        ) : (
+          <div className="momo-card-grid">
+            {snapshot.profile.presence.map((item) => (
+              <article className="momo-small-card" key={item.id}>
+                <div>
+                  <strong>{label(item.provider)}</strong>
+                  <Status value={item.accessStatus} />
+                </div>
+                <p>{item.publicUrl || "No public URL recorded"}</p>
+                <small>
+                  Profile truth: {label(item.truthStatus)} · Last checked: {when(item.lastCheckedAt)}
+                </small>
+              </article>
+            ))}
+          </div>
+        )}
+        {restaurantDetailsConfirmed && (
+          <a className="secondary-button" href={clientRoutes.services}>
+            Open connected platforms
+          </a>
+        )}
       </section>
     </div>
   );
@@ -1926,7 +1904,8 @@ function Media({
           only after its generated file is byte-verified. If a format needs
           special conversion, Veroxa routes that exception to Team Faraz without
           asking you to upload another copy. Nothing is scheduled, posted, or
-          connected from this screen.
+          connected from this screen. A connected platform is required only for
+          publishing, not for uploading or preparing this media.
         </p>
         <button
           className="primary-button"
@@ -2724,6 +2703,11 @@ function Services({
   const history = snapshot.actionConsents.filter(
     (item) => item.status !== "pending",
   );
+  const restaurantDetailsConfirmed =
+    snapshot.profile.truthFields.length > 0 &&
+    snapshot.profile.truthFields.every(
+      (item) => item.status === "owner_confirmed",
+    );
 
   const perform = async (action: () => Promise<void>, failure: string) => {
     if (busy) return;
@@ -2742,18 +2726,34 @@ function Services({
   return (
     <div className="view">
       <Intro
-        eyebrow="PUBLIC PROFILE RECORDS"
-        title="Online presence setup"
-        description="See public profile records and make a decision only when Veroxa presents an exact action."
+        eyebrow="CONNECTED PLATFORMS"
+        title="Platform access and decisions"
+        description="See connected-platform records and make a decision only when Veroxa presents an exact action."
       />
       <section className="momo-boundary">
-        <strong>No account access is needed yet</strong>
+        <strong>Connected platforms are a publishing requirement only</strong>
         <span>
-          Veroxa will explain the exact access request before any connection is
-          made.
+          Media upload and private preparation do not wait for an account
+          connection. Veroxa will explain any exact access request before a
+          connection is made.
         </span>
         <em>Waiting</em>
       </section>
+      {!restaurantDetailsConfirmed ? (
+        <section className="momo-panel">
+          <Empty
+            title="Confirm restaurant details first."
+            detail="Connected-platform records and access decisions become available after the complete restaurant profile is owner-confirmed."
+          />
+          <button
+            className="secondary-button"
+            onClick={() => navigate("setup")}
+          >
+            Open restaurant profile
+          </button>
+        </section>
+      ) : (
+        <>
       {feedback && (
         <p className="notice" role="status">
           {feedback}
@@ -2902,8 +2902,8 @@ function Services({
       <section className="momo-panel">
         <div className="momo-panel-heading">
           <div>
-            <p className="eyebrow">PROFILE RECORDS</p>
-            <h2>Known public locations</h2>
+            <p className="eyebrow">CONNECTED PLATFORMS</p>
+            <h2>Known platform records</h2>
           </div>
           <span>{snapshot.profile.presence.length}</span>
         </div>
@@ -2917,10 +2917,11 @@ function Services({
             {snapshot.profile.presence.map((item) => (
               <article className="momo-small-card" key={item.id}>
                 <div>
-                  <strong>{label(item.channel)}</strong>
-                  <Status value="on_file" />
+                  <strong>{label(item.provider)}</strong>
+                  <Status value={item.accessStatus} />
                 </div>
                 <p>{item.publicUrl || "No public URL recorded"}</p>
+                <small>Profile truth: {label(item.truthStatus)}</small>
               </article>
             ))}
           </div>
@@ -2932,6 +2933,8 @@ function Services({
           Ask a question about access
         </button>
       </section>
+        </>
+      )}
     </div>
   );
 }

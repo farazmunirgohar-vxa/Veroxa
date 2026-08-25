@@ -54,6 +54,10 @@ import {
   assertMomoRealOwnerAuthorityCandidate,
   isMomoRealOwnerAuthorityCandidate,
 } from "./momo-real-owner-authority-candidate";
+import {
+  assertRetiredRestaurantSetupChecklistCandidate,
+  isRetiredRestaurantSetupChecklistCandidate,
+} from "./retired-restaurant-setup-checklist-candidate";
 
 const failures: string[] = [];
 const must = (condition: boolean, message: string): void => {
@@ -65,6 +69,22 @@ must(
   !/^(<<<<<<<|=======|>>>>>>>)/mu.test(raw),
   "Manifest contains merge markers.",
 );
+
+if (isRetiredRestaurantSetupChecklistCandidate()) {
+  try {
+    assertRetiredRestaurantSetupChecklistCandidate();
+  } catch (error) {
+    failures.push(error instanceof Error ? error.message : String(error));
+  }
+  if (failures.length > 0) {
+    for (const failure of failures) console.error("FAIL:", failure);
+    process.exit(1);
+  }
+  console.log(
+    "PASS: Restaurant setup-checklist retirement is exactly rooted at current main; historical deployment evidence is unchanged and no premature production claim is made.",
+  );
+  process.exit(0);
+}
 
 if (isMomoRealOwnerAuthorityCandidate()) {
   try {

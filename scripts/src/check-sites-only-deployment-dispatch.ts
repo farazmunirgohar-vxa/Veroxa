@@ -51,7 +51,16 @@ import {
   assertMomoRealOwnerAuthorityCandidate,
   isMomoRealOwnerAuthorityCandidate,
 } from "./momo-real-owner-authority-candidate";
-if (isMomoRealOwnerAuthorityCandidate()) {
+import {
+  assertRetiredRestaurantSetupChecklistCandidate,
+  isRetiredRestaurantSetupChecklistCandidate,
+} from "./retired-restaurant-setup-checklist-candidate";
+if (isRetiredRestaurantSetupChecklistCandidate()) {
+  assertRetiredRestaurantSetupChecklistCandidate();
+  console.log(
+    "PASS: Restaurant setup-checklist retirement binds the changed Sites source, changes no Edge source, and makes no premature Sites publication claim.",
+  );
+} else if (isMomoRealOwnerAuthorityCandidate()) {
   assertMomoRealOwnerAuthorityCandidate();
   console.log(
     "PASS: Momo owner-authority correction changes no Sites application or Edge source and makes no Sites deployment claim.",

@@ -225,7 +225,7 @@ test("renders public routes and protects portal routes", async () => {
 
   for (const path of [
     "/client/dashboard",
-    "/client/onboarding",
+    "/client/restaurant",
     "/client/media",
     "/client/content",
     "/client/reports",
@@ -468,7 +468,7 @@ test("Momo operating center uses live tenant data and exact production contracts
   assert.doesNotMatch(page, /const mediaItems|const setupSteps|Momo close-up photo|Setup progress saved for this session/, "Protected fixture content must be removed");
 
   for (const table of [
-    "veroxa_restaurant_truth_fields", "veroxa_restaurant_contacts", "veroxa_onboarding_steps",
+    "veroxa_restaurant_truth_fields", "veroxa_restaurant_contacts",
     "veroxa_presence_profiles", "veroxa_readiness_dimensions", "veroxa_media_assets",
     "veroxa_media_rights", "veroxa_media_reviews", "veroxa_ai_jobs",
     "veroxa_content_strategies", "veroxa_content_items", "veroxa_content_variants",
@@ -499,10 +499,11 @@ test("Momo operating center uses live tenant data and exact production contracts
   assert.match(clientData, /p_usage_scope:\s*usageScope/, "Media registration RPC must receive only the validated token array");
   assert.match(center, /"instagram",\s*"facebook",\s*"google_business"/, "Media rights UI must start from the three supported ready-package providers");
   assert.doesNotMatch(center, /"instagram",\s*"facebook",\s*"google_business",\s*"website"/, "Website rights must not appear in the upload-to-ready release");
-  assert.match(center, /className="momo-setup-details"/, "Setup Details must use the phone-first information hierarchy");
-  assert.match(center, /className="momo-setup-disclosure"/, "Setup Details sections must be progressively disclosed");
-  assert.match(center, /currentTruthFields = data\.truth\.filter\(\(item\) => item\.is_current\)/, "Setup Details must keep historical truth outside the current view");
-  assert.match(center, /className="momo-setup-item"/, "Setup Details must expose setup and presence items one at a time");
+  assert.match(center, /className="momo-setup-details"/, "Connected platforms must use the phone-first information hierarchy");
+  assert.match(center, /className="momo-setup-disclosure"/, "Restaurant and platform sections must be progressively disclosed");
+  assert.match(center, /currentTruthFields = data\.truth\.filter\(\(item\) => item\.is_current\)/, "Restaurant details must keep historical truth outside the current view");
+  assert.match(center, /Connected platforms/, "Team must have a direct connected-platform section");
+  assert.doesNotMatch(center, /Required setup|Save step review|OnboardingStep/, "Team must not render or mutate the retired checklist");
   assert.match(data, /\.rpc\("veroxa_prepare_momo_ai_job_v1"/, "AI preparation must use the server-validated contract");
   assert.doesNotMatch(data, /from\("veroxa_ai_jobs"\)[\s\S]{0,200}\.insert\(/, "Team code must not insert forgeable AI fixtures directly");
   assert.match(migration, /'\["live_provider_not_connected","human_review_required"\]'::jsonb/, "AI safety flags must be an exact JSON array");
@@ -550,7 +551,7 @@ test("Momo operating center uses live tenant data and exact production contracts
   assert.match(data, /\.rpc\("veroxa_queue_momo_publication_v1"/, "Publication queueing must copy the approved database schedule transactionally");
   assert.match(data, /\.rpc\("veroxa_create_truth_revisions_v1"/, "Multi-field Team truth saves must be atomic");
   assert.match(data, /\.rpc\("veroxa_revoke_momo_media_rights_v1"/, "Owners must be able to revoke future media use immediately");
-  assert.match(data, /\.rpc\("veroxa_update_momo_onboarding_step_v1"/, "Team onboarding state must use the evidence-validating RPC");
+  assert.doesNotMatch(data, /veroxa_update_momo_onboarding_step_v1|table:\s*"veroxa_onboarding_steps"/, "The active Team data contract must not read or write the retired checklist");
   assert.match(data, /\.rpc\("veroxa_update_momo_presence_v1"/, "Team presence state must use the confirmation-aware RPC");
   assert.match(data, /table:\s*"veroxa_content_input_ledger"/, "Team content reads must include immutable input provenance");
   assert.match(data, /table:\s*"veroxa_activation_decisions"/, "Team readiness reads must include immutable activation decisions");
@@ -592,7 +593,7 @@ test("Momo operating center uses live tenant data and exact production contracts
   assert.match(center, /Confirm as shown/, "Owners must be able to confirm an unchanged Team prefill");
   assert.match(center, /Run no-credential preflight/, "Team must be able to prove Meta and Google fail closed without credentials");
   assert.match(center, /Recheck readiness/, "Team must be able to persist a final No-Go rehearsal without activation");
-  assert.match(center, /Save step review/, "Team must be able to record onboarding evidence through the narrow contract");
+  assert.match(center, /Connected platforms/, "Team must move directly from restaurant truth to connected platforms");
   assert.match(center, /Save presence review/, "Team must be able to record presence evidence through the narrow contract");
   assert.match(center, /accessAuthorized/, "Presence connection must require an explicit owner access-authorization decision");
   assert.match(center, /This does not connect or publish anything now/, "Owner access authorization must preserve the no-execution boundary");

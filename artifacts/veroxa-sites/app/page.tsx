@@ -92,11 +92,11 @@ function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
 const clientNav: { id: View; label: string; icon: IconName; path: string }[] = [
   { id: "home", label: "Overview", icon: "home", path: "/client/dashboard" },
   { id: "requests", label: "Requests", icon: "message", path: "/client/requests" },
-  { id: "onboarding", label: "Setup", icon: "spark", path: "/client/onboarding" },
+  { id: "onboarding", label: "Restaurant", icon: "spark", path: "/client/restaurant" },
   { id: "media", label: "Media", icon: "image", path: "/client/media" },
   { id: "content", label: "Content", icon: "calendar", path: "/client/content" },
   { id: "reports", label: "Reports", icon: "chart", path: "/client/reports" },
-  { id: "services", label: "Services", icon: "grid", path: "/client/services" },
+  { id: "services", label: "Platforms", icon: "grid", path: "/client/services" },
 ];
 
 const momoPrimaryNav: { id: View; label: string; icon: IconName; path: string }[] = [
@@ -131,7 +131,7 @@ const routeToView: Record<string, View> = {
   "/account/security": "security",
   "/client/dashboard": "home",
   "/client/requests": "requests",
-  "/client/onboarding": "onboarding",
+  "/client/restaurant": "onboarding",
   "/client/media": "media",
   "/client/content": "content",
   "/client/reports": "reports",

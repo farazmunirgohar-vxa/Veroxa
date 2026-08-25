@@ -1,5 +1,32 @@
 # Current Milestone — Outcome-Only Team Ready Review
 
+<!-- MOMO_SETUP_CHECKLIST_RETIREMENT_20260825_BEGIN -->
+## Current restaurant workflow simplification
+
+The obsolete 11-item setup checklist is being retired from the restaurant
+workspace, Team workspace, and active Veroxa OS contract. Its rows and attached
+decisions move to private, hash-verifiable audit storage; the public table,
+grant/access path, writer, active confirmation records, readiness dependency,
+and both user interfaces are removed. An empty permissionless compatibility
+tombstone remains only so unrelated legacy function bodies stay stable; it
+rejects every write and is not an active API surface.
+
+The resulting flow is: the verified real owner confirms the complete current
+restaurant profile, then connected-platform access and status become
+available. Momo's owner has already confirmed all 18 current restaurant details
+in production. Connected platforms are a publishing requirement only and do
+not gate media upload, private processing, repair/conversion, content
+preparation, or Team media work.
+
+The candidate is rooted at current main
+`2d355066c31797a84fa5861d2a71c28324978810` over the observed Sites v75 and
+healthy 69-migration production baseline. It adds mirrored forward migration
+`20260825225456_retire_restaurant_setup_checklist_v1.sql` and changes no Edge
+source. Copilot remains excluded under the active quota instruction; exact-head
+hosted gates, independent review, exact-tree merge, database-first deployment,
+Sites publication, and live readback remain required before this is live.
+<!-- MOMO_SETUP_CHECKLIST_RETIREMENT_20260825_END -->
+
 <!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_BEGIN -->
 ## Current Client upload incident and repair
 

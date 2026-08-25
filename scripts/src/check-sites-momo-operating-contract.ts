@@ -267,7 +267,7 @@ for (const marker of [
   'decision: "needs_help"',
   'decision: "reject"',
   "Run no-credential preflight",
-  "Save step review",
+  "Connected platforms",
   "Save presence review",
   "accessAuthorized",
   "This does not connect or publish anything now",
@@ -317,7 +317,6 @@ for (const marker of [
   'rpc("veroxa_create_manual_variant_v1"',
   'rpc("veroxa_revise_momo_report_draft_v1"',
   'rpc("veroxa_transition_momo_alert_v1"',
-  'rpc("veroxa_update_momo_onboarding_step_v1"',
   'rpc("veroxa_update_momo_presence_v1"',
   'rpc("veroxa_prepare_momo_ai_job_v1"',
   'table: "veroxa_content_input_ledger"',
@@ -334,6 +333,37 @@ for (const marker of [
     `Sites data adapter missing a required write contract: ${marker}`,
   );
 }
+
+for (const [source, marker, message] of [
+  [data, 'table: "veroxa_onboarding_steps"', "Team data still loads the retired checklist table"],
+  [data, 'rpc("veroxa_update_momo_onboarding_step_v1"', "Team data still exposes the retired checklist writer"],
+  [ui, "Required setup", "Team UI still renders the retired checklist section"],
+  [ui, "Save step review", "Team UI still renders the retired checklist mutation"],
+  [clientUi, "Items for your review", "Restaurant UI still renders the retired checklist section"],
+  [clientData, "steps: records(", "Client snapshot parser still accepts checklist rows"],
+] as const) {
+  must(!contains(source, marker), message);
+}
+must(
+  clientData.includes("const profile = root.profile"),
+  "Client snapshot must use the post-confirmation profile contract",
+);
+must(
+  clientUi.includes("Confirm restaurant details first.") &&
+    clientUi.includes("Platform access and profile status"),
+  "Restaurant details must lead directly to connected platforms",
+);
+must(
+  ui.includes("must confirm restaurant details first.") &&
+    ui.includes("Connected platforms"),
+  "Team connected-platform views must remain gated by complete owner-confirmed restaurant details",
+);
+must(
+  clientUi.includes("A connected platform is required only for") &&
+    clientUi.includes("not for uploading or preparing this media") &&
+    ui.includes("Missing connections never block media intake or private preparation"),
+  "Connected platforms must be represented as a publishing-only gate, never a media-work prerequisite",
+);
 
 for (const marker of [
   "usageScope: string[]",

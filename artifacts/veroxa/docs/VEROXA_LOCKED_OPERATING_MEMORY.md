@@ -19,6 +19,38 @@
   restaurant membership, and verified evidence—not an email denylist.
 <!-- MOMO_REAL_OWNER_AUTHORITY_CORRECTION_20260825_END -->
 
+<!-- MOMO_SETUP_CHECKLIST_RETIREMENT_20260825_BEGIN -->
+## 2026-08-25 — retire the restaurant setup checklist everywhere
+
+- Remove the 11-item setup checklist and its completion controls from the
+  restaurant account, Team account, and active Veroxa OS contract. Team cannot
+  verify it, the restaurant cannot complete it, and no active API may read or
+  write it.
+- The active restaurant flow is exactly: confirm the complete current
+  restaurant profile, then review connected-platform access and status.
+  Momo's verified real-owner account successfully confirmed all 18 current
+  restaurant details in production on 2026-08-25.
+- Connected platforms are required only before publishing. Missing Google,
+  Meta, website, or ordering connections must never block media upload,
+  private inspection, technical repair/conversion, SEO/content preparation, or
+  Team media work.
+- Preserve the retired checklist rows and attached decisions only as
+  hash-verifiable private audit history. They are not active readiness,
+  restaurant, Team, request, or confirmation records and cannot be recreated.
+- Production baseline at candidate start is GitHub main
+  `2d355066c31797a84fa5861d2a71c28324978810`, Sites v75, and healthy Supabase
+  Pro with 69 applied migrations. The forward candidate is migration 70,
+  `20260825225456_retire_restaurant_setup_checklist_v1.sql`; no Edge change is
+  included.
+- Copilot remains quota-limited and must not be requested until Faraz says the
+  quota is refurbished. Use the independent exact-head review route. Until the
+  exact candidate passes local and hosted gates, independent review, merge,
+  ordered database/Sites deployment, and live readback, this is source-only and
+  no production retirement is claimed.
+- This retirement does not connect a provider, publish, schedule, post,
+  message, contact a customer, or permit any external write.
+<!-- MOMO_SETUP_CHECKLIST_RETIREMENT_20260825_END -->
+
 <!-- COPILOT_QUOTA_ALTERNATE_REVIEW_20260825_BEGIN -->
 ## 2026-08-25 — temporary independent PR review while Copilot is quota-limited
 

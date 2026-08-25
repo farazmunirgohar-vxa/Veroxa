@@ -2,6 +2,38 @@
 
 # Veroxa Current Build Status
 
+<!-- MOMO_SETUP_CHECKLIST_RETIREMENT_20260825_BEGIN -->
+## 2026-08-25 — restaurant setup checklist retirement
+
+- **Scope:** remove the entire 11-step checklist and every completion action
+  from Restaurant, Team, and the active Veroxa OS API/readiness model.
+- **Active flow:** complete owner confirmation of all current restaurant facts
+  leads directly to connected-platform status. Momo has already confirmed all
+  18 current facts with its verified real-owner account.
+- **Media boundary:** platform connection is required only for publishing. It
+  does not block upload, private media verification, repair/conversion,
+  preparation, or Team work.
+- **Database:** migration
+  `20260825225456_retire_restaurant_setup_checklist_v1.sql` privately archives
+  and hashes the old rows/decisions, removes all public grants and the active
+  writer, locks the empty compatibility tombstone against every write, removes
+  the readiness dependency, and exposes a profile → connected-platform
+  snapshot contract. Root/Sites bytes are exact.
+- **Application:** Restaurant and Team checklist sections are gone; legacy
+  `/client/onboarding` redirects to `/client/restaurant`; connected-platform
+  views are profile-confirmation gated while Media remains independently
+  available.
+- **Verification so far:** TypeScript, lint, production build/artifact
+  validation, focused rendered tests (30/30), source-mirror checks, and the Momo
+  operating contract pass. Full database and hosted exact-head gates remain
+  pending.
+- **Release state:** source-only candidate over main
+  `2d355066c31797a84fa5861d2a71c28324978810`, Sites v75, and healthy Supabase
+  Pro migration 69. Copilot is not used while quota-limited. Independent review,
+  all four hosted workflows, merge, migration 70 apply/readback, Sites
+  publication, and domain verification are still required.
+<!-- MOMO_SETUP_CHECKLIST_RETIREMENT_20260825_END -->
+
 <!-- MOMO_CLIENT_UPLOAD_AUTHORITY_REPAIR_20260825_BEGIN -->
 ## 2026-08-25 — Client upload authority-message repair
 

@@ -3,7 +3,7 @@ import test from "node:test";
 import { buildMomoTeamSummary } from "../app/momo-team-summary.ts";
 
 const emptyMomoWorkspaceData = () => ({
-  truth: [], contacts: [], onboarding: [], presence: [], confirmations: [],
+  truth: [], contacts: [], presence: [], confirmations: [],
   readiness: [], readinessGate: null, media: [], mediaRights: [], mediaReviews: [],
   mediaTags: [], mediaAssetTags: [], mediaUsage: [], mediaIntake: [], mediaIdentityLinksV2: [], aiJobs: [],
   contentAiRuns: [], readyPackages: [], readyPackageVariants: [], readyPackageStatuses: [],
