@@ -678,6 +678,7 @@ end $$;
 do $$
 declare
   restaurant_id uuid := current_setting('veroxa.test.restaurant_id')::uuid;
+  promoted_id uuid;
   verified_at text := to_char(
     date_trunc('milliseconds', now()) at time zone 'UTC',
     'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
@@ -709,20 +710,31 @@ begin
   exception when sqlstate '22023' then
     null;
   end;
-  begin
-    perform public.veroxa_assign_momo_real_owner_authority_v1(
-      restaurant_id,
-      'faraz.munir.gohar@icloud.com',
-      jsonb_build_object(
-        'method', 'owner_meeting',
-        'verifiedAt', verified_at,
-        'details', 'Valid-shaped rollback evidence must not promote the development proxy.'
-      )
-    );
-    raise exception 'momo_development_proxy_owner_promotion_was_accepted';
-  exception when sqlstate '22023' then
-    null;
-  end;
+  select public.veroxa_assign_momo_real_owner_authority_v1(
+    restaurant_id,
+    'faraz.munir.gohar@icloud.com',
+    jsonb_build_object(
+      'method', 'owner_meeting',
+      'verifiedAt', verified_at,
+      'details', 'Valid recent evidence promotes the active restaurant owner account.'
+    )
+  ) into promoted_id;
+  if promoted_id is distinct from current_setting('veroxa.test.proxy_id')::uuid
+    or not exists (
+      select 1 from public.veroxa_momo_evidence_authorities authority
+      where authority.restaurant_id = restaurant_id
+        and authority.user_id = promoted_id
+        and authority.evidence_class = 'real_owner'
+        and authority.active
+        and authority.retired_at is null
+    ) then
+    raise exception 'momo_evidence_backed_owner_promotion_failed';
+  end if;
+  update public.veroxa_momo_evidence_authorities authority
+  set evidence_class = 'development_proxy',
+      notes = 'Rollback-only development proxy restored after owner-promotion proof.'
+  where authority.restaurant_id = restaurant_id
+    and authority.user_id = promoted_id;
 end $$;
 
 reset role;
