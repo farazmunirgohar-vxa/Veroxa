@@ -30,6 +30,7 @@ export interface ReleaseContract {
     issueNumber: number;
     url: string;
     eventMarker: "veroxa-release-transition:v1";
+    issueBodySha256: string;
     genesisCommentId: number;
     genesisEventSha256: string;
     durablePrefixAnchor: {
@@ -37,6 +38,19 @@ export interface ReleaseContract {
       finalCommentId: number;
       finalEventSha256: string;
       checkpointContinuityStartedAt: string;
+    };
+    durableCheckpointHighWater: {
+      runId: number;
+      runAttempt: number;
+      checkRunId: number;
+      artifactId: number;
+      artifactName: string;
+      artifactDigest: string;
+      headSha: string;
+      contractSha256: string;
+      eventCount: number;
+      finalCommentId: number;
+      finalEventSha256: string;
     };
   };
   outcome: string;
@@ -188,9 +202,11 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
       "issueNumber",
       "url",
       "eventMarker",
+      "issueBodySha256",
       "genesisCommentId",
       "genesisEventSha256",
       "durablePrefixAnchor",
+      "durableCheckpointHighWater",
     ],
     "release.mutableStateAuthority",
     failures,
@@ -235,12 +251,97 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
     );
   }
   if (
+    typeof authority.issueBodySha256 !== "string" ||
+    !/^[a-f0-9]{64}$/.test(authority.issueBodySha256)
+  ) {
+    failures.push(
+      "release.mutableStateAuthority.issueBodySha256 must be a lowercase SHA-256 digest.",
+    );
+  }
+  if (
     typeof authority.genesisCommentId !== "number" ||
     !Number.isInteger(authority.genesisCommentId) ||
     authority.genesisCommentId < 1
   ) {
     failures.push(
       "release.mutableStateAuthority.genesisCommentId must be positive.",
+    );
+  }
+
+  const checkpointHighWater = objectAt(
+    authority.durableCheckpointHighWater,
+    "release.mutableStateAuthority.durableCheckpointHighWater",
+    failures,
+  );
+  expectExactKeys(
+    checkpointHighWater,
+    [
+      "runId",
+      "runAttempt",
+      "checkRunId",
+      "artifactId",
+      "artifactName",
+      "artifactDigest",
+      "headSha",
+      "contractSha256",
+      "eventCount",
+      "finalCommentId",
+      "finalEventSha256",
+    ],
+    "release.mutableStateAuthority.durableCheckpointHighWater",
+    failures,
+  );
+  for (const key of [
+    "runId",
+    "runAttempt",
+    "checkRunId",
+    "artifactId",
+    "eventCount",
+    "finalCommentId",
+  ] as const) {
+    if (
+      typeof checkpointHighWater[key] !== "number" ||
+      !Number.isInteger(checkpointHighWater[key]) ||
+      checkpointHighWater[key] < 1
+    ) {
+      failures.push(
+        `release.mutableStateAuthority.durableCheckpointHighWater.${key} must be positive.`,
+      );
+    }
+  }
+  if (
+    typeof checkpointHighWater.headSha !== "string" ||
+    !/^[a-f0-9]{40}$/.test(checkpointHighWater.headSha)
+  ) {
+    failures.push(
+      "release.mutableStateAuthority.durableCheckpointHighWater.headSha must be a lowercase commit.",
+    );
+  }
+  for (const key of ["contractSha256", "finalEventSha256"] as const) {
+    if (
+      typeof checkpointHighWater[key] !== "string" ||
+      !/^[a-f0-9]{64}$/.test(checkpointHighWater[key])
+    ) {
+      failures.push(
+        `release.mutableStateAuthority.durableCheckpointHighWater.${key} must be a lowercase SHA-256 digest.`,
+      );
+    }
+  }
+  if (
+    typeof checkpointHighWater.artifactDigest !== "string" ||
+    !/^sha256:[a-f0-9]{64}$/.test(checkpointHighWater.artifactDigest)
+  ) {
+    failures.push(
+      "release.mutableStateAuthority.durableCheckpointHighWater.artifactDigest must be a GitHub SHA-256 digest.",
+    );
+  }
+  const expectedCheckpointArtifactName =
+    `veroxa-release-checkpoint-v1-${releaseId}-` +
+    `${String(checkpointHighWater.headSha)}-${String(checkpointHighWater.runId)}-` +
+    `${String(checkpointHighWater.runAttempt)}`;
+  if (checkpointHighWater.artifactName !== expectedCheckpointArtifactName) {
+    failures.push(
+      "release durable checkpoint artifact name does not match its release, head, run, and attempt.",
     );
   }
   if (
@@ -315,6 +416,15 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
   ) {
     failures.push(
       "a one-event durable prefix anchor must equal the pinned genesis event.",
+    );
+  }
+  if (
+    typeof prefixAnchor.eventCount === "number" &&
+    typeof checkpointHighWater.eventCount === "number" &&
+    checkpointHighWater.eventCount > prefixAnchor.eventCount
+  ) {
+    failures.push(
+      "release durable checkpoint high-water cannot exceed the pinned ledger prefix.",
     );
   }
 

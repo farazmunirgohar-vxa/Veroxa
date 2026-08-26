@@ -33,16 +33,24 @@ comments. Never copy those mutable fields into this body or `CURRENT_STATE`.
    canonical `previousEventSha256` (SHA-256 of recursively key-sorted compact
    JSON encoded as UTF-8).
 3. Never edit an event comment. Corrections and failures are new events.
-4. Pin the first comment's `genesisCommentId` and `genesisEventSha256`, plus
-   the reviewed immutable `durablePrefixAnchor`, in the release contract.
+4. Pin the first comment's `genesisCommentId` and `genesisEventSha256`, the
+   exact issue-body SHA-256, the reviewed immutable `durablePrefixAnchor`, and
+   the last accepted `durableCheckpointHighWater` run/check/artifact identity
+   and digest in the release contract.
 5. Lock the issue before CI. Non-owner marker comments are ignored, never
    interpreted as ledger events.
 6. CI proves the contract anchor and latest successful canonical CI checkpoint
    are prefixes of the live chain, then uploads a new gate-bound checkpoint
-   only after all tests and a final live reread. A ready PR must be
-   `reviewed`/`WORKING`; immediately before merge, compare the successful
-   checkpoint tail and lock state with the live issue.
-7. Advance only:
+   only after all tests, exact live head/base reread, clean checkout, and strict
+   envelope self-validation. A ready PR must be `reviewed`/`WORKING`. Manual CI
+   dispatch is main-only. Re-runs extend successful earlier attempts; a missing
+   recorded run/check/artifact fails closed.
+7. After the trusted controller reaches `main`, add every event and perform
+   every merge through `.github/workflows/release-controller.yml`. Direct
+   issue-event writes and merges are prohibited. The controller revalidates the
+   exact live head/base, mergeability, issue lock/body, tail, checkpoint,
+   hosted checks, and review threads immediately before exact-SHA merge.
+8. Advance only:
    `planned -> built -> reviewed -> merged -> database_applied -> site_deployed -> live_verified -> closed`.
    A material defect after review is recorded as `reviewed`/`BLOCKED`, then a
    replacement candidate resets `reviewed -> built` and requires fresh checks
@@ -50,7 +58,7 @@ comments. Never copy those mutable fields into this body or `CURRENT_STATE`.
    same-gate blocker, its exact recovery, or the controlled reviewed-to-built
    reset. A failed closeout is `live_verified`/`BLOCKED`; recovery requires
    fresh live and role/lock readback. `closed` is terminal.
-8. Use only `WORKING`, `BLOCKED`, `LIVE_VERIFIED`, or `CLOSED`.
+9. Use only `WORKING`, `BLOCKED`, `LIVE_VERIFIED`, or `CLOSED`.
 
 ```text
 <!-- veroxa-release-transition:v1

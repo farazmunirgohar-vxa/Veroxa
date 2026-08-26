@@ -1,0 +1,55 @@
+name: Release Controller
+
+on:
+  workflow_dispatch:
+    inputs:
+      request_base64:
+        description: Canonical base64-encoded trusted release request
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  checks: read
+  contents: write
+  issues: write
+  pull-requests: read
+
+concurrency:
+  group: veroxa-release-controller-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  control:
+    if: >-
+      github.actor == github.repository_owner &&
+      github.ref == 'refs/heads/main'
+    name: Trusted release control
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout trusted main controller
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: main
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Enable pnpm with Corepack
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.12.1 --activate
+          pnpm --version
+
+      - name: Install trusted controller dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Execute one serialized trusted release operation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VEROXA_CONTROLLER_REQUEST_BASE64: ${{ inputs.request_base64 }}
+        run: pnpm --filter @workspace/scripts run run-trusted-release-controller

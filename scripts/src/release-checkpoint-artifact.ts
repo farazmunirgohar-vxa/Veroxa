@@ -24,6 +24,7 @@ export interface ReleaseCheckpointEnvelope {
   git: {
     releaseCandidateHead: string;
     candidateHead: string;
+    baseCommit: string | null;
     checkoutCommit: string;
     eventName: string;
     integrationParentsVerified: boolean;
@@ -175,6 +176,10 @@ export function parseReleaseCheckpointEnvelope(
       value.git.candidateHead,
       "checkpoint.git.candidateHead",
     ),
+    baseCommit:
+      value.git.baseCommit === null
+        ? null
+        : stringAt(value.git.baseCommit, "checkpoint.git.baseCommit"),
     checkoutCommit: stringAt(
       value.git.checkoutCommit,
       "checkpoint.git.checkoutCommit",
@@ -256,7 +261,10 @@ export function parseReleaseCheckpointEnvelope(
   if (
     admission.eventName === "pull_request" &&
     (!git.integrationParentsVerified ||
-      git.checkoutCommit === git.candidateHead)
+      git.checkoutCommit === git.candidateHead ||
+      git.baseCommit === null ||
+      (admission.schemaVersion === 2 &&
+        admission.baseCommit !== git.baseCommit))
   ) {
     throw new Error(
       "pull-request checkpoint must bind a verified synthetic integration checkout.",

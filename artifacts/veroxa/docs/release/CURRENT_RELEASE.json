@@ -9,13 +9,27 @@
     "issueNumber": 222,
     "url": "https://github.com/farazmunirgohar-vxa/Veroxa/issues/222",
     "eventMarker": "veroxa-release-transition:v1",
+    "issueBodySha256": "b3ac94a50c8e9d251aad62f05beabf96449e96aab4301a432aaab5dea6281ae5",
     "genesisCommentId": 5419765883,
     "genesisEventSha256": "e315a47e06d322663112825898f6579901aa0643c0edf0a3a7257d53fdce736a",
     "durablePrefixAnchor": {
-      "eventCount": 9,
-      "finalCommentId": 5420089561,
-      "finalEventSha256": "9e8551fd545fff9741689dcec5e739b9a9b921f16e5842b052d6157164094b8d",
+      "eventCount": 11,
+      "finalCommentId": 5420433527,
+      "finalEventSha256": "8e7266a92ebac16d00d011b1d963bad317ad8fb8db0c8ec5dee23352c71ff141",
       "checkpointContinuityStartedAt": "2026-08-26T03:18:14Z"
+    },
+    "durableCheckpointHighWater": {
+      "runId": 32927726199,
+      "runAttempt": 1,
+      "checkRunId": 98053854675,
+      "artifactId": 9592119196,
+      "artifactName": "veroxa-release-checkpoint-v1-release-controller-v1-20260826-b0b32cf1e3ae469eef734f3f585c6237787ebfcc-32927726199-1",
+      "artifactDigest": "sha256:92fcfcc7eb25c8bf02fed81e76128dbbfabcca0b181204654fe0995d61d0bb3e",
+      "headSha": "b0b32cf1e3ae469eef734f3f585c6237787ebfcc",
+      "contractSha256": "7a5fbda2aa049034d0feff356ff4bdbdf572bbc0ccd540f1d10b46fbc6f820e8",
+      "eventCount": 10,
+      "finalCommentId": 5420294184,
+      "finalEventSha256": "a511b499f92effd1606ca9e12157ccc7db532c0c80a2d7e7a8f4addb51221084"
     }
   },
   "outcome": "Make each Veroxa production task advance through one durable, evidence-backed release ledger without refresh-driven reconstruction.",
@@ -33,6 +47,7 @@
     "One immutable release contract points to one mutable GitHub issue ledger.",
     "Gate transitions are ordered, BLOCKED is sticky until typed recovery, and each completed gate has evidence.",
     "Every successful canonical CI checkpoint extends the pinned durable ledger prefix and is revalidated before replacement.",
+    "A main-sourced owner-only serialized controller revalidates the exact live head, base, issue, ledger, checkpoint, checks, and review threads before merge.",
     "CI, Sites Verify, Supabase Verify, and Veroxa Verify pass on the unchanged candidate head.",
     "An independent exact-head reviewer reports no remaining critical, high, or actionable issue.",
     "GitHub main, production Supabase, and the live Sites source are reconciled before closeout.",

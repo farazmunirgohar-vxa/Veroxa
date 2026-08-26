@@ -3,9 +3,11 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
+  assertCleanAttestationCheckout,
   resolveAttestationGitIdentity,
   type AttestationGitReader,
 } from "./release-attestation-core";
+import { parseReleaseCheckpointEnvelope } from "./release-checkpoint-artifact";
 import { parseReleaseCheckpointAdmission } from "./release-checkpoint";
 import { parseReleaseContract } from "./release-controller";
 import { parseReleaseLedgerTailCommitment } from "./release-ledger";
@@ -116,7 +118,9 @@ if (
     contract.connectedSystems.github.pullRequestNumber ||
   admission.releaseCandidateHead !== ledgerTail.candidateHead ||
   admission.eventName !== git.eventName ||
-  admission.workflowHead !== git.candidateHead
+  admission.workflowHead !== git.candidateHead ||
+  admission.schemaVersion !== 2 ||
+  admission.baseCommit !== git.baseCommit
 ) {
   throw new Error(
     "Release checkpoint admission does not match the contract, ledger, event, or checked-out Git identity.",
@@ -163,6 +167,7 @@ if (rootMigrationTree !== sitesMigrationTree) {
 }
 
 const status = runGit(["status", "--porcelain"]);
+assertCleanAttestationCheckout(status);
 const attestation = {
   schemaVersion: 3,
   recordKind: "veroxa_release_checkpoint",
@@ -187,7 +192,7 @@ const attestation = {
     headRef: git.headRef,
     baseRef: git.baseRef,
     eventName: git.eventName,
-    cleanCheckout: status.length === 0,
+    cleanCheckout: true,
   },
   admission,
   sources: {
@@ -228,6 +233,7 @@ const attestation = {
   externalActionLocks: contract.externalActionLocks,
 };
 
+parseReleaseCheckpointEnvelope(attestation);
 const serialized = `${JSON.stringify(attestation, null, 2)}\n`;
 const output = process.env.VEROXA_ATTESTATION_OUTPUT;
 if (output) {

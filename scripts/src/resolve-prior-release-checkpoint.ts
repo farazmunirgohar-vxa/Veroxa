@@ -6,6 +6,15 @@ import {
   durableCheckpointArtifactPrefix,
   parseReleaseCheckpointEnvelope,
 } from "./release-checkpoint-artifact";
+import {
+  assertPinnedCheckRun,
+  assertPinnedWorkflowRun,
+  loadEarlierSuccessfulAttempts,
+  normalizeSuccessfulWorkflowRun,
+  orderUniqueCheckpointRuns,
+  validateCheckpointArtifactMetadata,
+  type CanonicalWorkflowRun,
+} from "./release-checkpoint-continuity";
 import { parseReleaseContract } from "./release-controller";
 import { stableJson } from "./release-ledger";
 
@@ -24,6 +33,10 @@ if (!token) throw new Error("GH_TOKEN is required for checkpoint continuity.");
 const currentRunId = Number(process.env.GITHUB_RUN_ID);
 if (!Number.isInteger(currentRunId) || currentRunId < 1) {
   throw new Error("GITHUB_RUN_ID must be a positive integer.");
+}
+const currentRunAttempt = Number(process.env.GITHUB_RUN_ATTEMPT);
+if (!Number.isInteger(currentRunAttempt) || currentRunAttempt < 1) {
+  throw new Error("GITHUB_RUN_ATTEMPT must be a positive integer.");
 }
 const checkpointOutput = process.env.VEROXA_PRIOR_LEDGER_CHECKPOINT_OUTPUT;
 if (!checkpointOutput) {
@@ -57,25 +70,13 @@ const fetchJson = async (url: string): Promise<unknown> =>
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-interface WorkflowRun {
-  id: number;
-  runAttempt: number;
-  createdAt: string;
-  event: string;
-  headSha: string;
-  path: string;
-  repository: string;
-  headRepository: string;
-  pullRequestNumbers: number[];
-}
-
 type CanonicalJobConclusion = "success" | "skipped";
 
 const canonicalJobConclusion = async (
-  run: WorkflowRun,
+  run: CanonicalWorkflowRun,
 ): Promise<CanonicalJobConclusion> => {
   const value = await fetchJson(
-    `${apiRoot}/repos/${repository}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`,
+    `${apiRoot}/repos/${repository}/actions/runs/${run.id}/attempts/${run.runAttempt}/jobs?per_page=100`,
   );
   if (!isObject(value) || !Array.isArray(value.jobs)) {
     throw new Error("GitHub workflow-job collection is malformed.");
@@ -99,51 +100,34 @@ const canonicalJobConclusion = async (
   return job.conclusion;
 };
 
-const normalizeRun = (value: unknown): WorkflowRun => {
-  if (!isObject(value)) throw new Error("workflow run must be an object.");
-  const runRepository = isObject(value.repository) ? value.repository : {};
-  const headRepository = isObject(value.head_repository)
-    ? value.head_repository
-    : {};
-  if (
-    typeof value.id !== "number" ||
-    typeof value.run_attempt !== "number" ||
-    typeof value.created_at !== "string" ||
-    typeof value.event !== "string" ||
-    typeof value.head_sha !== "string" ||
-    typeof value.path !== "string" ||
-    value.status !== "completed" ||
-    value.conclusion !== "success" ||
-    typeof runRepository.full_name !== "string" ||
-    typeof headRepository.full_name !== "string" ||
-    !Array.isArray(value.pull_requests)
-  ) {
-    throw new Error("successful workflow run metadata is malformed.");
-  }
-  const pullRequestNumbers = value.pull_requests.map((entry) => {
-    if (!isObject(entry) || typeof entry.number !== "number") {
-      throw new Error("workflow run pull-request metadata is malformed.");
-    }
-    return entry.number;
-  });
-  return {
-    id: value.id,
-    runAttempt: value.run_attempt,
-    createdAt: value.created_at,
-    event: value.event,
-    headSha: value.head_sha,
-    path: value.path,
-    repository: runRepository.full_name,
-    headRepository: headRepository.full_name,
-    pullRequestNumbers,
-  };
-};
+const highWater = contract.mutableStateAuthority.durableCheckpointHighWater;
+const pinnedRunValue = await fetchJson(
+  `${apiRoot}/repos/${repository}/actions/runs/${highWater.runId}/attempts/${highWater.runAttempt}`,
+);
+const pinnedRun = assertPinnedWorkflowRun(
+  pinnedRunValue,
+  highWater,
+  repository,
+);
+const pinnedCheckValue = await fetchJson(
+  `${apiRoot}/repos/${repository}/check-runs/${highWater.checkRunId}`,
+);
+assertPinnedCheckRun(pinnedCheckValue, highWater);
 
 const cutoff = Date.parse(
   contract.mutableStateAuthority.durablePrefixAnchor
     .checkpointContinuityStartedAt,
 );
-const successfulRuns: WorkflowRun[] = [];
+const successfulRuns: CanonicalWorkflowRun[] = [pinnedRun];
+successfulRuns.push(
+  ...(await loadEarlierSuccessfulAttempts(
+    currentRunId,
+    currentRunAttempt,
+    (attempt) =>
+      `${apiRoot}/repos/${repository}/actions/runs/${currentRunId}/attempts/${attempt}`,
+    fetchJson,
+  )),
+);
 for (let page = 1; ; page += 1) {
   const value = await fetchJson(
     `${apiRoot}/repos/${repository}/actions/workflows/ci.yml/runs?status=success&per_page=100&page=${page}`,
@@ -151,10 +135,12 @@ for (let page = 1; ; page += 1) {
   if (!isObject(value) || !Array.isArray(value.workflow_runs)) {
     throw new Error("GitHub workflow-run collection is malformed.");
   }
-  const pageRuns = value.workflow_runs.map(normalizeRun);
+  const pageRuns = value.workflow_runs.map(normalizeSuccessfulWorkflowRun);
   successfulRuns.push(
     ...pageRuns.filter(
-      (run) => run.id !== currentRunId && Date.parse(run.createdAt) >= cutoff,
+      (run) =>
+        !(run.id === currentRunId && run.runAttempt === currentRunAttempt) &&
+        Date.parse(run.createdAt) >= cutoff,
     ),
   );
   if (
@@ -164,7 +150,7 @@ for (let page = 1; ; page += 1) {
     break;
   }
 }
-successfulRuns.sort((left, right) => right.id - left.id);
+const orderedRuns = orderUniqueCheckpointRuns(successfulRuns);
 
 const githubOutput = process.env.GITHUB_OUTPUT;
 const writeStepOutput = (name: string, value: string): void => {
@@ -176,8 +162,8 @@ const writeStepOutput = (name: string, value: string): void => {
 };
 writeStepOutput("release-id", contract.releaseId);
 
-let priorRun: WorkflowRun | undefined;
-for (const run of successfulRuns) {
+let priorRun: CanonicalWorkflowRun | undefined;
+for (const run of orderedRuns) {
   if (
     run.path !== ".github/workflows/ci.yml" ||
     run.repository !== repository ||
@@ -191,66 +177,62 @@ for (const run of successfulRuns) {
   }
 }
 if (!priorRun) {
-  writeStepOutput("checkpoint-found", "false");
-  console.log(
-    `PASS: no prior successful canonical CI run exists after checkpoint continuity start; ` +
-      `contract prefix event ${contract.mutableStateAuthority.durablePrefixAnchor.eventCount - 1} is the high-water mark.`,
+  throw new Error(
+    "recorded durable checkpoint high-water did not resolve to a successful canonical CI attempt.",
   );
-  process.exit(0);
 }
 const expectedArtifactName =
   `${durableCheckpointArtifactPrefix}-${contract.releaseId}-` +
   `${priorRun.headSha}-${priorRun.id}-${priorRun.runAttempt}`;
-let artifactsValue: unknown;
-for (let attempt = 1; attempt <= 4; attempt += 1) {
-  artifactsValue = await fetchJson(
-    `${apiRoot}/repos/${repository}/actions/runs/${priorRun.id}/artifacts?per_page=100&name=${encodeURIComponent(expectedArtifactName)}`,
+const isPinnedRun =
+  priorRun.id === highWater.runId &&
+  priorRun.runAttempt === highWater.runAttempt;
+let artifact: unknown;
+if (isPinnedRun) {
+  artifact = await fetchJson(
+    `${apiRoot}/repos/${repository}/actions/artifacts/${highWater.artifactId}`,
   );
-  if (
-    isObject(artifactsValue) &&
-    Array.isArray(artifactsValue.artifacts) &&
-    artifactsValue.artifacts.length > 0
-  ) {
-    break;
+} else {
+  let artifactsValue: unknown;
+  for (let attempt = 1; attempt <= 4; attempt += 1) {
+    artifactsValue = await fetchJson(
+      `${apiRoot}/repos/${repository}/actions/runs/${priorRun.id}/artifacts?per_page=100&name=${encodeURIComponent(expectedArtifactName)}`,
+    );
+    if (
+      isObject(artifactsValue) &&
+      Array.isArray(artifactsValue.artifacts) &&
+      artifactsValue.artifacts.length > 0
+    ) {
+      break;
+    }
+    if (attempt < 4) {
+      await new Promise((resolveDelay) => setTimeout(resolveDelay, 2_000));
+    }
   }
-  if (attempt < 4) {
-    await new Promise((resolveDelay) => setTimeout(resolveDelay, 2_000));
+  if (!isObject(artifactsValue) || !Array.isArray(artifactsValue.artifacts)) {
+    throw new Error("GitHub artifact collection is malformed.");
   }
+  if (artifactsValue.artifacts.length !== 1) {
+    throw new Error(
+      "latest successful canonical CI run is missing its unique durable release checkpoint artifact.",
+    );
+  }
+  artifact = artifactsValue.artifacts[0];
 }
-if (!isObject(artifactsValue) || !Array.isArray(artifactsValue.artifacts)) {
-  throw new Error("GitHub artifact collection is malformed.");
-}
-if (artifactsValue.artifacts.length !== 1) {
-  throw new Error(
-    "latest successful canonical CI run is missing its unique durable release checkpoint artifact.",
-  );
-}
-const artifact = artifactsValue.artifacts[0];
-if (!isObject(artifact) || !isObject(artifact.workflow_run)) {
-  throw new Error("durable release checkpoint artifact metadata is malformed.");
-}
-if (
-  artifact.name !== expectedArtifactName ||
-  artifact.expired !== false ||
-  artifact.workflow_run.id !== priorRun.id ||
-  artifact.workflow_run.head_sha !== priorRun.headSha ||
-  typeof artifact.archive_download_url !== "string" ||
-  typeof artifact.digest !== "string" ||
-  !/^sha256:[a-f0-9]{64}$/.test(artifact.digest) ||
-  typeof artifact.size_in_bytes !== "number" ||
-  artifact.size_in_bytes < 1 ||
-  artifact.size_in_bytes > 1_000_000
-) {
-  throw new Error(
-    "durable release checkpoint artifact identity, digest, expiry, or size is invalid.",
-  );
-}
+const artifactMetadata = validateCheckpointArtifactMetadata(
+  artifact,
+  priorRun,
+  expectedArtifactName,
+  isPinnedRun ? highWater : null,
+);
 
 const archive = Buffer.from(
-  await (await fetchResponse(artifact.archive_download_url)).arrayBuffer(),
+  await (
+    await fetchResponse(artifactMetadata.archiveDownloadUrl)
+  ).arrayBuffer(),
 );
 const archiveDigest = createHash("sha256").update(archive).digest("hex");
-if (`sha256:${archiveDigest}` !== artifact.digest) {
+if (`sha256:${archiveDigest}` !== artifactMetadata.digest) {
   throw new Error("durable release checkpoint artifact digest mismatch.");
 }
 const archivePath = `${checkpointOutput}.zip`;
@@ -282,16 +264,14 @@ if (
   checkpoint.ledgerUrl !== contract.mutableStateAuthority.url ||
   checkpoint.contractPath !==
     "artifacts/veroxa/docs/release/CURRENT_RELEASE.json" ||
-  checkpoint.contractSha256 !== contractSha256 ||
+  checkpoint.contractSha256 !==
+    (isPinnedRun ? highWater.contractSha256 : contractSha256) ||
   checkpoint.admission.repository !== repository ||
   checkpoint.admission.workflowPath !== priorRun.path ||
   checkpoint.admission.runId !== priorRun.id ||
   checkpoint.admission.runAttempt !== priorRun.runAttempt ||
   checkpoint.admission.eventName !== priorRun.event ||
-  (priorRun.event !== "workflow_dispatch" &&
-    checkpoint.admission.workflowHead !== priorRun.headSha) ||
-  (priorRun.event === "workflow_dispatch" &&
-    checkpoint.git.checkoutCommit !== checkpoint.admission.workflowHead) ||
+  checkpoint.admission.workflowHead !== priorRun.headSha ||
   checkpoint.admission.pullRequestNumber !==
     contract.connectedSystems.github.pullRequestNumber ||
   (priorRun.event === "pull_request" &&
@@ -302,7 +282,12 @@ if (
   stableJson(checkpoint.authorityContract) !==
     stableJson(contract.authorityContract) ||
   stableJson(checkpoint.externalActionLocks) !==
-    stableJson(contract.externalActionLocks)
+    stableJson(contract.externalActionLocks) ||
+  (isPinnedRun &&
+    (checkpoint.ledgerTail.eventCount !== highWater.eventCount ||
+      checkpoint.ledgerTail.finalCommentId !== highWater.finalCommentId ||
+      checkpoint.ledgerTail.finalEventSha256 !== highWater.finalEventSha256 ||
+      checkpoint.ledgerTail.candidateHead !== highWater.headSha))
 ) {
   throw new Error(
     "durable release checkpoint does not match its successful canonical CI run and release identity.",

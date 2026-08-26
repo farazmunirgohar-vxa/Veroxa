@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { resolve } from "node:path";
-import { resolveAttestationGitIdentity } from "./release-attestation-core";
+import {
+  assertCleanAttestationCheckout,
+  resolveAttestationGitIdentity,
+} from "./release-attestation-core";
 import { parseReleaseCheckpointEnvelope } from "./release-checkpoint-artifact";
 import { parseReleaseCheckpointAdmission } from "./release-checkpoint";
 import {
@@ -410,12 +414,16 @@ if (contract) {
     ],
     blocker: null,
   };
+  const issueBody = `<!-- ${releaseLedgerMarker} -->\nRelease ID: \`${contract.releaseId}\``;
   const testContract = {
     ...contract,
     mutableStateAuthority: {
       ...contract.mutableStateAuthority,
       genesisCommentId: 9000,
       genesisEventSha256: releaseEventSha256(genesis),
+      issueBodySha256: createHash("sha256")
+        .update(issueBody, "utf8")
+        .digest("hex"),
       durablePrefixAnchor: {
         eventCount: 1,
         finalCommentId: 9000,
@@ -429,7 +437,7 @@ if (contract) {
     url: testContract.mutableStateAuthority.url,
     state: "open",
     locked: true,
-    body: `<!-- ${releaseLedgerMarker} -->\nRelease ID: \`${contract.releaseId}\``,
+    body: issueBody,
     authorLogin: owner,
   };
   const rawComment = (
@@ -1073,6 +1081,13 @@ if (contract) {
     duplicateIssueStateRejected,
     "Ledger accepted a second mutable status copy in the issue body.",
   );
+  expectLedgerReject(
+    "issue body mutation preserving protocol markers",
+    validComments,
+    candidate,
+    null,
+    { ...issue, body: `${issue.body}\nHarmless-looking mutable context.` },
+  );
 
   must(
     formatReleaseEventComment(genesis) === validComments[0]!.body,
@@ -1138,6 +1153,19 @@ try {
     badParentsRejected,
     "Attestation accepted a synthetic merge with swapped parents.",
   );
+  assertCleanAttestationCheckout("");
+  let dirtyCheckoutRejected = false;
+  try {
+    assertCleanAttestationCheckout(
+      " M artifacts/veroxa/docs/CURRENT_STATE.json",
+    );
+  } catch {
+    dirtyCheckoutRejected = true;
+  }
+  must(
+    dirtyCheckoutRejected,
+    "Attestation generator accepted a dirty checkout fixture.",
+  );
 } catch (error) {
   failures.push(`Attestation identity fixture failed: ${String(error)}`);
 }
@@ -1146,7 +1174,7 @@ if (contract) {
   const candidate = "1".repeat(40);
   const checkout = "3".repeat(40);
   const admission = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     recordKind: "veroxa_release_checkpoint_admission",
     repository: contract.mutableStateAuthority.repository,
     workflowPath: ".github/workflows/ci.yml",
@@ -1159,6 +1187,7 @@ if (contract) {
     ref: `refs/pull/${contract.connectedSystems.github.pullRequestNumber}/merge`,
     workflowHead: candidate,
     releaseCandidateHead: candidate,
+    baseCommit: "2".repeat(40),
     integrationCommit: null,
     pullRequestNumber: contract.connectedSystems.github.pullRequestNumber,
     requiredGate: "reviewed",
@@ -1257,6 +1286,31 @@ if (contract) {
   expectCheckpointReject("collapsed PR checkout", {
     ...checkpointFixture,
     git: { ...checkpointFixture.git, checkoutCommit: candidate },
+  });
+  expectCheckpointReject("stale admitted PR base", {
+    ...checkpointFixture,
+    admission: { ...admission, baseCommit: "9".repeat(40) },
+  });
+  expectCheckpointReject("manual raw-head reviewed checkpoint", {
+    ...checkpointFixture,
+    admission: {
+      ...admission,
+      eventName: "workflow_dispatch",
+      ref: "refs/heads/main",
+      workflowRef:
+        `${contract.mutableStateAuthority.repository}/.github/workflows/ci.yml@` +
+        "refs/heads/main",
+      baseCommit: null,
+    },
+    git: {
+      ...checkpointFixture.git,
+      baseCommit: null,
+      baseTree: null,
+      checkoutCommit: candidate,
+      integrationParentsVerified: false,
+      ref: "refs/heads/main",
+      eventName: "workflow_dispatch",
+    },
   });
   expectCheckpointReject("mismatched migration mirrors", {
     ...checkpointFixture,

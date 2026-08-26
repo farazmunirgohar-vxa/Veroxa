@@ -124,6 +124,7 @@ interface ExecutionContext {
   ref: string;
   workflowHead: string;
   expectedCandidateHead: string | null;
+  baseCommit: string | null;
   integrationCommit: string | null;
   pullRequestNumber: number;
   liveDraft: boolean | null;
@@ -146,6 +147,7 @@ const eventPullRequestHead = (): string | null => {
 const livePullRequestContext = async (
   pullRequestNumber: number,
   expectedHead: string,
+  expectedBase: string,
   eventName: ReleaseCheckpointAdmission["eventName"],
 ): Promise<ExecutionContext> => {
   const configured = contract.connectedSystems.github;
@@ -165,11 +167,13 @@ const livePullRequestContext = async (
   const headRepository = isObject(head.repo) ? head.repo : {};
   const baseRepository = isObject(base.repo) ? base.repo : {};
   const liveHead = commitAt(head.sha, "pullRequest.head.sha");
+  const liveBase = commitAt(base.sha, "pullRequest.base.sha");
   if (
     response.data.number !== pullRequestNumber ||
     response.data.state !== "open" ||
     typeof response.data.draft !== "boolean" ||
     liveHead !== expectedHead ||
+    liveBase !== expectedBase ||
     head.ref !== configured.sourceBranch ||
     headRepository.full_name !== repository ||
     base.ref !== configured.branch ||
@@ -184,6 +188,7 @@ const livePullRequestContext = async (
     ref: requiredString(process.env.GITHUB_REF, "GITHUB_REF"),
     workflowHead: liveHead,
     expectedCandidateHead: liveHead,
+    baseCommit: liveBase,
     integrationCommit: null,
     pullRequestNumber,
     liveDraft: response.data.draft,
@@ -211,6 +216,7 @@ const liveMainContext = async (
     ref: requiredString(process.env.GITHUB_REF, "GITHUB_REF"),
     workflowHead: liveHead,
     expectedCandidateHead: null,
+    baseCommit: null,
     integrationCommit: liveHead,
     pullRequestNumber: configured.pullRequestNumber,
     liveDraft: null,
@@ -227,9 +233,13 @@ const resolveExecutionContext = async (): Promise<ExecutionContext> => {
     const head = isObject(eventPayload.pull_request.head)
       ? eventPayload.pull_request.head
       : {};
+    const base = isObject(eventPayload.pull_request.base)
+      ? eventPayload.pull_request.base
+      : {};
     return livePullRequestContext(
       number,
       commitAt(head.sha, "event.pull_request.head.sha"),
+      commitAt(base.sha, "event.pull_request.base.sha"),
       eventName,
     );
   }
@@ -280,17 +290,7 @@ const resolveExecutionContext = async (): Promise<ExecutionContext> => {
     ) {
       throw new Error("manual checkpoint pull request identity is invalid.");
     }
-    if (eventPayload.inputs.release_scope === "pull_request") {
-      return livePullRequestContext(
-        suppliedPullRequest,
-        expectedHead,
-        eventName,
-      );
-    }
-    if (eventPayload.inputs.release_scope === "main") {
-      return liveMainContext(eventName, expectedHead);
-    }
-    throw new Error("manual checkpoint release_scope is invalid.");
+    return liveMainContext(eventName, expectedHead);
   }
   throw new Error(
     `event ${String(eventName)} is not admitted to mint release checkpoints.`,
@@ -400,7 +400,7 @@ if (executionContext) {
     throw new Error("release checkpoint must run from canonical ci.yml.");
   }
   const admission: ReleaseCheckpointAdmission = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     recordKind: "veroxa_release_checkpoint_admission",
     repository,
     workflowPath: ".github/workflows/ci.yml",
@@ -411,6 +411,7 @@ if (executionContext) {
     ref: executionContext.ref,
     workflowHead: executionContext.workflowHead,
     releaseCandidateHead: state.candidateHead,
+    baseCommit: executionContext.baseCommit,
     integrationCommit: executionContext.integrationCommit,
     pullRequestNumber: executionContext.pullRequestNumber,
     requiredGate,

@@ -16,6 +16,7 @@ const workflows = {
   "Supabase Verify": ".github/workflows/supabase-verify.yml",
   "Veroxa Verify": ".github/workflows/veroxa-verify.yml",
 } as const;
+const trustedControllerPath = ".github/workflows/release-controller.yml";
 
 for (const [name, path] of Object.entries(workflows)) {
   const source = read(path);
@@ -125,7 +126,12 @@ for (const name of Object.keys(workflows) as (keyof typeof workflows)[]) {
   const workflow = parsed[name];
   const expectedPermissions =
     name === "CI"
-      ? { actions: "read", contents: "read", issues: "read" }
+      ? {
+          actions: "read",
+          checks: "read",
+          contents: "read",
+          issues: "read",
+        }
       : name === "Veroxa Verify"
         ? { contents: "read", issues: "read" }
         : { contents: "read" };
@@ -228,6 +234,7 @@ const structuralCiFailures = (workflow: Record<string, unknown>): string[] => {
   );
   requireValue(
     same(arrayAt(objectAt(triggers.issues).types), [
+      "edited",
       "closed",
       "reopened",
       "locked",
@@ -238,7 +245,6 @@ const structuralCiFailures = (workflow: Record<string, unknown>): string[] => {
   requireValue(
     exactKeys(objectAt(triggers.workflow_dispatch), ["inputs"]) &&
       exactKeys(objectAt(objectAt(triggers.workflow_dispatch).inputs), [
-        "release_scope",
         "pull_request_number",
         "expected_head",
       ]),
@@ -247,12 +253,6 @@ const structuralCiFailures = (workflow: Record<string, unknown>): string[] => {
   const dispatchInputs = objectAt(objectAt(triggers.workflow_dispatch).inputs);
   requireValue(
     same(dispatchInputs, {
-      release_scope: {
-        description: "Exact release identity scope",
-        required: true,
-        type: "choice",
-        options: ["pull_request", "main"],
-      },
       pull_request_number: {
         description: "Contracted pull request number",
         required: true,
@@ -269,6 +269,7 @@ const structuralCiFailures = (workflow: Record<string, unknown>): string[] => {
   requireValue(
     same(objectAt(workflow.permissions), {
       actions: "read",
+      checks: "read",
       contents: "read",
       issues: "read",
     }),
@@ -290,7 +291,7 @@ const structuralCiFailures = (workflow: Record<string, unknown>): string[] => {
   );
   requireValue(
     job.if ===
-      "github.event_name != 'issue_comment' && github.event_name != 'issues' || github.event.issue.user.login == github.repository_owner && contains(github.event.issue.body, '<!-- veroxa-release-ledger:v1 -->')",
+      "github.event_name != 'issue_comment' && github.event_name != 'issues' || github.event.issue.user.login == github.repository_owner && github.event.issue.number == 222",
     "issue-event authority filter drifted",
   );
   const steps = arrayAt(job.steps).map(objectAt);
@@ -352,7 +353,9 @@ const structuralCiFailures = (workflow: Record<string, unknown>): string[] => {
       run:
         "pnpm --filter @workspace/scripts run check-retired-source-removed\n" +
         "pnpm --filter @workspace/scripts run check-current-release\n" +
-        "pnpm --filter @workspace/scripts run check-release-workflow-policy\n",
+        "pnpm --filter @workspace/scripts run check-release-checkpoint-continuity\n" +
+        "pnpm --filter @workspace/scripts run check-release-workflow-policy\n" +
+        "pnpm --filter @workspace/scripts run check-trusted-release-controller\n",
     }),
     "release-policy test controls drifted",
   );
@@ -461,6 +464,187 @@ for (const problem of structuralCiFailures(parsed.CI)) {
   failures.push("CI structural policy: " + problem + ".");
 }
 
+const parsedTrustedController = objectAt(
+  parse(read(trustedControllerPath)) as unknown,
+);
+const structuralTrustedControllerFailures = (
+  workflow: Record<string, unknown>,
+): string[] => {
+  const problems: string[] = [];
+  const requireValue = (condition: boolean, message: string): void => {
+    if (!condition) problems.push(message);
+  };
+  requireValue(
+    exactKeys(workflow, ["name", "on", "permissions", "concurrency", "jobs"]),
+    "trusted controller top-level controls drifted",
+  );
+  requireValue(
+    workflow.name === "Release Controller",
+    "trusted controller name drifted",
+  );
+  const triggers = objectAt(workflow.on);
+  requireValue(
+    exactKeys(triggers, ["workflow_dispatch"]),
+    "trusted controller must remain dispatch-only",
+  );
+  requireValue(
+    same(objectAt(triggers.workflow_dispatch), {
+      inputs: {
+        request_base64: {
+          description: "Canonical base64-encoded trusted release request",
+          required: true,
+          type: "string",
+        },
+      },
+    }),
+    "trusted controller request input drifted",
+  );
+  requireValue(
+    same(objectAt(workflow.permissions), {
+      actions: "read",
+      checks: "read",
+      contents: "write",
+      issues: "write",
+      "pull-requests": "read",
+    }),
+    "trusted controller permissions drifted",
+  );
+  requireValue(
+    same(objectAt(workflow.concurrency), {
+      group: "veroxa-release-controller-${{ github.repository }}",
+      "cancel-in-progress": false,
+    }),
+    "trusted controller is not serialized with canonical CI",
+  );
+  const jobs = objectAt(workflow.jobs);
+  requireValue(
+    exactKeys(jobs, ["control"]),
+    "trusted controller must contain only control",
+  );
+  const control = objectAt(jobs.control);
+  requireValue(
+    exactKeys(control, ["if", "name", "runs-on", "timeout-minutes", "steps"]),
+    "trusted control job contains an unreviewed control",
+  );
+  requireValue(
+    control.if ===
+      "github.actor == github.repository_owner && github.ref == 'refs/heads/main'",
+    "trusted controller owner/main authority guard drifted",
+  );
+  requireValue(
+    control.name === "Trusted release control" &&
+      control["runs-on"] === "ubuntu-latest" &&
+      control["timeout-minutes"] === 10,
+    "trusted control runtime identity drifted",
+  );
+  const steps = arrayAt(control.steps).map(objectAt);
+  requireValue(
+    same(
+      steps.map((step) => step.name),
+      [
+        "Checkout trusted main controller",
+        "Setup Node.js",
+        "Enable pnpm with Corepack",
+        "Install trusted controller dependencies",
+        "Execute one serialized trusted release operation",
+      ],
+    ),
+    "trusted controller step order drifted",
+  );
+  for (const [index, step] of steps.entries()) {
+    requireValue(
+      !("if" in step),
+      `trusted controller step ${index} is skippable`,
+    );
+    requireValue(
+      !("continue-on-error" in step),
+      `trusted controller step ${index} suppresses errors`,
+    );
+  }
+  requireValue(
+    same(steps[0], {
+      name: "Checkout trusted main controller",
+      uses: "actions/checkout@v4",
+      with: { "fetch-depth": 0, ref: "main" },
+    }),
+    "trusted controller checkout is not pinned to main",
+  );
+  requireValue(
+    same(steps[1], {
+      name: "Setup Node.js",
+      uses: "actions/setup-node@v4",
+      with: { "node-version": 22 },
+    }),
+    "trusted controller Node setup drifted",
+  );
+  requireValue(
+    same(steps[2], {
+      name: "Enable pnpm with Corepack",
+      run: "corepack enable\ncorepack prepare pnpm@10.12.1 --activate\npnpm --version\n",
+    }),
+    "trusted controller package-manager setup drifted",
+  );
+  requireValue(
+    same(steps[3], {
+      name: "Install trusted controller dependencies",
+      run: "pnpm install --frozen-lockfile",
+    }),
+    "trusted controller dependency installation drifted",
+  );
+  requireValue(
+    same(steps[4], {
+      name: "Execute one serialized trusted release operation",
+      env: {
+        GH_TOKEN: "${{ github.token }}",
+        VEROXA_CONTROLLER_REQUEST_BASE64: "${{ inputs.request_base64 }}",
+      },
+      run: "pnpm --filter @workspace/scripts run run-trusted-release-controller",
+    }),
+    "trusted controller execution boundary drifted",
+  );
+  return problems;
+};
+
+for (const problem of structuralTrustedControllerFailures(
+  parsedTrustedController,
+)) {
+  failures.push("Trusted controller structural policy: " + problem + ".");
+}
+
+const expectTrustedControllerReject = (
+  name: string,
+  mutate: (workflow: Record<string, unknown>) => void,
+): void => {
+  const fixture = structuredClone(parsedTrustedController);
+  mutate(fixture);
+  must(
+    structuralTrustedControllerFailures(fixture).length > 0,
+    "trusted controller structural policy accepted " + name + ".",
+  );
+};
+expectTrustedControllerReject("pull-request execution", (workflow) => {
+  objectAt(workflow.on).pull_request = { branches: ["main"] };
+});
+expectTrustedControllerReject("candidate checkout", (workflow) => {
+  const steps = arrayAt(objectAt(objectAt(workflow.jobs).control).steps).map(
+    objectAt,
+  );
+  objectAt(steps[0]?.with).ref = "${{ inputs.expected_head }}";
+});
+expectTrustedControllerReject("missing owner guard", (workflow) => {
+  objectAt(objectAt(workflow.jobs).control).if =
+    "github.ref == 'refs/heads/main'";
+});
+expectTrustedControllerReject("unserialized merge", (workflow) => {
+  objectAt(workflow.concurrency).group = "release-${{ github.run_id }}";
+});
+expectTrustedControllerReject("suppressed controller failure", (workflow) => {
+  const steps = arrayAt(objectAt(objectAt(workflow.jobs).control).steps).map(
+    objectAt,
+  );
+  steps[4]!["continue-on-error"] = true;
+});
+
 const fixtureSteps = (
   workflow: Record<string, unknown>,
 ): Record<string, unknown>[] =>
@@ -508,5 +692,5 @@ if (failures.length > 0) {
 }
 
 console.log(
-  "PASS: four read-only hosted workflows cover every pull request and main push; CI and Veroxa Verify validate the live release ledger; CI uploads candidate-bound evidence; no workflow can deploy production.",
+  "PASS: four read-only hosted workflows cover every pull request and main push; CI uploads candidate-bound evidence; the separate owner-only main controller serializes ledger writes and merge; no workflow deploys production.",
 );

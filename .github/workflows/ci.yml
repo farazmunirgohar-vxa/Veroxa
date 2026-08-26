@@ -3,13 +3,6 @@ name: CI
 on:
   workflow_dispatch:
     inputs:
-      release_scope:
-        description: Exact release identity scope
-        required: true
-        type: choice
-        options:
-          - pull_request
-          - main
       pull_request_number:
         description: Contracted pull request number
         required: true
@@ -37,6 +30,7 @@ on:
       - deleted
   issues:
     types:
+      - edited
       - closed
       - reopened
       - locked
@@ -44,6 +38,7 @@ on:
 
 permissions:
   actions: read
+  checks: read
   contents: read
   issues: read
 
@@ -56,7 +51,7 @@ jobs:
     if: >-
       github.event_name != 'issue_comment' && github.event_name != 'issues' ||
       github.event.issue.user.login == github.repository_owner &&
-      contains(github.event.issue.body, '<!-- veroxa-release-ledger:v1 -->')
+      github.event.issue.number == 222
     name: CI Checks
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -85,7 +80,9 @@ jobs:
         run: |
           pnpm --filter @workspace/scripts run check-retired-source-removed
           pnpm --filter @workspace/scripts run check-current-release
+          pnpm --filter @workspace/scripts run check-release-checkpoint-continuity
           pnpm --filter @workspace/scripts run check-release-workflow-policy
+          pnpm --filter @workspace/scripts run check-trusted-release-controller
 
       - name: Typecheck
         run: pnpm run typecheck

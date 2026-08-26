@@ -26,10 +26,11 @@ duplicate its changing gate state.
 
 Mutable state exists only as append-only `veroxa-release-transition:v1` issue
 comments. Each event is runtime-validated, hash-chained to its predecessor, and
-the genesis comment ID/hash is pinned in the repository contract. Never edit an
-event comment; record a correction, failure, or recovery as the next event.
-Keep the ledger issue locked. Ignore marker text from non-authoritative authors;
-it is not release state and must not be able to deny CI.
+the genesis comment ID/hash plus exact immutable issue-body SHA-256 are pinned
+in the repository contract. Never edit an event comment; record a correction,
+failure, or recovery as the next event. Keep the ledger issue locked. Ignore
+marker text from non-authoritative authors; it is not release state and must not
+be able to deny CI.
 
 The ordered gates are:
 
@@ -62,14 +63,26 @@ Rules:
   its schema-defined same-gate recovery, or the controlled
   `reviewed/BLOCKED -> built/WORKING` replacement reset; it cannot advance.
 - CI must prove the contract prefix and latest successful canonical CI
-  checkpoint are prefixes of the final live chain. It uploads a new immutable
-  checkpoint only after all tests and a final reread. Ready PRs require exact
-  `reviewed/WORKING`; main and ledger-event checkpoints require typed merge
-  evidence bound to live `main`.
-- Immediately before merge, compare the successful reviewed checkpoint's exact
-  tail and issue lock with the live issue. Ledger comment edit/deletion and
-  issue lock/close changes trigger a fresh default-branch checkpoint after the
-  controller reaches `main`.
+  checkpoint are prefixes of the final live chain. The contract's
+  `durableCheckpointHighWater` must advance to the last accepted hosted
+  checkpoint before any replacement candidate; deletion of that recorded run,
+  check, or artifact is a blocker, never permission to fall back. Re-runs must
+  extend the latest successful earlier attempt. CI uploads a new immutable
+  checkpoint only after all tests, a final live/base reread, a clean checkout,
+  and strict envelope self-validation. Ready PRs require exact
+  `reviewed/WORKING`; manual CI dispatch is main-only.
+- Once `.github/workflows/release-controller.yml` exists on `main`, every
+  authoritative ledger append and every merge must use that owner-only,
+  main-sourced, globally serialized controller. Direct issue-event writes and
+  direct UI/API merges are prohibited. Its merge request re-fetches the exact
+  PR head and live base, mergeability, locked/open issue, pinned issue body,
+  immutable ledger tail, current unexpired checkpoint artifact/digest, all four
+  exact-head checks, and review threads immediately before an exact-SHA merge.
+  The controller records the resulting merge commit as the next ledger event.
+- The one release that installs the trusted controller is a trust-on-first-use
+  bootstrap: the independently approved controller tree must be merged with the
+  same exact final read set and expected-head API guard. No later release may
+  use that bootstrap exception.
 - Never store credentials, bypass tokens, customer media, or private payloads
   in the ledger.
 
@@ -119,9 +132,11 @@ report findings by severity and explicitly state whether any critical, high,
 or actionable issue remains. A material fix requires a new review of the new
 stable head.
 
-Merge only when all four hosted workflows pass, the exact reviewed head is
-unchanged and mergeable, no actionable thread remains, and no known critical
-or high defect remains. Merge and production deployment are separate gates.
+Merge only through the trusted release-controller workflow, when all four
+hosted workflows pass, the exact reviewed head/base are unchanged and
+mergeable, the successful reviewed checkpoint equals the live ledger tail, no
+actionable thread remains, and no known actionable defect remains. Merge and
+production deployment are separate gates.
 
 ## Deployment order
 

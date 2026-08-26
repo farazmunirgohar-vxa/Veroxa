@@ -4,7 +4,7 @@
   "license": "MIT",
   "packageManager": "pnpm@10.12.1",
   "scripts": {
-    "preverify:veroxa": "pnpm --filter @workspace/scripts run check-retired-source-removed && pnpm --filter @workspace/scripts run check-current-release && pnpm --filter @workspace/scripts run check-release-workflow-policy",
+    "preverify:veroxa": "pnpm --filter @workspace/scripts run check-retired-source-removed && pnpm --filter @workspace/scripts run check-current-release && pnpm --filter @workspace/scripts run check-release-checkpoint-continuity && pnpm --filter @workspace/scripts run check-release-workflow-policy && pnpm --filter @workspace/scripts run check-trusted-release-controller",
     "preinstall": "sh -c 'rm -f package-lock.json yarn.lock; case \"$npm_config_user_agent\" in pnpm/*) ;; *) echo \"Use pnpm instead\" >&2; exit 1 ;; esac'",
     "build": "pnpm run typecheck && pnpm -r --if-present run build",
     "eval:momo-private": "pnpm --dir artifacts/veroxa-sites run eval:private",

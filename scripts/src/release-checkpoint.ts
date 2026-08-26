@@ -10,7 +10,7 @@ export type CheckpointAdmissionClass =
   (typeof checkpointAdmissionClasses)[number];
 
 export interface ReleaseCheckpointAdmission {
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
   recordKind: "veroxa_release_checkpoint_admission";
   repository: string;
   workflowPath: ".github/workflows/ci.yml";
@@ -26,6 +26,7 @@ export interface ReleaseCheckpointAdmission {
   ref: string;
   workflowHead: string;
   releaseCandidateHead: string;
+  baseCommit: string | null;
   integrationCommit: string | null;
   pullRequestNumber: number;
   requiredGate: ReleaseStage;
@@ -78,30 +79,32 @@ export function parseReleaseCheckpointAdmission(
   if (!isObject(value)) {
     throw new Error("release checkpoint admission must be an object.");
   }
+  const commonKeys = [
+    "schemaVersion",
+    "recordKind",
+    "repository",
+    "workflowPath",
+    "workflowRef",
+    "runId",
+    "runAttempt",
+    "eventName",
+    "ref",
+    "workflowHead",
+    "releaseCandidateHead",
+    "pullRequestNumber",
+    "requiredGate",
+    "admissionClass",
+  ] as const;
+  if (value.schemaVersion !== 1 && value.schemaVersion !== 2) {
+    throw new Error("releaseCheckpointAdmission.schemaVersion must be 1 or 2.");
+  }
   exactKeys(
     value,
-    [
-      "schemaVersion",
-      "recordKind",
-      "repository",
-      "workflowPath",
-      "workflowRef",
-      "runId",
-      "runAttempt",
-      "eventName",
-      "ref",
-      "workflowHead",
-      "releaseCandidateHead",
-      "integrationCommit",
-      "pullRequestNumber",
-      "requiredGate",
-      "admissionClass",
-    ],
+    value.schemaVersion === 2
+      ? [...commonKeys, "baseCommit", "integrationCommit"]
+      : [...commonKeys, "integrationCommit"],
     "releaseCheckpointAdmission",
   );
-  if (value.schemaVersion !== 1) {
-    throw new Error("releaseCheckpointAdmission.schemaVersion must be 1.");
-  }
   if (value.recordKind !== "veroxa_release_checkpoint_admission") {
     throw new Error(
       "releaseCheckpointAdmission.recordKind must be veroxa_release_checkpoint_admission.",
@@ -134,8 +137,14 @@ export function parseReleaseCheckpointAdmission(
           value.integrationCommit,
           "releaseCheckpointAdmission.integrationCommit",
         );
+  const baseCommit =
+    value.schemaVersion === 1
+      ? null
+      : value.baseCommit === null
+        ? null
+        : commitAt(value.baseCommit, "releaseCheckpointAdmission.baseCommit");
   const parsed: ReleaseCheckpointAdmission = {
-    schemaVersion: 1,
+    schemaVersion: value.schemaVersion,
     recordKind: "veroxa_release_checkpoint_admission",
     repository: stringAt(
       value.repository,
@@ -164,6 +173,7 @@ export function parseReleaseCheckpointAdmission(
       value.releaseCandidateHead,
       "releaseCheckpointAdmission.releaseCandidateHead",
     ),
+    baseCommit,
     integrationCommit,
     pullRequestNumber: positiveIntegerAt(
       value.pullRequestNumber,
@@ -191,6 +201,15 @@ export function parseReleaseCheckpointAdmission(
     (parsed.eventName !== "pull_request" && parsed.ref !== "refs/heads/main")
   ) {
     throw new Error("release checkpoint Git ref does not match its event.");
+  }
+  if (
+    parsed.schemaVersion === 2 &&
+    ((parsed.eventName === "pull_request" && parsed.baseCommit === null) ||
+      (parsed.eventName !== "pull_request" && parsed.baseCommit !== null))
+  ) {
+    throw new Error(
+      "release checkpoint base commit does not match its event scope.",
+    );
   }
   if (
     parsed.admissionClass === "draft_checkpoint" &&
@@ -222,6 +241,16 @@ export function parseReleaseCheckpointAdmission(
   ) {
     throw new Error(
       "premerge checkpoints must not claim an integration commit.",
+    );
+  }
+  if (
+    (parsed.admissionClass === "postmerge_evidence" &&
+      parsed.eventName === "pull_request") ||
+    (parsed.admissionClass !== "postmerge_evidence" &&
+      parsed.eventName !== "pull_request")
+  ) {
+    throw new Error(
+      "release checkpoint admission class does not match its trusted event scope.",
     );
   }
   return parsed;

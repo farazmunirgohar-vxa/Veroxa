@@ -30,6 +30,14 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 
 const commitPattern = /^[a-f0-9]{40}$/;
 
+export function assertCleanAttestationCheckout(status: string): void {
+  if (status.length !== 0) {
+    throw new Error(
+      "Cannot generate a durable release checkpoint from a dirty checkout.",
+    );
+  }
+}
+
 const commitAt = (value: unknown, path: string): string => {
   if (typeof value !== "string" || !commitPattern.test(value)) {
     throw new Error(`${path} must be a lowercase 40-character Git commit.`);

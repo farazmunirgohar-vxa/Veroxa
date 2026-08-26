@@ -608,6 +608,14 @@ export function validateReleaseLedger(
       "release ledger issue must remain locked against public comments.",
     );
   }
+  const liveIssueBodySha256 = createHash("sha256")
+    .update(issue.body, "utf8")
+    .digest("hex");
+  if (liveIssueBodySha256 !== authority.issueBodySha256) {
+    throw new Error(
+      "release ledger issue body does not match its immutable contract digest.",
+    );
+  }
   if (!issue.body.includes(`<!-- ${releaseLedgerMarker} -->`)) {
     throw new Error(
       "release ledger issue body is missing its immutable protocol marker.",
