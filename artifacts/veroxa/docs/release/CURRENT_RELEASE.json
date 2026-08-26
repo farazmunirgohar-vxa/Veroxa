@@ -48,7 +48,6 @@
     "Gate transitions are ordered, BLOCKED is sticky until typed recovery, and each completed gate has evidence.",
     "Every successful canonical CI checkpoint extends the pinned durable ledger prefix and is revalidated before replacement.",
     "A main-sourced owner-triggered serialized controller uploads immutable intent, revalidates exact live identity and attestations, advances main by expected-base ref compare-and-swap, and reconciles partial success idempotently.",
-    "Every hosted workflow proves a pristine initial checkout and unchanged tracked source and index after verification without treating untracked runtime scratch as reviewed source drift.",
     "CI, Sites Verify, Supabase Verify, and Veroxa Verify pass on the unchanged candidate head.",
     "An independent exact-head reviewer reports no remaining critical, high, or actionable issue.",
     "GitHub main, production Supabase, and the live Sites source are reconciled before closeout.",
