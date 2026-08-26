@@ -347,6 +347,75 @@ export interface TrustedControllerSnapshot {
   pullRequest: TrustedPullRequestSnapshot;
 }
 
+export type TrustedMergeRefState = "pre_cas" | "cas_applied";
+export type TrustedMergeRefAction =
+  | "write_cas"
+  | "wait_for_reconciliation"
+  | "reconcile_closed";
+
+export function trustedMergeRefAction(
+  refState: TrustedMergeRefState,
+  pullRequestState: TrustedPullRequestSnapshot["state"],
+): TrustedMergeRefAction {
+  if (refState === "pre_cas") {
+    if (pullRequestState !== "open") {
+      throw new Error("a closed pull request cannot enter pre-CAS state.");
+    }
+    return "write_cas";
+  }
+  return pullRequestState === "open"
+    ? "wait_for_reconciliation"
+    : "reconcile_closed";
+}
+
+export function classifyTrustedMergeRefState(input: {
+  mainHead: string;
+  expectedBaseHead: string;
+  integrationCommit: string;
+  integrationOnMain: boolean;
+  pullRequest: Pick<
+    TrustedPullRequestSnapshot,
+    "state" | "merged" | "mergeCommitSha"
+  >;
+}): TrustedMergeRefState {
+  for (const [name, value] of [
+    ["mainHead", input.mainHead],
+    ["expectedBaseHead", input.expectedBaseHead],
+    ["integrationCommit", input.integrationCommit],
+  ] as const) {
+    if (!commitPattern.test(value)) {
+      throw new Error(`trusted merge ref ${name} is malformed.`);
+    }
+  }
+  const pullRequest = input.pullRequest;
+  if (
+    pullRequest.state === "open" &&
+    pullRequest.merged === false &&
+    input.mainHead === input.expectedBaseHead
+  ) {
+    return "pre_cas";
+  }
+  if (
+    pullRequest.state === "open" &&
+    pullRequest.merged === false &&
+    input.mainHead === input.integrationCommit &&
+    input.integrationOnMain
+  ) {
+    return "cas_applied";
+  }
+  if (
+    pullRequest.state === "closed" &&
+    pullRequest.merged === true &&
+    pullRequest.mergeCommitSha === input.integrationCommit &&
+    input.integrationOnMain
+  ) {
+    return "cas_applied";
+  }
+  throw new Error(
+    "trusted merge ref state is neither exact pre-CAS nor recoverable post-CAS.",
+  );
+}
+
 const validateSnapshotIdentity = (
   request: TrustedControllerRequest,
   snapshot: TrustedControllerSnapshot,

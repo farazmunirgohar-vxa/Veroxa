@@ -27,10 +27,12 @@ import {
   type GithubIssueSnapshot,
 } from "./release-ledger";
 import {
+  classifyTrustedMergeRefState,
   materializeTrustedAppendEvent,
   mergeEventFor,
   parseReleaseContract,
   parseTrustedControllerRequest,
+  trustedMergeRefAction,
   trustedAppendAppliedState,
   trustedMergeAppliedEvent,
   validateTrustedMergeEventAppend,
@@ -40,6 +42,8 @@ import {
   type TrustedCheckRunSnapshot,
   type TrustedControllerSnapshot,
   type TrustedMergeRequest,
+  type TrustedMergeRefAction,
+  type TrustedMergeRefState,
   type TrustedPullRequestSnapshot,
   type TrustedReviewThreadSnapshot,
 } from "./trusted-release-controller-core";
@@ -542,8 +546,8 @@ const trustedBoundaryFiles = [
 const fetchExactMergeRefs = (
   mergeRequest: TrustedMergeRequest,
   checkpoint: ReleaseCheckpointEnvelope,
-  recovery: boolean,
-): void => {
+  pullRequest: TrustedPullRequestSnapshot,
+): TrustedMergeRefState => {
   execFileSync(
     "git",
     [
@@ -568,7 +572,19 @@ const fetchExactMergeRefs = (
     ],
     { cwd: root, stdio: "pipe" },
   );
-  if (!recovery) {
+  const main = runGit([
+    "rev-parse",
+    "refs/remotes/origin/veroxa-controller-main",
+  ]);
+  const candidate = runGit([
+    "rev-parse",
+    "refs/remotes/origin/veroxa-controller-candidate",
+  ]);
+  if (candidate !== mergeRequest.expectedCandidateHead) {
+    throw new Error("trusted merge candidate ref drifted.");
+  }
+  let exactPullRequestMerge: string | null = null;
+  if (pullRequest.state === "open" && main === mergeRequest.expectedBaseHead) {
     execFileSync(
       "git",
       [
@@ -580,45 +596,44 @@ const fetchExactMergeRefs = (
       ],
       { cwd: root, stdio: "pipe" },
     );
+    exactPullRequestMerge = runGit([
+      "rev-parse",
+      "refs/remotes/origin/veroxa-controller-pr-merge",
+    ]);
   }
-  const main = runGit([
-    "rev-parse",
-    "refs/remotes/origin/veroxa-controller-main",
-  ]);
-  const candidate = runGit([
-    "rev-parse",
-    "refs/remotes/origin/veroxa-controller-candidate",
-  ]);
+  let integrationOnMain = false;
+  try {
+    execFileSync(
+      "git",
+      ["merge-base", "--is-ancestor", checkpoint.git.checkoutCommit, main],
+      { cwd: root, stdio: "pipe" },
+    );
+    integrationOnMain = true;
+  } catch {
+    integrationOnMain = false;
+  }
+  const refState = classifyTrustedMergeRefState({
+    mainHead: main,
+    expectedBaseHead: mergeRequest.expectedBaseHead,
+    integrationCommit: checkpoint.git.checkoutCommit,
+    integrationOnMain,
+    pullRequest,
+  });
   if (
-    candidate !== mergeRequest.expectedCandidateHead ||
-    (!recovery && main !== mergeRequest.expectedBaseHead) ||
-    (!recovery &&
-      runGit([
-        "rev-parse",
-        "refs/remotes/origin/veroxa-controller-pr-merge",
-      ]) !== checkpoint.git.checkoutCommit)
+    refState === "pre_cas" &&
+    exactPullRequestMerge !== checkpoint.git.checkoutCommit
   ) {
-    throw new Error("trusted merge remote refs drifted.");
+    throw new Error("trusted pull-request integration ref drifted.");
   }
-  if (recovery) {
-    try {
-      execFileSync(
-        "git",
-        ["merge-base", "--is-ancestor", checkpoint.git.checkoutCommit, main],
-        { cwd: root, stdio: "pipe" },
-      );
-    } catch {
-      throw new Error("recovered merge commit is not on live main.");
-    }
-  }
+  return refState;
 };
 
 const verifyCheckpointFromTrustedCode = (
   mergeRequest: TrustedMergeRequest,
   checkpoint: ReleaseCheckpointEnvelope,
-  recovery: boolean,
-): void => {
-  fetchExactMergeRefs(mergeRequest, checkpoint, recovery);
+  pullRequest: TrustedPullRequestSnapshot,
+): TrustedMergeRefState => {
+  const refState = fetchExactMergeRefs(mergeRequest, checkpoint, pullRequest);
   if (runGit(["status", "--porcelain"]) !== "") {
     throw new Error("trusted controller checkout is dirty.");
   }
@@ -677,6 +692,7 @@ const verifyCheckpointFromTrustedCode = (
       );
     }
   }
+  return refState;
 };
 
 const verifyIntegrationCommit = async (
@@ -758,10 +774,11 @@ interface MergeEvidence {
   checkpointValue: unknown;
   checks: TrustedCheckRunSnapshot[];
   reviewThreads: TrustedReviewThreadSnapshot[];
+  refState: TrustedMergeRefState;
 }
 const loadMergeEvidence = async (
   mergeRequest: TrustedMergeRequest,
-  recovery: boolean,
+  pullRequest: TrustedPullRequestSnapshot,
 ): Promise<MergeEvidence> => {
   if (
     loadedCandidateContractSha256 !== mergeRequest.checkpoint.contractSha256
@@ -857,7 +874,11 @@ const loadMergeEvidence = async (
     rmSync(temp, { recursive: true, force: true });
   }
   const checkpoint = parseReleaseCheckpointEnvelope(checkpointValue);
-  verifyCheckpointFromTrustedCode(mergeRequest, checkpoint, recovery);
+  const refState = verifyCheckpointFromTrustedCode(
+    mergeRequest,
+    checkpoint,
+    pullRequest,
+  );
 
   const checkRunsValue = await jsonFor(
     `${repositoryApi}/commits/${mergeRequest.expectedCandidateHead}/check-runs?filter=latest&per_page=100`,
@@ -1017,6 +1038,7 @@ const loadMergeEvidence = async (
     checkpointValue,
     checks,
     reviewThreads: await loadReviewThreads(),
+    refState,
   };
 };
 
@@ -1162,9 +1184,12 @@ const mergeRequest = request as TrustedMergeRequest;
 let snapshot = await loadSnapshot();
 let appliedMergeEvent = trustedMergeAppliedEvent(mergeRequest, snapshot);
 if (!appliedMergeEvent) {
-  const recovery = snapshot.pullRequest.state === "closed";
-  let evidence = await loadMergeEvidence(mergeRequest, recovery);
-  if (recovery) {
+  let evidence = await loadMergeEvidence(mergeRequest, snapshot.pullRequest);
+  let refAction: TrustedMergeRefAction = trustedMergeRefAction(
+    evidence.refState,
+    snapshot.pullRequest.state,
+  );
+  if (refAction === "reconcile_closed") {
     validateTrustedMergeRecovery(
       mergeRequest,
       snapshot,
@@ -1172,7 +1197,7 @@ if (!appliedMergeEvent) {
       evidence.checks,
       evidence.reviewThreads,
     );
-  } else {
+  } else if (refAction === "write_cas") {
     validateTrustedMergeRequest(
       mergeRequest,
       snapshot,
@@ -1182,48 +1207,53 @@ if (!appliedMergeEvent) {
     );
   }
 
-  // Re-fetch every mutable prerequisite immediately before the only ref write.
-  snapshot = await loadSnapshot();
-  evidence = await loadMergeEvidence(mergeRequest, recovery);
-  if (recovery) {
-    validateTrustedMergeRecovery(
-      mergeRequest,
-      snapshot,
-      evidence.checkpointValue,
-      evidence.checks,
-      evidence.reviewThreads,
+  if (refAction === "write_cas") {
+    // Re-fetch every mutable prerequisite immediately before the only ref write.
+    snapshot = await loadSnapshot();
+    evidence = await loadMergeEvidence(mergeRequest, snapshot.pullRequest);
+    refAction = trustedMergeRefAction(
+      evidence.refState,
+      snapshot.pullRequest.state,
     );
-  } else {
-    validateTrustedMergeRequest(
-      mergeRequest,
-      snapshot,
-      evidence.checkpointValue,
-      evidence.checks,
-      evidence.reviewThreads,
-    );
-    execFileSync(
-      "git",
-      [
-        "push",
-        `--force-with-lease=refs/heads/main:${mergeRequest.expectedBaseHead}`,
-        "origin",
-        `${evidence.checkpoint.git.checkoutCommit}:refs/heads/main`,
-      ],
-      {
-        cwd: root,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-        stdio: "pipe",
-      },
-    );
+    if (refAction === "write_cas") {
+      validateTrustedMergeRequest(
+        mergeRequest,
+        snapshot,
+        evidence.checkpointValue,
+        evidence.checks,
+        evidence.reviewThreads,
+      );
+      execFileSync(
+        "git",
+        [
+          "push",
+          `--force-with-lease=refs/heads/main:${mergeRequest.expectedBaseHead}`,
+          "origin",
+          `${evidence.checkpoint.git.checkoutCommit}:refs/heads/main`,
+        ],
+        {
+          cwd: root,
+          env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+          stdio: "pipe",
+        },
+      );
+      refAction = "wait_for_reconciliation";
+    }
+  }
+  if (refAction === "wait_for_reconciliation") {
     let mergedSnapshot: TrustedControllerSnapshot | null = null;
     for (let attempt = 1; attempt <= 12; attempt += 1) {
       const candidateSnapshot = await loadSnapshot();
-      if (
-        candidateSnapshot.pullRequest.state === "closed" &&
-        candidateSnapshot.pullRequest.merged &&
-        candidateSnapshot.pullRequest.mergeCommitSha ===
-          evidence.checkpoint.git.checkoutCommit
-      ) {
+      if (candidateSnapshot.pullRequest.state === "closed") {
+        if (
+          !candidateSnapshot.pullRequest.merged ||
+          candidateSnapshot.pullRequest.mergeCommitSha !==
+            evidence.checkpoint.git.checkoutCommit
+        ) {
+          throw new Error(
+            "GitHub closed the pull request with the wrong merge identity.",
+          );
+        }
         mergedSnapshot = candidateSnapshot;
         break;
       }
@@ -1233,11 +1263,22 @@ if (!appliedMergeEvent) {
     }
     if (!mergedSnapshot) {
       throw new Error(
-        "exact ref-CAS succeeded but GitHub did not reconcile the PR.",
+        "exact ref-CAS is applied but GitHub has not reconciled the PR yet; retry the same operation.",
       );
     }
     snapshot = mergedSnapshot;
   }
+  evidence = await loadMergeEvidence(mergeRequest, snapshot.pullRequest);
+  if (evidence.refState !== "cas_applied") {
+    throw new Error("trusted merge recovery lost the applied ref-CAS state.");
+  }
+  validateTrustedMergeRecovery(
+    mergeRequest,
+    snapshot,
+    evidence.checkpointValue,
+    evidence.checks,
+    evidence.reviewThreads,
+  );
   const mergeCommit = snapshot.pullRequest.mergeCommitSha;
   if (!mergeCommit) throw new Error("trusted merge commit is missing.");
   const event = mergeEventFor(

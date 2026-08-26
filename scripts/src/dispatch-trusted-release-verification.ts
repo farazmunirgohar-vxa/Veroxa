@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { selectExactVerificationRun } from "./verification-run-selection";
 
 const repository = process.env.GITHUB_REPOSITORY;
 const actor = process.env.GITHUB_ACTOR;
@@ -69,6 +70,8 @@ if (
 ) {
   throw new Error("controller result identity is invalid.");
 }
+const candidateHead = String(raw.candidateHead);
+const baseHead = String(raw.baseHead);
 
 const apiRoot = process.env.GITHUB_API_URL || "https://api.github.com";
 const repositoryApi = `${apiRoot}/repos/${repository}`;
@@ -112,39 +115,17 @@ const dispatchWorkflow = async (
 };
 const rerunPullRequestWorkflow = async (workflow: string): Promise<void> => {
   const response = await request(
-    `${repositoryApi}/actions/workflows/${workflow}/runs?event=pull_request&status=completed&per_page=100`,
+    `${repositoryApi}/actions/workflows/${workflow}/runs?event=pull_request&per_page=100`,
   );
   const value: unknown = await response.json();
-  if (!isObject(value) || !Array.isArray(value.workflow_runs)) {
-    throw new Error(`workflow ${workflow} run collection is malformed.`);
-  }
-  const matching = value.workflow_runs.filter(
-    (run) =>
-      isObject(run) &&
-      run.head_sha === raw.candidateHead &&
-      run.event === "pull_request" &&
-      run.path === `.github/workflows/${workflow}` &&
-      run.status === "completed" &&
-      typeof run.id === "number" &&
-      Number.isInteger(run.id),
-  );
-  matching.sort((left, right) => {
-    const leftAttempt =
-      isObject(left) && typeof left.run_attempt === "number"
-        ? left.run_attempt
-        : 0;
-    const rightAttempt =
-      isObject(right) && typeof right.run_attempt === "number"
-        ? right.run_attempt
-        : 0;
-    return rightAttempt - leftAttempt;
+  const selected = selectExactVerificationRun(value, {
+    repository,
+    workflowPath: `.github/workflows/${workflow}`,
+    pullRequestNumber: 223,
+    candidateHead,
+    baseHead,
   });
-  if (matching.length < 1 || !isObject(matching[0])) {
-    throw new Error(
-      `workflow ${workflow} has no exact completed pull-request run to rerun.`,
-    );
-  }
-  await request(`${repositoryApi}/actions/runs/${matching[0].id}/rerun`, {
+  await request(`${repositoryApi}/actions/runs/${selected.id}/rerun`, {
     method: "POST",
   });
 };

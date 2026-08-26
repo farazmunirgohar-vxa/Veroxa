@@ -1,6 +1,9 @@
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
+import Ajv2020 from "ajv/dist/2020.js";
+import addFormats from "ajv-formats";
+import type { AnySchema } from "ajv";
 import {
   assertCleanAttestationCheckout,
   resolveAttestationGitIdentity,
@@ -35,11 +38,185 @@ const must = (condition: boolean, message: string): void => {
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+const releaseContractKeys = [
+  "schemaVersion",
+  "recordKind",
+  "releaseId",
+  "createdAt",
+  "mutableStateAuthority",
+  "outcome",
+  "requiredGates",
+  "acceptanceCriteria",
+  "connectedSystems",
+  "review",
+  "controllerAuthority",
+  "authorityContract",
+  "externalActionLocks",
+  "evidencePolicy",
+] as const;
+const mutableAuthorityKeys = [
+  "kind",
+  "repository",
+  "issueNumber",
+  "url",
+  "eventMarker",
+  "issueBodySha256",
+  "genesisCommentId",
+  "genesisEventSha256",
+  "durablePrefixAnchor",
+  "durableCheckpointHighWater",
+] as const;
+const durableHighWaterKeys = [
+  "runId",
+  "runAttempt",
+  "checkRunId",
+  "artifactId",
+  "artifactName",
+  "artifactDigest",
+  "headSha",
+  "contractSha256",
+  "eventCount",
+  "finalCommentId",
+  "finalEventSha256",
+] as const;
+const controllerAuthorityKeys = [
+  "workflowPath",
+  "workflowName",
+  "dispatcherLogin",
+  "dispatcherId",
+  "commentAuthorLogin",
+  "commentAuthorId",
+  "commentAuthorType",
+  "requestMarker",
+  "provenanceEvidenceKind",
+  "provenanceArtifactPrefix",
+  "bootstrapOwnerEventsAllowedThroughMerge",
+  "controllerRequiredAfterMerge",
+] as const;
+const sameStringSet = (value: unknown, expected: readonly string[]): boolean =>
+  Array.isArray(value) &&
+  value.every((item) => typeof item === "string") &&
+  JSON.stringify([...value].sort()) === JSON.stringify([...expected].sort());
+const releaseContractSchemaParityFailures = (value: unknown): string[] => {
+  const schemaFailures: string[] = [];
+  const checkObjectShape = (
+    definition: unknown,
+    path: string,
+    expected: readonly string[],
+  ): Record<string, unknown> => {
+    if (!isObject(definition)) {
+      schemaFailures.push(`${path} schema definition is missing.`);
+      return {};
+    }
+    const properties = isObject(definition.properties)
+      ? definition.properties
+      : {};
+    if (
+      definition.type !== "object" ||
+      definition.additionalProperties !== false ||
+      !sameStringSet(definition.required, expected) ||
+      !sameStringSet(Object.keys(properties), expected)
+    ) {
+      schemaFailures.push(
+        `${path} schema keys drifted from the runtime parser.`,
+      );
+    }
+    return properties;
+  };
+  const rootProperties = checkObjectShape(
+    value,
+    "release",
+    releaseContractKeys,
+  );
+  const mutableProperties = checkObjectShape(
+    rootProperties.mutableStateAuthority,
+    "release.mutableStateAuthority",
+    mutableAuthorityKeys,
+  );
+  checkObjectShape(
+    mutableProperties.durableCheckpointHighWater,
+    "release.mutableStateAuthority.durableCheckpointHighWater",
+    durableHighWaterKeys,
+  );
+  checkObjectShape(
+    rootProperties.controllerAuthority,
+    "release.controllerAuthority",
+    controllerAuthorityKeys,
+  );
+  return schemaFailures;
+};
+
+const releaseContractValue = readJson(
+  "artifacts/veroxa/docs/release/CURRENT_RELEASE.json",
+);
+const releaseContractSchema = readJson(
+  "artifacts/veroxa/docs/release/release-contract.schema.json",
+);
+for (const failure of releaseContractSchemaParityFailures(
+  releaseContractSchema,
+)) {
+  failures.push(failure);
+}
+try {
+  const ajv = new Ajv2020({ allErrors: true, strict: true });
+  addFormats(ajv);
+  const validate = ajv.compile(releaseContractSchema as AnySchema);
+  if (!validate(releaseContractValue)) {
+    failures.push(
+      `CURRENT_RELEASE.json fails its canonical JSON Schema: ${ajv.errorsText(validate.errors, { separator: "; " })}`,
+    );
+  }
+} catch (error) {
+  failures.push(
+    `Release contract JSON Schema could not be compiled: ${error instanceof Error ? error.message : String(error)}`,
+  );
+}
+for (const [name, mutate] of [
+  [
+    "missing mutable authority digest",
+    (schema: Record<string, unknown>) => {
+      const properties = isObject(schema.properties) ? schema.properties : {};
+      const mutable = isObject(properties.mutableStateAuthority)
+        ? properties.mutableStateAuthority
+        : {};
+      const mutableProperties = isObject(mutable.properties)
+        ? mutable.properties
+        : {};
+      delete mutableProperties.issueBodySha256;
+    },
+  ],
+  [
+    "missing durable high-water control",
+    (schema: Record<string, unknown>) => {
+      const properties = isObject(schema.properties) ? schema.properties : {};
+      const mutable = isObject(properties.mutableStateAuthority)
+        ? properties.mutableStateAuthority
+        : {};
+      const mutableProperties = isObject(mutable.properties)
+        ? mutable.properties
+        : {};
+      delete mutableProperties.durableCheckpointHighWater;
+    },
+  ],
+  [
+    "missing controller authority",
+    (schema: Record<string, unknown>) => {
+      const properties = isObject(schema.properties) ? schema.properties : {};
+      delete properties.controllerAuthority;
+    },
+  ],
+] as const) {
+  const fixture = structuredClone(releaseContractSchema);
+  if (isObject(fixture)) mutate(fixture);
+  must(
+    releaseContractSchemaParityFailures(fixture).length > 0,
+    `Schema parity accepted ${name}.`,
+  );
+}
+
 let contract: ReturnType<typeof parseReleaseContract> | null = null;
 try {
-  contract = parseReleaseContract(
-    readJson("artifacts/veroxa/docs/release/CURRENT_RELEASE.json"),
-  );
+  contract = parseReleaseContract(releaseContractValue);
 } catch (error) {
   failures.push(error instanceof Error ? error.message : String(error));
 }

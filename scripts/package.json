@@ -48,6 +48,8 @@
   },
   "devDependencies": {
     "@types/node": "catalog:",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
     "esbuild": "0.27.3",
     "tsx": "catalog:",
     "yaml": "2.8.4"

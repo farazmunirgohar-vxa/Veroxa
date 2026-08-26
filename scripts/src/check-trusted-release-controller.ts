@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { parseReleaseContract } from "./release-controller";
 import { parseControllerOperationIntent } from "./controller-operation-provenance";
 import { parseHostedCheckAttestation } from "./hosted-check-attestation";
+import { selectExactVerificationRun } from "./verification-run-selection";
 import {
   createReleaseLedgerTailCommitment,
   formatReleaseEventComment,
@@ -16,11 +17,13 @@ import {
   type ReleaseTransitionEvent,
 } from "./release-ledger";
 import {
+  classifyTrustedMergeRefState,
   materializeTrustedAppendEvent,
   mergeEventFor,
   parseTrustedControllerRequest,
   trustedAppendAppliedState,
   trustedControllerOperationId,
+  trustedMergeRefAction,
   trustedMergeAppliedEvent,
   validateTrustedAppendRequest,
   validateTrustedMergeEventAppend,
@@ -360,6 +363,143 @@ const expectAccept = (name: string, action: () => unknown): void => {
   }
 };
 
+expectAccept("exact pre-CAS ref state", () => {
+  if (
+    classifyTrustedMergeRefState({
+      mainHead: base,
+      expectedBaseHead: base,
+      integrationCommit: checkout,
+      integrationOnMain: false,
+      pullRequest: premergePull,
+    }) !== "pre_cas"
+  ) {
+    throw new Error("pre-CAS ref state was not classified exactly.");
+  }
+});
+expectAccept("applied CAS with an open PR", () => {
+  if (
+    classifyTrustedMergeRefState({
+      mainHead: checkout,
+      expectedBaseHead: base,
+      integrationCommit: checkout,
+      integrationOnMain: true,
+      pullRequest: premergePull,
+    }) !== "cas_applied"
+  ) {
+    throw new Error("open post-CAS ref state was not recoverable.");
+  }
+  if (
+    trustedMergeRefAction("cas_applied", "open") !== "wait_for_reconciliation"
+  ) {
+    throw new Error("open post-CAS retry attempted a second ref write.");
+  }
+});
+expectAccept("pre-CAS state requires the one ref write", () => {
+  if (trustedMergeRefAction("pre_cas", "open") !== "write_cas") {
+    throw new Error("pre-CAS state did not select its exact ref write.");
+  }
+});
+expectReject("closed pre-CAS action", () =>
+  trustedMergeRefAction("pre_cas", "closed"),
+);
+expectReject("foreign main ref state", () =>
+  classifyTrustedMergeRefState({
+    mainHead: replacement,
+    expectedBaseHead: base,
+    integrationCommit: checkout,
+    integrationOnMain: false,
+    pullRequest: premergePull,
+  }),
+);
+expectReject("closed-unmerged ref state", () =>
+  classifyTrustedMergeRefState({
+    mainHead: checkout,
+    expectedBaseHead: base,
+    integrationCommit: checkout,
+    integrationOnMain: true,
+    pullRequest: { ...premergePull, state: "closed", merged: false },
+  }),
+);
+
+const verificationRun = (
+  id: number,
+  runNumber: number,
+  runAttempt: number,
+  runBase: string,
+  status = "completed",
+) => ({
+  id,
+  run_number: runNumber,
+  run_attempt: runAttempt,
+  created_at: `2026-08-26T00:${String(runNumber).padStart(2, "0")}:00Z`,
+  event: "pull_request",
+  path: ".github/workflows/ci.yml",
+  status,
+  head_sha: candidate,
+  repository: { full_name: contract.mutableStateAuthority.repository },
+  head_repository: { full_name: contract.mutableStateAuthority.repository },
+  pull_requests: [
+    {
+      number: request.pullRequestNumber,
+      head: {
+        sha: candidate,
+        repo: { full_name: contract.mutableStateAuthority.repository },
+      },
+      base: {
+        sha: runBase,
+        repo: { full_name: contract.mutableStateAuthority.repository },
+      },
+    },
+  ],
+});
+const verificationSelectionInput = {
+  repository: contract.mutableStateAuthority.repository,
+  workflowPath: ".github/workflows/ci.yml",
+  pullRequestNumber: request.pullRequestNumber,
+  candidateHead: candidate,
+  baseHead: base,
+};
+expectAccept("newest current-base verification run", () => {
+  const selected = selectExactVerificationRun(
+    {
+      workflow_runs: [
+        verificationRun(9001, 20, 3, base),
+        verificationRun(9002, 21, 1, base),
+        verificationRun(9003, 22, 5, replacement),
+      ],
+    },
+    verificationSelectionInput,
+  );
+  if (selected.id !== 9002 || selected.runAttempt !== 1) {
+    throw new Error("stale high-attempt verification run won selection.");
+  }
+});
+expectReject("no current-base verification run", () =>
+  selectExactVerificationRun(
+    { workflow_runs: [verificationRun(9003, 22, 5, replacement)] },
+    verificationSelectionInput,
+  ),
+);
+expectReject("newest current-base run still executing", () =>
+  selectExactVerificationRun(
+    {
+      workflow_runs: [
+        verificationRun(9001, 20, 3, base),
+        verificationRun(9002, 21, 1, base, "in_progress"),
+      ],
+    },
+    verificationSelectionInput,
+  ),
+);
+expectReject("foreign verification head repository", () => {
+  const foreign = verificationRun(9002, 21, 1, base);
+  foreign.head_repository.full_name = "foreign/repository";
+  return selectExactVerificationRun(
+    { workflow_runs: [foreign] },
+    verificationSelectionInput,
+  );
+});
+
 const blockerBase: ReleaseTransitionEvent = {
   ...reviewed,
   sequence: 3,
@@ -597,6 +737,22 @@ const mergedPull = {
   mergeCommitOnBase: true,
 };
 const recoverySnapshot = { ...snapshot, pullRequest: mergedPull };
+expectAccept("closed exact post-CAS ref state", () => {
+  if (
+    classifyTrustedMergeRefState({
+      mainHead: checkout,
+      expectedBaseHead: base,
+      integrationCommit: checkout,
+      integrationOnMain: true,
+      pullRequest: mergedPull,
+    }) !== "cas_applied"
+  ) {
+    throw new Error("closed post-CAS ref state was not recoverable.");
+  }
+  if (trustedMergeRefAction("cas_applied", "closed") !== "reconcile_closed") {
+    throw new Error("closed post-CAS state did not select reconciliation.");
+  }
+});
 validateTrustedMergeRecovery(
   request,
   recoverySnapshot,

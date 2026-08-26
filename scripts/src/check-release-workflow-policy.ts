@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parse } from "yaml";
@@ -51,7 +52,7 @@ const nodePin = "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020";
 const uploadPin =
   "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02";
 const pristineCheckoutCommand =
-  'test -z "$(git status --porcelain --untracked-files=all)"';
+  'test "$(git rev-parse HEAD)" = "$GITHUB_SHA" && test -z "$(git status --porcelain --untracked-files=all)"';
 const hostedAttestationGeneratorSource = readFileSync(
   resolve(root, "scripts/trusted/generate-hosted-check-attestation.mjs"),
   "utf8",
@@ -81,24 +82,92 @@ const requiredWorkflows = {
       contents: "read",
       issues: "read",
     },
+    topLevelKeys: ["name", "on", "permissions", "concurrency", "jobs"],
+    triggerKeys: [
+      "workflow_dispatch",
+      "pull_request",
+      "push",
+      "issue_comment",
+      "issues",
+    ],
+    jobKeys: ["if", "name", "runs-on", "timeout-minutes", "steps"],
+    stepNames: [
+      "Checkout",
+      "Verify pristine exact checkout",
+      "Setup Node.js",
+      "Enable pnpm with Corepack",
+      "Install dependencies",
+      "Verify repository boundary and release policy",
+      "Typecheck",
+      "Build",
+      "Current Veroxa guardrails",
+      "Resolve prior durable release checkpoint",
+      "Validate final live structured release ledger",
+      "Generate gate-bound release checkpoint",
+      "Upload durable release checkpoint",
+    ],
   },
   ".github/workflows/sites-verify.yml": {
     workflowName: "Sites Verify",
     jobKey: "verify",
     jobName: "Sites Verify",
     permissions: { contents: "read" },
+    topLevelKeys: ["name", "on", "permissions", "concurrency", "jobs"],
+    triggerKeys: ["workflow_dispatch", "pull_request", "push"],
+    jobKeys: ["name", "runs-on", "timeout-minutes", "defaults", "steps"],
+    stepNames: [
+      "Checkout",
+      "Verify pristine exact checkout",
+      "Setup Node.js",
+      "Install Sites dependencies",
+      "Build, validate artifact, and test rendered routes",
+      "Lint Sites delivery layer",
+      "Generate exact hosted-check attestation",
+      "Upload exact hosted-check attestation",
+    ],
   },
   ".github/workflows/supabase-verify.yml": {
     workflowName: "Supabase Verify",
     jobKey: "database",
     jobName: "Supabase Verify",
     permissions: { contents: "read" },
+    topLevelKeys: ["name", "on", "permissions", "jobs"],
+    triggerKeys: ["workflow_dispatch", "pull_request", "push"],
+    jobKeys: ["name", "runs-on", "timeout-minutes", "steps"],
+    stepNames: [
+      checkoutPin,
+      "Verify pristine exact checkout",
+      "supabase/setup-cli@ab058987d8d6c725971f6cf9d0b5c98467e30bd1",
+      "denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed",
+      "Verify pinned CLI and reviewed config",
+      "Verify Edge functions",
+      "Apply the frozen v4 chain and four reviewed follow-ups",
+      "Run database tests",
+      "Verify tests queued no outbound database request",
+      "Lint database functions",
+      "Generate exact hosted-check attestation",
+      "Upload exact hosted-check attestation",
+    ],
   },
   ".github/workflows/veroxa-verify.yml": {
     workflowName: "Veroxa Verify",
     jobKey: "verify",
     jobName: "Veroxa Verify",
     permissions: { contents: "read", issues: "read" },
+    topLevelKeys: ["name", "on", "permissions", "concurrency", "jobs"],
+    triggerKeys: ["workflow_dispatch", "pull_request", "push"],
+    jobKeys: ["name", "runs-on", "timeout-minutes", "steps"],
+    stepNames: [
+      "Checkout",
+      "Verify pristine exact checkout",
+      "Setup Node.js",
+      "Enable pnpm with Corepack",
+      "Install dependencies",
+      "Typecheck",
+      "Veroxa verify",
+      "Generate exact hosted-check attestation",
+      "Upload exact hosted-check attestation",
+    ],
   },
 } as const;
 const controllerPath = ".github/workflows/release-controller.yml";
@@ -127,23 +196,59 @@ const requiredWorkflowFailures = (
     if (!condition) problems.push(message);
   };
   const policy = requiredWorkflows[path];
+  requireValue(
+    exactKeys(workflow, policy.topLevelKeys),
+    "top-level workflow controls drifted",
+  );
   requireValue(workflow.name === policy.workflowName, "workflow name drifted");
   requireValue(
     same(objectAt(workflow.permissions), policy.permissions),
     "permissions are not the exact read-only allowlist",
   );
+  const expectedConcurrency =
+    path === ".github/workflows/ci.yml"
+      ? {
+          group: "veroxa-release-controller-${{ github.repository }}",
+          "cancel-in-progress": false,
+        }
+      : path === ".github/workflows/sites-verify.yml"
+        ? {
+            group: "sites-verify-${{ github.workflow }}-${{ github.ref }}",
+            "cancel-in-progress": true,
+          }
+        : path === ".github/workflows/veroxa-verify.yml"
+          ? {
+              group: "veroxa-verify-${{ github.workflow }}-${{ github.ref }}",
+              "cancel-in-progress": true,
+            }
+          : undefined;
+  requireValue(
+    expectedConcurrency === undefined
+      ? !("concurrency" in workflow)
+      : same(objectAt(workflow.concurrency), expectedConcurrency),
+    "workflow concurrency controls drifted",
+  );
   const triggers = objectAt(workflow.on);
   requireValue(
-    "workflow_dispatch" in triggers &&
-      "pull_request" in triggers &&
-      "push" in triggers,
-    "required trigger is missing",
+    exactKeys(triggers, policy.triggerKeys),
+    "trigger allowlist drifted",
   );
   const pullRequest = objectAt(triggers.pull_request);
+  const expectedPullRequest =
+    path === ".github/workflows/ci.yml"
+      ? {
+          types: [
+            "opened",
+            "synchronize",
+            "reopened",
+            "converted_to_draft",
+            "ready_for_review",
+          ],
+          branches: ["main"],
+        }
+      : { branches: ["main"] };
   requireValue(
-    same(arrayAt(pullRequest.branches), ["main"]) &&
-      !("paths" in pullRequest) &&
-      !("paths-ignore" in pullRequest),
+    same(pullRequest, expectedPullRequest),
     "pull-request trigger does not cover every change into main",
   );
   requireValue(
@@ -165,15 +270,53 @@ const requiredWorkflowFailures = (
     same(workflowDispatch, { inputs: expectedDispatchInputs }),
     "manual exact-head inputs drifted",
   );
+  if (path === ".github/workflows/ci.yml") {
+    requireValue(
+      same(objectAt(triggers.issue_comment), {
+        types: ["created", "edited", "deleted"],
+      }) &&
+        same(objectAt(triggers.issues), {
+          types: ["edited", "closed", "reopened", "locked", "unlocked"],
+        }),
+      "release-ledger readback triggers drifted",
+    );
+  }
   const jobs = objectAt(workflow.jobs);
   requireValue(
-    policy.jobKey in jobs,
-    `canonical ${policy.jobKey} job is missing`,
+    exactKeys(jobs, [policy.jobKey]),
+    `canonical ${policy.jobKey} job allowlist drifted`,
   );
   const job = objectAt(jobs[policy.jobKey]);
+  requireValue(exactKeys(job, policy.jobKeys), "job controls drifted");
   requireValue(job.name === policy.jobName, "hosted check job name drifted");
+  requireValue(
+    job["runs-on"] === "ubuntu-latest" && job["timeout-minutes"] === 20,
+    "job runtime or timeout drifted",
+  );
+  if (path === ".github/workflows/ci.yml") {
+    requireValue(
+      job.if ===
+        "github.event_name != 'issue_comment' && github.event_name != 'issues' || github.event.issue.user.login == github.repository_owner && github.event.issue.number == 222",
+      "CI ledger-event job guard drifted",
+    );
+  }
+  if (path === ".github/workflows/sites-verify.yml") {
+    requireValue(
+      same(objectAt(job.defaults), {
+        run: { "working-directory": "artifacts/veroxa-sites" },
+      }),
+      "Sites working-directory boundary drifted",
+    );
+  }
   const steps = stepsFor(workflow, policy.jobKey);
   requireValue(steps.length > 0, "workflow has no steps");
+  requireValue(
+    same(
+      steps.map((step) => step.name ?? step.uses),
+      policy.stepNames,
+    ),
+    "critical step allowlist or order drifted",
+  );
   requireValue(usesArePinned(steps), "remote action is not pinned by commit");
   const checkout = steps.find((step) =>
     String(step.uses ?? "").startsWith("actions/checkout@"),
@@ -203,11 +346,17 @@ const requiredWorkflowFailures = (
     "verification workflow enables paid AI calls",
   );
   if (path === ".github/workflows/ci.yml") {
-    const names = steps.map((step) => step.name);
+    const finalSteps = steps.slice(-3);
     requireValue(
-      names.at(-1) === "Upload durable release checkpoint" &&
-        steps.at(-1)?.uses === uploadPin,
-      "durable checkpoint is not the final pinned upload",
+      same(
+        finalSteps.map((step) => step.name),
+        [
+          "Validate final live structured release ledger",
+          "Generate gate-bound release checkpoint",
+          "Upload durable release checkpoint",
+        ],
+      ) && finalSteps[2]?.uses === uploadPin,
+      "final live read, checkpoint generation, and pinned upload are not adjacent and terminal",
     );
     const policyStep = steps.find(
       (step) => step.name === "Verify repository boundary and release policy",
@@ -224,15 +373,6 @@ const requiredWorkflowFailures = (
     ]) {
       requireValue(policyRun.includes(command), `CI omits ${command}`);
     }
-    requireValue(
-      steps.some(
-        (step) => step.name === "Validate final live structured release ledger",
-      ) &&
-        steps.some(
-          (step) => step.name === "Generate gate-bound release checkpoint",
-        ),
-      "CI omits final live ledger or checkpoint generation",
-    );
     for (const step of steps) {
       requireValue(!("if" in step), "CI critical step is skippable");
       requireValue(
@@ -265,6 +405,12 @@ const requiredWorkflowFailures = (
       requireValue(
         !("continue-on-error" in step),
         "hosted verification step suppresses failure",
+      );
+    }
+    for (const step of finalSteps) {
+      requireValue(
+        !("continue-on-error" in step),
+        "hosted attestation step suppresses failure",
       );
     }
   }
@@ -458,12 +604,42 @@ for (const problem of repositoryAuthorityFailures(parsed)) {
 }
 must(
   hostedAttestationGeneratorSource.includes(
-    'git(\n  "status",\n  "--porcelain",\n  "--untracked-files=no",\n)',
+    'const liveCheckoutCommit = git("rev-parse", "HEAD")',
   ) &&
+    hostedAttestationGeneratorSource.includes(
+      'const liveCheckoutTree = git("rev-parse", "HEAD^{tree}")',
+    ) &&
+    hostedAttestationGeneratorSource.includes(
+      'git("rev-list", "--parents", "-n", "1", "HEAD")',
+    ) &&
+    hostedAttestationGeneratorSource.includes(
+      "liveCheckoutCommit !== integrationCommit",
+    ) &&
+    hostedAttestationGeneratorSource.includes(
+      'const trackedStatus = git("status", "--porcelain", "--untracked-files=no")',
+    ) &&
     hostedAttestationGeneratorSource.includes(
       "hosted check tracked source or index is dirty",
     ),
   "hosted attestation does not prove tracked source and index remain unchanged after verification.",
+);
+let hostedGeneratorSelfTestPassed = false;
+try {
+  execFileSync(
+    process.execPath,
+    [
+      resolve(root, "scripts/trusted/generate-hosted-check-attestation.mjs"),
+      "--self-test",
+    ],
+    { stdio: "pipe" },
+  );
+  hostedGeneratorSelfTestPassed = true;
+} catch {
+  hostedGeneratorSelfTestPassed = false;
+}
+must(
+  hostedGeneratorSelfTestPassed,
+  "hosted attestation adversarial checkout self-test failed.",
 );
 
 const expectReject = (
@@ -503,6 +679,23 @@ expectReject("mutable hosted action tag", (fixture) => {
   stepsFor(fixture[path]!, "verify")[0]!.uses = "actions/checkout@v4";
   return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
 });
+expectReject("an extra verification trigger", (fixture) => {
+  const path = ".github/workflows/sites-verify.yml";
+  objectAt(fixture[path]!.on).schedule = [{ cron: "0 0 * * *" }];
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("an extra verification job", (fixture) => {
+  const path = ".github/workflows/veroxa-verify.yml";
+  objectAt(fixture[path]!.jobs).bypass = structuredClone(
+    objectAt(objectAt(fixture[path]!.jobs).verify),
+  );
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("job-level failure suppression", (fixture) => {
+  const path = ".github/workflows/supabase-verify.yml";
+  objectAt(objectAt(fixture[path]!.jobs).database)["continue-on-error"] = true;
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
 expectReject("missing hosted attestation", (fixture) => {
   const path = ".github/workflows/veroxa-verify.yml";
   const steps = stepsFor(fixture[path]!, "verify").slice(0, -2);
@@ -514,6 +707,39 @@ expectReject("missing pristine checkout guard", (fixture) => {
   const steps = stepsFor(fixture[path]!, "database");
   steps.splice(1, 1);
   objectAt(objectAt(fixture[path]!.jobs).database).steps = steps;
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("a clean but wrong hosted HEAD guard", (fixture) => {
+  const path = ".github/workflows/sites-verify.yml";
+  stepsFor(fixture[path]!, "verify")[1]!.run =
+    'test -z "$(git status --porcelain --untracked-files=all)"';
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("reordered CI final checkpoint steps", (fixture) => {
+  const path = ".github/workflows/ci.yml";
+  const steps = stepsFor(fixture[path]!, "checks");
+  [steps[10], steps[11]] = [steps[11]!, steps[10]!];
+  objectAt(objectAt(fixture[path]!.jobs).checks).steps = steps;
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("an intervening writer before CI upload", (fixture) => {
+  const path = ".github/workflows/ci.yml";
+  const steps = stepsFor(fixture[path]!, "checks");
+  steps.splice(12, 0, {
+    name: "Intervening writer",
+    run: "printf drift >> artifacts/veroxa/docs/release/CURRENT_RELEASE.json",
+  });
+  objectAt(objectAt(fixture[path]!.jobs).checks).steps = steps;
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("an intervening hosted writer", (fixture) => {
+  const path = ".github/workflows/veroxa-verify.yml";
+  const steps = stepsFor(fixture[path]!, "verify");
+  steps.splice(-1, 0, {
+    name: "Intervening writer",
+    run: "printf drift >> package.json",
+  });
+  objectAt(objectAt(fixture[path]!.jobs).verify).steps = steps;
   return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
 });
 expectReject("skippable CI checkpoint generation", (fixture) => {
