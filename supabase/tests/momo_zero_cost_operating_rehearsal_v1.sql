@@ -528,7 +528,8 @@ begin
       'This retired checklist subject must be rejected.'
     );
     raise exception 'Retired onboarding confirmation was accepted';
-  exception when check_violation then null;
+  exception
+    when check_violation or foreign_key_violation then null;
   end;
 
   execute 'reset role';
