@@ -9,7 +9,7 @@ export interface ControllerOperationIntent {
   operationId: string;
   requestSha256: string;
   releaseId: string;
-  operation: "append_event" | "merge";
+  operation: "append_event" | "merge" | "initialize_release";
   runId: number;
   runAttempt: number;
   workflowSha: string;
@@ -84,7 +84,9 @@ export function parseControllerOperationIntent(
   if (
     value.schemaVersion !== 1 ||
     value.recordKind !== "veroxa_controller_operation_intent" ||
-    (value.operation !== "append_event" && value.operation !== "merge") ||
+    (value.operation !== "append_event" &&
+      value.operation !== "merge" &&
+      value.operation !== "initialize_release") ||
     value.actorLogin !== "farazmunirgohar-vxa" ||
     value.actorId !== 287048686 ||
     value.triggeringActorLogin !== "farazmunirgohar-vxa" ||

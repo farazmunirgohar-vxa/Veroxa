@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import {
+  hasReleaseInitializationReceipt,
   isReleaseStage,
   isReleaseStatus,
+  isVirginReleaseSeed,
   releaseStages,
   type ReleaseContract,
   type ReleaseStage,
@@ -11,6 +13,8 @@ import {
 
 export const releaseEventMarker = "veroxa-release-transition:v1" as const;
 export const releaseLedgerMarker = "veroxa-release-ledger:v1" as const;
+const successorLedgerInitializationMarker =
+  "veroxa-successor-release-initialization:v1" as const;
 
 export interface ReleaseEvidence {
   kind: string;
@@ -46,6 +50,8 @@ export interface GithubIssueSnapshot {
   locked: boolean;
   body: string;
   authorLogin: string;
+  authorId?: number;
+  authorType?: string;
 }
 
 export interface GithubIssueCommentSnapshot {
@@ -301,6 +307,31 @@ const requiredEvidence: Record<ReleaseStage, readonly string[]> = {
   site_deployed: ["sites_deployment"],
   live_verified: ["live_readback", "role_lock_verification"],
   closed: ["closeout_summary"],
+};
+
+const renderedSuccessorLedgerBody = (
+  contract: ReleaseContract,
+): string => {
+  if (!hasReleaseInitializationReceipt(contract)) {
+    throw new Error("only a receipt-bound successor has a rendered successor ledger.");
+  }
+  return [
+    `<!-- ${releaseLedgerMarker} -->`,
+    `<!-- ${successorLedgerInitializationMarker} ${contract.initialization.initializationKey} -->`,
+    "",
+    "# Release ledger",
+    "",
+    `- Release ID: \`${contract.releaseId}\``,
+    `- Outcome: ${contract.outcome}`,
+    "- Contract: `artifacts/veroxa/docs/release/CURRENT_RELEASE.json`",
+    "- Transition protocol: append-only structured issue comments",
+    "",
+    "This body is immutable release context. Mutable release state exists only in controller-authored transition comments.",
+    "",
+    "## Acceptance criteria",
+    "",
+    ...contract.acceptanceCriteria.map((criterion) => `- ${criterion}`),
+  ].join("\n");
 };
 
 const recoveryEvidence: Record<ReleaseStage, readonly string[]> = {
@@ -623,6 +654,11 @@ export function validateReleaseLedger(
   requiredPrefixTail: ReleaseLedgerTailCommitment | null = null,
 ): ValidatedReleaseLedger {
   const authority = contract.mutableStateAuthority;
+  if (isVirginReleaseSeed(contract)) {
+    throw new Error(
+      "a virgin v2 seed has no live ledger; only initialize_release may consume it.",
+    );
+  }
   if (authority.eventMarker !== releaseEventMarker) {
     throw new Error(
       "release contract event marker does not match the v1 ledger parser.",
@@ -634,9 +670,18 @@ export function validateReleaseLedger(
     );
   }
   const expectedOwner = authority.repository.split("/")[0];
-  if (issue.authorLogin !== expectedOwner) {
+  const issueOwnedByPinnedController =
+    issue.authorLogin === contract.controllerAuthority.commentAuthorLogin &&
+    issue.authorId === contract.controllerAuthority.commentAuthorId &&
+    issue.authorType === contract.controllerAuthority.commentAuthorType;
+  if (
+    (contract.schemaVersion === 1 && issue.authorLogin !== expectedOwner) ||
+    (contract.schemaVersion === 2 && !issueOwnedByPinnedController)
+  ) {
     throw new Error(
-      "release ledger issue must be owned by the canonical repository owner.",
+      contract.schemaVersion === 2
+        ? "a v2 release ledger issue must be created by the pinned controller bot."
+        : "release ledger issue must be owned by the canonical repository owner.",
     );
   }
   if (!issue.locked) {
@@ -660,6 +705,14 @@ export function validateReleaseLedger(
   if (!issue.body.includes(`Release ID: \`${contract.releaseId}\``)) {
     throw new Error(
       "release ledger issue body does not match the contract release ID.",
+    );
+  }
+  if (
+    hasReleaseInitializationReceipt(contract) &&
+    issue.body !== renderedSuccessorLedgerBody(contract)
+  ) {
+    throw new Error(
+      "materialized successor contract does not bind its exact controller-rendered ledger issue.",
     );
   }
   if (
@@ -762,6 +815,33 @@ export function validateReleaseLedger(
         throw new Error(
           "release ledger genesis hash does not match its immutable contract anchor.",
         );
+      }
+      if (hasReleaseInitializationReceipt(contract)) {
+        const initialization = contract.initialization;
+        const operation = controllerOperationEvidence(contract, event);
+        const contractEvidence = event.evidence.find(
+          (item) => item.kind === "release_contract",
+        );
+        const baselineEvidence = event.evidence.find(
+          (item) => item.kind === "connected_baseline",
+        );
+        if (
+          event.evidence.length !== 3 ||
+          operation.digest !== initialization.operationId ||
+          operation.url !==
+            `https://github.com/${authority.repository}/actions/runs/` +
+              `${initialization.controllerRunId}/attempts/${initialization.controllerRunAttempt}` ||
+          contractEvidence?.url !==
+            `https://github.com/${authority.repository}/blob/` +
+              `${initialization.seedCandidateHead}/artifacts/veroxa/docs/release/CURRENT_RELEASE.json` ||
+          baselineEvidence?.url !==
+            `https://github.com/${authority.repository}/issues/` +
+              `${initialization.predecessorIssueNumber}`
+        ) {
+          throw new Error(
+            "receipt-bound successor genesis does not match its immutable controller receipt.",
+          );
+        }
       }
     } else {
       if (!previousEvent || !previousHash)

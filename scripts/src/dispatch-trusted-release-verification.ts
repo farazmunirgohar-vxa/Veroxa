@@ -28,6 +28,12 @@ if (!token || !resultPath) {
 const result = parseTrustedVerificationDispatchResult(
   JSON.parse(readFileSync(resultPath, "utf8")),
 );
+if (result.operation === "initialize_release") {
+  console.log(
+    "PASS: successor genesis is intentionally verification-free until its receipt and first durable checkpoint are materialized in the draft PR.",
+  );
+  process.exit(0);
+}
 
 const apiRoot = process.env.GITHUB_API_URL || "https://api.github.com";
 const repositoryApi = `${apiRoot}/repos/${repository}`;

@@ -29,9 +29,10 @@ jobs:
       github.triggering_actor == github.repository_owner &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
-       github.event.issue.number == 222 &&
-       github.event.sender.id == 287048686 &&
-       startsWith(github.event.comment.body, '<!-- veroxa-controller-request:v1'))
+       (github.event_name == 'issue_comment' &&
+        github.event.sender.login == github.repository_owner &&
+        github.event.sender.id == 287048686 &&
+        startsWith(github.event.comment.body, '<!-- veroxa-controller-request:v1')))
     name: Trusted release control
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -71,6 +72,14 @@ jobs:
           VEROXA_CONTROLLER_REQUEST_BASE64: ${{ inputs.request_base64 }}
           VEROXA_CONTROLLER_RESULT_OUTPUT: ${{ runner.temp }}/veroxa-controller-operation-result.json
         run: node scripts/dist/run-trusted-release-controller.mjs
+
+      - name: Upload immutable operation result
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: veroxa-controller-result-v1-${{ steps.prepare.outputs.operation-id }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/veroxa-controller-operation-result.json
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Dispatch exact verification
         env:

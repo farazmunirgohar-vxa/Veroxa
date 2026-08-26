@@ -16,7 +16,7 @@ import {
   validateCheckpointArtifactMetadata,
   type CanonicalWorkflowRun,
 } from "./release-checkpoint-continuity";
-import { parseReleaseContract } from "./release-controller";
+import { isSeedPendingRelease, parseReleaseContract } from "./release-controller";
 import { stableJson } from "./release-ledger";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -102,6 +102,25 @@ const canonicalJobConclusion = async (
 };
 
 const highWater = contract.mutableStateAuthority.durableCheckpointHighWater;
+if (isSeedPendingRelease(contract)) {
+  const githubOutput = process.env.GITHUB_OUTPUT;
+  if (githubOutput) {
+    writeFileSync(
+      githubOutput,
+      `release-id=${contract.releaseId}\ncheckpoint-found=false\n`,
+      { encoding: "utf8", flag: "a" },
+    );
+  }
+  console.log(
+    "PASS: v2 seed deliberately has no prior durable checkpoint before its first accepted CI checkpoint.",
+  );
+  process.exit(0);
+}
+if (!highWater) {
+  throw new Error(
+    "only a v2 seed may omit durableCheckpointHighWater.",
+  );
+}
 const pinnedRunValue = await fetchJson(
   `${apiRoot}/repos/${repository}/actions/runs/${highWater.runId}/attempts/${highWater.runAttempt}`,
 );

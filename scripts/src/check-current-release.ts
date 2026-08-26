@@ -54,6 +54,10 @@ const releaseContractKeys = [
   "externalActionLocks",
   "evidencePolicy",
 ] as const;
+const releaseContractPropertyKeys = [
+  ...releaseContractKeys,
+  "initialization",
+] as const;
 const mutableAuthorityKeys = [
   "kind",
   "repository",
@@ -103,6 +107,7 @@ const releaseContractSchemaParityFailures = (value: unknown): string[] => {
     definition: unknown,
     path: string,
     expected: readonly string[],
+    propertyKeys: readonly string[] = expected,
   ): Record<string, unknown> => {
     if (!isObject(definition)) {
       schemaFailures.push(`${path} schema definition is missing.`);
@@ -115,7 +120,7 @@ const releaseContractSchemaParityFailures = (value: unknown): string[] => {
       definition.type !== "object" ||
       definition.additionalProperties !== false ||
       !sameStringSet(definition.required, expected) ||
-      !sameStringSet(Object.keys(properties), expected)
+      !sameStringSet(Object.keys(properties), propertyKeys)
     ) {
       schemaFailures.push(
         `${path} schema keys drifted from the runtime parser.`,
@@ -127,14 +132,22 @@ const releaseContractSchemaParityFailures = (value: unknown): string[] => {
     value,
     "release",
     releaseContractKeys,
+    releaseContractPropertyKeys,
   );
   const mutableProperties = checkObjectShape(
     rootProperties.mutableStateAuthority,
     "release.mutableStateAuthority",
     mutableAuthorityKeys,
   );
+  const highWaterSchema = mutableProperties.durableCheckpointHighWater;
+  const highWaterDefinition =
+    isObject(highWaterSchema) && Array.isArray(highWaterSchema.oneOf)
+      ? highWaterSchema.oneOf.find(
+          (candidate) => isObject(candidate) && candidate.type === "object",
+        )
+      : highWaterSchema;
   checkObjectShape(
-    mutableProperties.durableCheckpointHighWater,
+    highWaterDefinition,
     "release.mutableStateAuthority.durableCheckpointHighWater",
     durableHighWaterKeys,
   );
@@ -165,6 +178,64 @@ try {
     failures.push(
       `CURRENT_RELEASE.json fails its canonical JSON Schema: ${ajv.errorsText(validate.errors, { separator: "; " })}`,
     );
+  }
+  if (isObject(releaseContractValue)) {
+    const v1WithInitialization = structuredClone(releaseContractValue);
+    v1WithInitialization.initialization = {
+      schemaVersion: 1,
+      recordKind: "veroxa_release_initialization",
+      state: "seed_pending",
+    };
+    if (validate(v1WithInitialization)) {
+      failures.push(
+        "canonical JSON Schema accepts a v1 contract with a v2 initialization record.",
+      );
+    }
+    const materializedSeed = structuredClone(releaseContractValue);
+    materializedSeed.schemaVersion = 2;
+    const controller = isObject(materializedSeed.controllerAuthority)
+      ? materializedSeed.controllerAuthority
+      : {};
+    controller.bootstrapOwnerEventsAllowedThroughMerge = false;
+    materializedSeed.controllerAuthority = controller;
+    const authority = isObject(materializedSeed.mutableStateAuthority)
+      ? materializedSeed.mutableStateAuthority
+      : {};
+    authority.durableCheckpointHighWater = null;
+    materializedSeed.mutableStateAuthority = authority;
+    materializedSeed.initialization = {
+      schemaVersion: 1,
+      recordKind: "veroxa_release_initialization",
+      state: "seed_pending",
+      initializationKey: "a".repeat(64),
+      operationId: "b".repeat(64),
+      requestSha256: "c".repeat(64),
+      draftSha256: "d".repeat(64),
+      controllerRunId: 1,
+      controllerRunAttempt: 1,
+      controllerWorkflowSha: "e".repeat(40),
+      predecessorReleaseId: "predecessor-release-v1",
+      predecessorIssueNumber: 1,
+      predecessorTailSha256: "f".repeat(64),
+      seedCandidateHead: "1".repeat(40),
+      seedBaseHead: "2".repeat(40),
+    };
+    if (!validate(materializedSeed)) {
+      failures.push(
+        `materialized v2 seed fails its canonical JSON Schema: ${ajv.errorsText(validate.errors, { separator: "; " })}`,
+      );
+    }
+    const initializedWithoutHighWater = structuredClone(materializedSeed);
+    const initialization = isObject(initializedWithoutHighWater.initialization)
+      ? initializedWithoutHighWater.initialization
+      : {};
+    initialization.state = "initialized";
+    initializedWithoutHighWater.initialization = initialization;
+    if (validate(initializedWithoutHighWater)) {
+      failures.push(
+        "canonical JSON Schema accepts an initialized v2 contract without a durable high-water.",
+      );
+    }
   }
 } catch (error) {
   failures.push(
@@ -538,7 +609,7 @@ if (contract) {
   const evidence = (
     kind: string,
     description: string,
-    url = "https://github.com/farazmunirgohar-vxa/Veroxa/issues/222",
+    url = contract.mutableStateAuthority.url,
   ): ReleaseEvidence => ({
     kind,
     url,

@@ -3,7 +3,13 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { parseReleaseContract, releaseStages } from "./release-controller";
+import {
+  hasReleaseInitializationReceipt,
+  isSeedPendingRelease,
+  isVirginReleaseSeed,
+  parseReleaseContract,
+  releaseStages,
+} from "./release-controller";
 import type { ReleaseCheckpointAdmission } from "./release-checkpoint";
 import {
   controllerOperationArtifactPrefix,
@@ -30,6 +36,11 @@ const contract = parseReleaseContract(
     ),
   ),
 );
+if (isVirginReleaseSeed(contract)) {
+  throw new Error(
+    "a virgin v2 seed cannot mint a release checkpoint; initialize_release must first materialize its receipt and ledger authority.",
+  );
+}
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -105,6 +116,8 @@ const normalizeIssue = (value: unknown): GithubIssueSnapshot => {
     locked: value.locked,
     body: requiredString(value.body, "issue.body"),
     authorLogin: requiredString(user.login, "issue.user.login"),
+    authorId: requiredNumber(user.id, "issue.user.id"),
+    authorType: requiredString(user.type, "issue.user.type"),
   };
 };
 
@@ -279,24 +292,6 @@ const resolveExecutionContext = async (): Promise<ExecutionContext> => {
     return liveMainContext(
       eventName,
       commitAt(eventPayload.after, "event.after"),
-    );
-  }
-  if (eventName === "issues" || eventName === "issue_comment") {
-    if (!isObject(eventPayload) || !isObject(eventPayload.issue)) {
-      throw new Error("GitHub issue event payload is malformed.");
-    }
-    if (
-      eventPayload.issue.number !== issueNumber ||
-      !isObject(eventPayload.issue.user) ||
-      eventPayload.issue.user.login !== repository.split("/")[0]
-    ) {
-      throw new Error(
-        "GitHub issue event is not the contracted release ledger.",
-      );
-    }
-    return liveMainContext(
-      eventName,
-      commitAt(process.env.GITHUB_SHA, "GITHUB_SHA"),
     );
   }
   if (eventName === "workflow_dispatch") {
@@ -480,6 +475,41 @@ const validateControllerOperationIntent = async (
         ),
       ),
     );
+    const initialization = hasReleaseInitializationReceipt(contract)
+      ? contract.initialization
+      : null;
+    if (initialization && event.sequence === 0) {
+      if (
+        event.from !== null ||
+        event.to !== "planned" ||
+        event.status !== "WORKING" ||
+        event.candidateHead !== null ||
+        intent.operationId !== operation.digest ||
+        intent.operationId !== initialization.operationId ||
+        intent.requestSha256 !== initialization.requestSha256 ||
+        intent.releaseId !== contract.releaseId ||
+        intent.operation !== "initialize_release" ||
+        intent.runId !== runId ||
+        intent.runId !== initialization.controllerRunId ||
+        intent.runAttempt !== runAttempt ||
+        intent.runAttempt !== initialization.controllerRunAttempt ||
+        intent.workflowSha !== runResponse.data.head_sha ||
+        intent.workflowSha !== initialization.controllerWorkflowSha ||
+        intent.expectedCandidateHead !== initialization.seedCandidateHead ||
+        intent.expectedBaseHead !== initialization.seedBaseHead ||
+        intent.expectedLedgerTailSha256 !== initialization.predecessorTailSha256
+      ) {
+        throw new Error(
+          "materialized successor genesis does not match its immutable initialize_release receipt and intent.",
+        );
+      }
+      return;
+    }
+    if (isSeedPendingRelease(contract) && event.sequence !== 1) {
+      throw new Error(
+        "a seed-pending successor may contain only its genesis and first built transition.",
+      );
+    }
     const eventIndex = comments.findIndex((value) => value.id === comment.id);
     const prefixState = validateReleaseLedger(
       contract,
@@ -495,6 +525,7 @@ const validateControllerOperationIntent = async (
       intent.workflowSha !== runResponse.data.head_sha ||
       intent.expectedCandidateHead !== event.candidateHead ||
       intent.expectedLedgerTailSha256 !== sha256(stableJson(prefixTail)) ||
+      (isSeedPendingRelease(contract) && intent.operation !== "append_event") ||
       intent.operation !==
         (event.from === "reviewed" && event.to === "merged"
           ? "merge"

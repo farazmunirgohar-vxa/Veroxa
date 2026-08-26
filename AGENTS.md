@@ -1,8 +1,7 @@
 # Veroxa Operating Contract
 
-This file contains current instructions only. Dated narratives and retired
-release guards remain available in Git history and immutable closeouts; they do
-not override this contract.
+This file contains current instructions only; dated narratives and retired guards
+remain in history and immutable closeouts but do not override this contract.
 
 ## Authority order
 
@@ -82,12 +81,8 @@ Rules:
   pinned `github-actions[bot]` ID and binds the exact controller run and
   operation digest. Owner comments remain a one-release bootstrap exception
   only through `merged`; all later events require that bot provenance.
-- A controller request is either an owner `workflow_dispatch` input or an exact
-  owner comment containing only the `veroxa-controller-request:v1` envelope.
-  Because `GITHUB_TOKEN` events do not recursively start ordinary workflows,
-  the controller explicitly reruns all four candidate checks or dispatches
-  exact-main verification after a successful mutation. Do not rely on an
-  issue-comment or ref-write side effect to start verification.
+- A controller request is either owner `workflow_dispatch` or an exact owner `veroxa-controller-request:v1`
+  comment envelope on the dynamically resolved predecessor/candidate ledger; committed code rejects every other sender, issue, or envelope.
 - Immediately before merge, the controller independently verifies the PR head,
   expected live base, locked/open issue and immutable body, ledger tail,
   unexpired artifact digests, immutable hosted attestations, integration
@@ -96,15 +91,26 @@ Rules:
   compare-and-swap. A rerun must reconcile a posted comment, completed ref
   update, merge event, or terminal issue close idempotently; it must never
   duplicate or skip the durable ledger event.
-- The one release that installs the trusted controller is a trust-on-first-use
-  bootstrap: the independently approved controller tree must be merged with the
-  same exact final read set and expected-head API guard. No later release may
-  use that bootstrap exception.
-- Never store credentials, bypass tokens, customer media, or private payloads
-  in the ledger.
+- The controller-install release is trust-on-first-use; no later release may use its bootstrap exception.
+- Never store credentials, bypass tokens, customer media, or private payloads in the ledger.
 
-The active ledger is GitHub issue #222 and the immutable local contract is
-`artifacts/veroxa/docs/release/CURRENT_RELEASE.json`.
+The active v1 ledger is `https://github.com/farazmunirgohar-vxa/Veroxa/issues/222`; all successor routing reads `CURRENT_RELEASE.json`, never a literal issue number.
+
+## Successor release initialization
+
+The current v1 ledger (#222) is `site_deployed/BLOCKED` at sequence 28; recover it at the same gate, then append `live_verified` and `closed`; initialization is forbidden before terminal readback.
+
+After `closed`, one same-repository draft PR carries a protocol-v2
+`seed_pending` contract with zero placeholders and null high-water; it cannot
+append, verify, deploy, or merge. Dispatch main-sourced `initialize_release`
+with exact draft PR head/base and terminal predecessor tail. The controller
+validates both, idempotently creates/locks one bot-owned ledger, posts/readbacks
+one bot genesis, and emits a receipt. A source commit may then materialize that
+receipt while retaining `seed_pending`; only its exact `planned -> built`
+controller event may run, which obtains the first CI checkpoint. Materialize
+that checkpoint and clear the seed in a later source commit; any replacement
+head follows the normal blocker/recovery path. Only a v2 seed may have null
+high-water; merge rejects it, and successors never regain owner bootstrap.
 
 ## Reconcile before changing
 
@@ -210,5 +216,4 @@ other external write. Internal approval is not permission to publish.
 - Sites: `appgprj_6a53d07c7c28819182801cf35dfd30de`
 - Live domain: `https://veroxasystems.com`
 
-These identifiers locate evidence; they do not by themselves authorize a
-mutation.
+These identifiers locate evidence; they do not by themselves authorize a mutation.

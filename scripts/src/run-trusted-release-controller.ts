@@ -4,11 +4,26 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
+  isTrustedSuccessorLedgerMarkerMatch,
+  parseSuccessorReleaseInitializationReceipt,
+  renderSuccessorReleaseLedgerBody,
+  type SuccessorReleaseInitializationReceipt,
+  type SuccessorLedgerTrustedAuthor,
+} from "./successor-release-initialization";
+import {
+  assertOwnerCommentRoute,
+  parseOwnerControllerCommentEnvelope,
+} from "./trusted-controller-comment-ingress";
+import {
   normalizeSuccessfulWorkflowRun,
   validateCheckpointArtifactMetadata,
   type DurableCheckpointPin,
 } from "./release-checkpoint-continuity";
-import { parseControllerOperationIntent } from "./controller-operation-provenance";
+import {
+  controllerOperationArtifactPrefix,
+  controllerOperationIntentFilename,
+  parseControllerOperationIntent,
+} from "./controller-operation-provenance";
 import { postLockedLedgerComment } from "./locked-ledger-comment";
 import {
   hostedCheckArtifactPrefix,
@@ -40,9 +55,11 @@ import {
   validateTrustedAppendRequest,
   validateTrustedMergeRecovery,
   validateTrustedMergeRequest,
+  validateTrustedReleaseInitializationRequest,
   type TrustedCheckRunSnapshot,
   type TrustedControllerSnapshot,
   type TrustedMergeRequest,
+  type TrustedInitializeReleaseRequest,
   type TrustedMergeRefAction,
   type TrustedMergeRefState,
   type TrustedPullRequestSnapshot,
@@ -50,6 +67,8 @@ import {
 } from "./trusted-release-controller-core";
 
 const root = resolve(import.meta.dirname, "../..");
+const releaseContractPath =
+  "artifacts/veroxa/docs/release/CURRENT_RELEASE.json";
 const repository = process.env.GITHUB_REPOSITORY;
 const repositoryOwner = process.env.GITHUB_REPOSITORY_OWNER;
 const actor = process.env.GITHUB_ACTOR;
@@ -135,36 +154,19 @@ const sha256 = (value: Buffer | string): string =>
   createHash("sha256").update(value).digest("hex");
 
 const controllerRunUrl = `https://github.com/${repository}/actions/runs/${runId}/attempts/${runAttempt}`;
-const requestMarker = "veroxa-controller-request:v1";
-const eventPath = process.env.GITHUB_EVENT_PATH;
-const eventPayload: unknown = eventPath
-  ? JSON.parse(readFileSync(eventPath, "utf8"))
-  : null;
-const requestFromComment = (): unknown => {
-  if (!isObject(eventPayload) || !isObject(eventPayload.comment)) {
-    throw new Error("trusted controller issue-comment payload is malformed.");
-  }
-  const body = stringAt(eventPayload.comment.body, "event.comment.body");
-  const match = body.match(
-    /^<!-- veroxa-controller-request:v1\s*\n([\s\S]*?)\n-->\s*$/u,
-  );
-  if (!match?.[1]) {
-    throw new Error("trusted controller request comment is not canonical.");
-  }
-  if (
-    !isObject(eventPayload.issue) ||
-    eventPayload.issue.number !== 222 ||
-    !isObject(eventPayload.sender) ||
-    eventPayload.sender.login !== repositoryOwner ||
-    eventPayload.sender.id !== 287048686
-  ) {
-    throw new Error("trusted controller request comment authority is invalid.");
-  }
-  return JSON.parse(match[1]);
-};
 let requestJson: unknown;
+let ownerCommentIssueNumber: number | null = null;
 if (process.env.GITHUB_EVENT_NAME === "issue_comment") {
-  requestJson = requestFromComment();
+  const eventPath = process.env.GITHUB_EVENT_PATH;
+  if (!eventPath) {
+    throw new Error("trusted controller issue-comment event path is required.");
+  }
+  const envelope = parseOwnerControllerCommentEnvelope(
+    JSON.parse(readFileSync(eventPath, "utf8")),
+    repositoryOwner,
+  );
+  requestJson = envelope.requestJson;
+  ownerCommentIssueNumber = envelope.issueNumber;
 } else if (process.env.GITHUB_EVENT_NAME === "workflow_dispatch") {
   const requestBase64 = process.env.VEROXA_CONTROLLER_REQUEST_BASE64;
   if (!requestBase64) {
@@ -200,13 +202,49 @@ if (
   workflowRunValue.run_attempt !== runAttempt ||
   workflowRunValue.path !== workflowPath ||
   workflowRunValue.head_sha !== workflowSha ||
-  (workflowRunValue.event !== "workflow_dispatch" &&
-    workflowRunValue.event !== "issue_comment") ||
+  workflowRunValue.event !== process.env.GITHUB_EVENT_NAME ||
   workflowActor.login !== repositoryOwner ||
   workflowActor.id !== 287048686 ||
   workflowTriggeringActor.login !== repositoryOwner
 ) {
   throw new Error("trusted controller workflow-run provenance drifted.");
+}
+
+if (ownerCommentIssueNumber !== null) {
+  const predecessorContract = parseReleaseContract(
+    JSON.parse(
+      runGitBuffer(["show", `${workflowSha}:${releaseContractPath}`]).toString(
+        "utf8",
+      ),
+    ),
+  );
+  let candidateContract: ReturnType<typeof parseReleaseContract> | null = null;
+  if (request.operation !== "initialize_release") {
+    const candidateContent = await jsonFor(
+      `${repositoryApi}/contents/${releaseContractPath}?ref=${request.expectedCandidateHead}`,
+    );
+    if (
+      !isObject(candidateContent) ||
+      candidateContent.encoding !== "base64" ||
+      typeof candidateContent.content !== "string"
+    ) {
+      throw new Error("owner-comment candidate contract content is malformed.");
+    }
+    candidateContract = parseReleaseContract(
+      JSON.parse(
+        Buffer.from(
+          candidateContent.content.replace(/\s+/gu, ""),
+          "base64",
+        ).toString("utf8"),
+      ),
+    );
+  }
+  assertOwnerCommentRoute({
+    request,
+    issueNumber: ownerCommentIssueNumber,
+    predecessorContract,
+    candidateContract,
+  });
 }
 
 const intent = parseControllerOperationIntent({
@@ -224,7 +262,13 @@ const intent = parseControllerOperationIntent({
   triggeringActorLogin: triggeringActor,
   expectedCandidateHead: request.expectedCandidateHead,
   expectedBaseHead: request.expectedBaseHead,
-  expectedLedgerTailSha256: sha256(stableJson(request.expectedLedgerTail)),
+  expectedLedgerTailSha256: sha256(
+    stableJson(
+      request.operation === "initialize_release"
+        ? request.predecessorLedgerTail
+        : request.expectedLedgerTail,
+    ),
+  ),
 });
 if (process.env.VEROXA_CONTROLLER_MODE === "prepare") {
   const output = process.env.VEROXA_CONTROLLER_INTENT_OUTPUT;
@@ -265,6 +309,8 @@ const normalizeIssue = (value: unknown): GithubIssueSnapshot => {
     locked: value.locked,
     body: stringAt(value.body, "issue.body"),
     authorLogin: stringAt(user.login, "issue.user.login"),
+    authorId: numberAt(user.id, "issue.user.id"),
+    authorType: stringAt(user.type, "issue.user.type"),
   };
 };
 const normalizeComment = (value: unknown): GithubIssueCommentSnapshot => {
@@ -428,6 +474,67 @@ const loadSnapshot = async (): Promise<TrustedControllerSnapshot> => {
     issue,
     comments: await loadComments(issueNumber),
     pullRequest,
+  };
+};
+
+const loadInitializationSnapshot = async (
+  initializeRequest: TrustedInitializeReleaseRequest,
+) => {
+  const mainBranch = await jsonFor(`${repositoryApi}/branches/main`);
+  const mainCommit =
+    isObject(mainBranch) && isObject(mainBranch.commit)
+      ? mainBranch.commit
+      : {};
+  const liveMainHead = stringAt(mainCommit.sha, "branch.main.commit.sha");
+  if (
+    liveMainHead !== initializeRequest.expectedBaseHead ||
+    workflowSha !== initializeRequest.expectedBaseHead
+  ) {
+    throw new Error(
+      "initialize_release requires the exact current main base and matching trusted workflow commit.",
+    );
+  }
+  const pullRequest = await normalizePullRequest(
+    await jsonFor(`${repositoryApi}/pulls/${initializeRequest.pullRequestNumber}`),
+  );
+  const candidateContent = await jsonFor(
+    `${repositoryApi}/contents/${releaseContractPath}?ref=${initializeRequest.expectedCandidateHead}`,
+  );
+  if (
+    !isObject(candidateContent) ||
+    candidateContent.encoding !== "base64" ||
+    typeof candidateContent.content !== "string"
+  ) {
+    throw new Error("successor seed contract content is malformed.");
+  }
+  const candidateContract = parseReleaseContract(
+    JSON.parse(
+      Buffer.from(
+        candidateContent.content.replace(/\s+/gu, ""),
+        "base64",
+      ).toString("utf8"),
+    ),
+  );
+  const predecessorContract = parseReleaseContract(
+    JSON.parse(
+      runGitBuffer(["show", `${workflowSha}:${releaseContractPath}`]).toString(
+        "utf8",
+      ),
+    ),
+  );
+  const predecessorIssue = normalizeIssue(
+    await jsonFor(
+      `${repositoryApi}/issues/${predecessorContract.mutableStateAuthority.issueNumber}`,
+    ),
+  );
+  return {
+    predecessorContract,
+    predecessorIssue,
+    predecessorComments: await loadComments(
+      predecessorContract.mutableStateAuthority.issueNumber,
+    ),
+    candidateContract,
+    candidatePullRequest: pullRequest,
   };
 };
 
@@ -1128,6 +1235,280 @@ const postAuthoritativeLedgerComment = async (
     body,
   );
 
+const assertLockedLedgerIssue = async (
+  issueNumber: number,
+  expectedBody: string,
+): Promise<GithubIssueSnapshot> => {
+  const issue = normalizeIssue(
+    await jsonFor(`${repositoryApi}/issues/${issueNumber}`),
+  );
+  if (
+    issue.number !== issueNumber ||
+    issue.body !== expectedBody ||
+    !issue.locked ||
+    issue.authorLogin !== "github-actions[bot]" ||
+    issue.authorId !== 41898282 ||
+    issue.authorType !== "Bot"
+  ) {
+    throw new Error(
+      "successor ledger issue identity, controller ownership, or lock readback drifted.",
+    );
+  }
+  return issue;
+};
+
+const matchingSuccessorLedgerIssues = async (
+  initializationKey: string,
+  trustedAuthor: SuccessorLedgerTrustedAuthor,
+): Promise<GithubIssueSnapshot[]> => {
+  const matches: GithubIssueSnapshot[] = [];
+  for (let page = 1; ; page += 1) {
+    const value = await jsonFor(
+      `${repositoryApi}/issues?state=all&per_page=100&page=${page}`,
+    );
+    if (!Array.isArray(value)) {
+      throw new Error("successor ledger issue listing is malformed.");
+    }
+    for (const item of value) {
+      if (
+        isTrustedSuccessorLedgerMarkerMatch(
+          item,
+          initializationKey,
+          trustedAuthor,
+        )
+      ) {
+        matches.push(normalizeIssue(item));
+      }
+    }
+    if (value.length < 100) return matches;
+  }
+};
+
+const genesisForInitialization = (
+  initializeRequest: TrustedInitializeReleaseRequest,
+  occurredAt: string,
+): ReturnType<typeof parseReleaseEventComment> =>
+  parseReleaseEventComment(
+    formatReleaseEventComment({
+      schemaVersion: 1,
+      recordKind: "veroxa_release_transition",
+      releaseId: initializeRequest.releaseId,
+      sequence: 0,
+      from: null,
+      to: "planned",
+      status: "WORKING",
+      candidateHead: null,
+      occurredAt,
+      previousEventSha256: null,
+      evidence: [
+        {
+          kind: "release_contract",
+          url: `https://github.com/${repository}/blob/${initializeRequest.expectedCandidateHead}/${releaseContractPath}`,
+          description:
+            "Exact draft v2 seed admitted by the main-sourced successor controller.",
+          digest: null,
+        },
+        {
+          kind: "connected_baseline",
+          url: `https://github.com/${repository}/issues/${initializeRequest.predecessorLedgerTail.issueNumber}`,
+          description:
+            "Exact closed predecessor ledger tail was validated before successor genesis.",
+          digest: initializeRequest.predecessorLedgerTail.finalEventSha256,
+        },
+        {
+          kind: "controller_operation",
+          url: controllerRunUrl,
+          description:
+            `Pinned controller initialize_release operation ${initializeRequest.operationId} created this ledger genesis.`,
+          digest: initializeRequest.operationId,
+        },
+      ],
+      blocker: null,
+    }),
+  );
+
+const findInitializationGenesis = (
+  comments: readonly GithubIssueCommentSnapshot[],
+  initializeRequest: TrustedInitializeReleaseRequest,
+): GithubIssueCommentSnapshot | null => {
+  const matching = comments.filter((comment) => {
+    if (
+      comment.authorLogin !== "github-actions[bot]" ||
+      comment.authorId !== 41898282 ||
+      comment.authorType !== "Bot"
+    ) {
+      return false;
+    }
+    try {
+      const event = parseReleaseEventComment(comment.body);
+      return (
+        event.releaseId === initializeRequest.releaseId &&
+        event.sequence === 0 &&
+        event.from === null &&
+        event.to === "planned" &&
+        event.status === "WORKING" &&
+        event.candidateHead === null &&
+        event.previousEventSha256 === null &&
+        event.evidence.some(
+          (evidence) =>
+            evidence.kind === "controller_operation" &&
+            evidence.digest === initializeRequest.operationId,
+        )
+      );
+    } catch {
+      return false;
+    }
+  });
+  if (matching.length > 1) {
+    throw new Error(
+      "initialize_release found multiple controller genesis comments for one operation.",
+    );
+  }
+  return matching[0] ?? null;
+};
+
+const initializationReceiptFromGenesis = async (
+  initializeRequest: TrustedInitializeReleaseRequest,
+  plan: ReturnType<typeof validateTrustedReleaseInitializationRequest>,
+  genesis: GithubIssueCommentSnapshot,
+): Promise<SuccessorReleaseInitializationReceipt> => {
+  const event = parseReleaseEventComment(genesis.body);
+  const operations = event.evidence.filter(
+    (evidence) => evidence.kind === "controller_operation",
+  );
+  if (
+    operations.length !== 1 ||
+    operations[0]?.digest !== initializeRequest.operationId
+  ) {
+    throw new Error(
+      "successor genesis does not bind one exact initialize_release operation.",
+    );
+  }
+  const match = operations[0].url.match(
+    /^https:\/\/github\.com\/farazmunirgohar-vxa\/Veroxa\/actions\/runs\/([1-9][0-9]*)\/attempts\/([1-9][0-9]*)$/u,
+  );
+  if (!match) {
+    throw new Error("successor genesis controller provenance URL is malformed.");
+  }
+  const genesisRunId = Number(match[1]);
+  const genesisRunAttempt = Number(match[2]);
+  const provenanceRun = await jsonFor(
+    `${repositoryApi}/actions/runs/${genesisRunId}/attempts/${genesisRunAttempt}`,
+  );
+  const provenanceActor =
+    isObject(provenanceRun) && isObject(provenanceRun.actor)
+      ? provenanceRun.actor
+      : {};
+  const provenanceTriggeringActor =
+    isObject(provenanceRun) && isObject(provenanceRun.triggering_actor)
+      ? provenanceRun.triggering_actor
+      : {};
+  const provenanceWorkflowSha = isObject(provenanceRun)
+    ? stringAt(provenanceRun.head_sha, "genesis controller run head_sha")
+    : "";
+  if (
+    !isObject(provenanceRun) ||
+    provenanceRun.id !== genesisRunId ||
+    provenanceRun.run_attempt !== genesisRunAttempt ||
+    provenanceRun.path !== workflowPath ||
+    (provenanceRun.event !== "workflow_dispatch" &&
+      provenanceRun.event !== "issue_comment") ||
+    !/^[a-f0-9]{40}$/.test(provenanceWorkflowSha) ||
+    provenanceActor.login !== repositoryOwner ||
+    provenanceActor.id !== 287048686 ||
+    provenanceTriggeringActor.login !== repositoryOwner
+  ) {
+    throw new Error("successor genesis controller-run provenance drifted.");
+  }
+  const intentArtifactName =
+    `${controllerOperationArtifactPrefix}-${initializeRequest.operationId}-` +
+    `${genesisRunId}-${genesisRunAttempt}`;
+  const intentArtifact = await artifactJson(
+    await fetchOneRunArtifact(genesisRunId, intentArtifactName),
+    intentArtifactName,
+    genesisRunId,
+    provenanceWorkflowSha,
+    controllerOperationIntentFilename,
+  );
+  const genesisIntent = parseControllerOperationIntent(intentArtifact.value);
+  if (
+    genesisIntent.operationId !== initializeRequest.operationId ||
+    genesisIntent.requestSha256 !== requestSha256 ||
+    genesisIntent.operation !== "initialize_release" ||
+    genesisIntent.releaseId !== initializeRequest.releaseId ||
+    genesisIntent.expectedCandidateHead !== initializeRequest.expectedCandidateHead ||
+    genesisIntent.expectedBaseHead !== initializeRequest.expectedBaseHead ||
+    genesisIntent.expectedLedgerTailSha256 !== plan.predecessorTailSha256 ||
+    genesisIntent.runId !== genesisRunId ||
+    genesisIntent.runAttempt !== genesisRunAttempt ||
+    genesisIntent.workflowSha !== provenanceWorkflowSha
+  ) {
+    throw new Error(
+      "successor genesis immutable operation intent does not bind the exact request.",
+    );
+  }
+  return parseSuccessorReleaseInitializationReceipt({
+    schemaVersion: 1,
+    recordKind: "veroxa_release_initialization",
+    state: "seed_pending",
+    initializationKey: plan.initializationKey,
+    operationId: initializeRequest.operationId,
+    requestSha256: genesisIntent.requestSha256,
+    draftSha256: plan.draftSha256,
+    controllerRunId: genesisRunId,
+    controllerRunAttempt: genesisRunAttempt,
+    controllerWorkflowSha: provenanceWorkflowSha,
+    predecessorReleaseId: initializeRequest.predecessorLedgerTail.releaseId,
+    predecessorIssueNumber: initializeRequest.predecessorLedgerTail.issueNumber,
+    predecessorTailSha256: plan.predecessorTailSha256,
+    seedCandidateHead: initializeRequest.expectedCandidateHead,
+    seedBaseHead: initializeRequest.expectedBaseHead,
+  });
+};
+
+const writeInitializationResult = async (
+  initializeRequest: TrustedInitializeReleaseRequest,
+  plan: ReturnType<typeof validateTrustedReleaseInitializationRequest>,
+  issue: GithubIssueSnapshot,
+  genesis: GithubIssueCommentSnapshot,
+): Promise<void> => {
+  const output = process.env.VEROXA_CONTROLLER_RESULT_OUTPUT;
+  if (!output) throw new Error("VEROXA_CONTROLLER_RESULT_OUTPUT is required.");
+  const receipt = await initializationReceiptFromGenesis(
+    initializeRequest,
+    plan,
+    genesis,
+  );
+  writeFileSync(
+    output,
+    `${JSON.stringify(
+      {
+        schemaVersion: 1,
+        recordKind: "veroxa_controller_operation_result",
+        operationId: initializeRequest.operationId,
+        operation: "initialize_release",
+        releaseId: initializeRequest.releaseId,
+        pullRequestNumber: initializeRequest.pullRequestNumber,
+        candidateHead: initializeRequest.expectedCandidateHead,
+        baseHead: initializeRequest.expectedBaseHead,
+        initialization: {
+          receipt,
+          issueNumber: issue.number,
+          issueUrl: issue.url,
+          issueBodySha256: sha256(issue.body),
+          genesisCommentId: genesis.id,
+          genesisEventSha256: releaseEventSha256(
+            parseReleaseEventComment(genesis.body),
+          ),
+        },
+      },
+      null,
+      2,
+    )}\n`,
+    { encoding: "utf8", mode: 0o600 },
+  );
+};
+
 const writeResult = (
   operation: "append_event" | "merge",
   state: ReturnType<typeof validateReleaseLedger>,
@@ -1159,6 +1540,124 @@ const writeResult = (
     { encoding: "utf8", mode: 0o600 },
   );
 };
+
+if (request.operation === "initialize_release") {
+  const initializationSnapshot = await loadInitializationSnapshot(request);
+  const plan = validateTrustedReleaseInitializationRequest(
+    request,
+    initializationSnapshot,
+  );
+  const issueBody = renderSuccessorReleaseLedgerBody(
+    plan.draft,
+    plan.initializationKey,
+  );
+  const matchingIssues = await matchingSuccessorLedgerIssues(
+    plan.initializationKey,
+    {
+      login:
+        initializationSnapshot.candidateContract.controllerAuthority
+          .commentAuthorLogin,
+      id:
+        initializationSnapshot.candidateContract.controllerAuthority
+          .commentAuthorId,
+      type:
+        initializationSnapshot.candidateContract.controllerAuthority
+          .commentAuthorType,
+    },
+  );
+  if (matchingIssues.length > 1) {
+    throw new Error(
+      "initialize_release found competing ledger issues for one immutable initialization key.",
+    );
+  }
+  let issue = matchingIssues[0];
+  if (!issue) {
+    issue = normalizeIssue(
+      await jsonFor(`${repositoryApi}/issues`, {
+        method: "POST",
+        body: JSON.stringify({
+          title: `Release ledger: ${request.releaseId}`,
+          body: issueBody,
+        }),
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+  }
+  if (issue.state !== "open" || issue.body !== issueBody) {
+    throw new Error(
+      "initialize_release ledger issue is not the exact open immutable successor body.",
+    );
+  }
+  if (!issue.locked) {
+    await responseFor(`${repositoryApi}/issues/${issue.number}/lock`, {
+      method: "PUT",
+      body: JSON.stringify({ lock_reason: "resolved" }),
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+  issue = await assertLockedLedgerIssue(issue.number, issueBody);
+  let comments = await loadComments(issue.number);
+  const trustedTransitionCount = comments.filter((comment) => {
+    if (
+      comment.authorLogin !== "github-actions[bot]" ||
+      comment.authorId !== 41898282 ||
+      comment.authorType !== "Bot" ||
+      !comment.body.includes("veroxa-release-transition:v1")
+    ) {
+      return false;
+    }
+    try {
+      parseReleaseEventComment(comment.body);
+      return true;
+    } catch {
+      return false;
+    }
+  }).length;
+  let genesis = findInitializationGenesis(comments, request);
+  if (trustedTransitionCount !== (genesis ? 1 : 0)) {
+    throw new Error(
+      "initialize_release ledger already has a non-genesis trusted transition.",
+    );
+  }
+  if (!genesis) {
+    const event = genesisForInitialization(request, new Date().toISOString());
+    await postAuthoritativeLedgerComment(
+      issue.number,
+      formatReleaseEventComment(event),
+    );
+    issue = await assertLockedLedgerIssue(issue.number, issueBody);
+    comments = await loadComments(issue.number);
+    genesis = findInitializationGenesis(comments, request);
+  }
+  if (!genesis) {
+    throw new Error(
+      "initialize_release did not reconcile its bot-authored genesis comment.",
+    );
+  }
+  if (
+    comments.filter((comment) => {
+      try {
+        return (
+          comment.authorLogin === "github-actions[bot]" &&
+          comment.authorId === 41898282 &&
+          comment.authorType === "Bot" &&
+          parseReleaseEventComment(comment.body).releaseId === request.releaseId
+        );
+      } catch {
+        return false;
+      }
+    }).length !== 1
+  ) {
+    throw new Error(
+      "initialize_release readback does not contain exactly one bot genesis event.",
+    );
+  }
+  await writeInitializationResult(request, plan, issue, genesis);
+  console.log(
+    `PASS: trusted controller initialized locked successor ledger ${issue.number}.`,
+  );
+  process.exit(0);
+}
 
 if (request.operation === "append_event") {
   let snapshot = await loadSnapshot();

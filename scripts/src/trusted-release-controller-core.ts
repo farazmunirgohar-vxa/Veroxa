@@ -4,10 +4,20 @@ import {
   type ReleaseCheckpointEnvelope,
 } from "./release-checkpoint-artifact";
 import {
+  isMaterializedReleaseSeed,
+  isSeedPendingRelease,
+  isVirginReleaseSeed,
   parseReleaseContract,
   releaseStages,
   type ReleaseContract,
 } from "./release-controller";
+import {
+  parseSuccessorReleaseDraft,
+  successorInitializationKey,
+  successorPredecessorTailSha256,
+  successorReleaseDraftSha256,
+  type SuccessorReleaseDraft,
+} from "./successor-release-initialization";
 import {
   formatReleaseEventComment,
   parseReleaseEventComment,
@@ -99,14 +109,36 @@ export interface TrustedMergeRequest extends TrustedControllerRequestBase {
   event: null;
 }
 
+export interface TrustedInitializeReleaseRequest {
+  schemaVersion: 1;
+  recordKind: "veroxa_trusted_release_request";
+  operation: "initialize_release";
+  releaseId: string;
+  pullRequestNumber: number;
+  expectedCandidateHead: string;
+  expectedBaseHead: string;
+  /** Must be null: the successor has no ledger before genesis. */
+  expectedLedgerTail: null;
+  predecessorLedgerTail: ReleaseLedgerTailCommitment;
+  operationId: string;
+  checkpoint: null;
+  event: null;
+}
+
 export type TrustedControllerRequest =
   | TrustedAppendRequest
-  | TrustedMergeRequest;
+  | TrustedMergeRequest
+  | TrustedInitializeReleaseRequest;
+
+type TrustedControllerOperationInput =
+  | (Omit<TrustedAppendRequest, "operationId"> & { operationId?: string })
+  | (Omit<TrustedMergeRequest, "operationId"> & { operationId?: string })
+  | (Omit<TrustedInitializeReleaseRequest, "operationId"> & {
+      operationId?: string;
+    });
 
 export function trustedControllerOperationId(
-  request: Omit<TrustedControllerRequest, "operationId"> & {
-    operationId?: string;
-  },
+  request: TrustedControllerOperationInput,
 ): string {
   const event = request.event
     ? {
@@ -128,6 +160,9 @@ export function trustedControllerOperationId(
     expectedLedgerTail: request.expectedLedgerTail,
     checkpoint: request.checkpoint,
     event,
+    ...(request.operation === "initialize_release"
+      ? { predecessorLedgerTail: request.predecessorLedgerTail }
+      : {}),
   };
   return createHash("sha256").update(stableJson(canonical)).digest("hex");
 }
@@ -189,27 +224,45 @@ export function parseTrustedControllerRequest(
 ): TrustedControllerRequest {
   if (!isObject(value))
     throw new Error("controller request must be an object.");
+  const operation = value.operation;
   exactKeys(
     value,
-    [
-      "schemaVersion",
-      "recordKind",
-      "operation",
-      "releaseId",
-      "pullRequestNumber",
-      "expectedCandidateHead",
-      "expectedBaseHead",
-      "expectedLedgerTail",
-      "operationId",
-      "checkpoint",
-      "event",
-    ],
+    operation === "initialize_release"
+      ? [
+          "schemaVersion",
+          "recordKind",
+          "operation",
+          "releaseId",
+          "pullRequestNumber",
+          "expectedCandidateHead",
+          "expectedBaseHead",
+          "expectedLedgerTail",
+          "predecessorLedgerTail",
+          "operationId",
+          "checkpoint",
+          "event",
+        ]
+      : [
+          "schemaVersion",
+          "recordKind",
+          "operation",
+          "releaseId",
+          "pullRequestNumber",
+          "expectedCandidateHead",
+          "expectedBaseHead",
+          "expectedLedgerTail",
+          "operationId",
+          "checkpoint",
+          "event",
+        ],
     "controller",
   );
   if (
     value.schemaVersion !== 1 ||
     value.recordKind !== "veroxa_trusted_release_request" ||
-    (value.operation !== "append_event" && value.operation !== "merge")
+    (value.operation !== "append_event" &&
+      value.operation !== "merge" &&
+      value.operation !== "initialize_release")
   ) {
     throw new Error("controller request identity is invalid.");
   }
@@ -219,7 +272,7 @@ export function parseTrustedControllerRequest(
       "controller.operationId must be a lowercase SHA-256 digest.",
     );
   }
-  const base = {
+  const common = {
     schemaVersion: 1 as const,
     recordKind: "veroxa_trusted_release_request" as const,
     releaseId: stringAt(value.releaseId, "controller.releaseId"),
@@ -235,10 +288,38 @@ export function parseTrustedControllerRequest(
       value.expectedBaseHead,
       "controller.expectedBaseHead",
     ),
+    operationId,
+  };
+  if (value.operation === "initialize_release") {
+    if (
+      value.expectedLedgerTail !== null ||
+      value.checkpoint !== null ||
+      value.event !== null
+    ) {
+      throw new Error(
+        "initialize_release requires no successor tail, checkpoint, or event.",
+      );
+    }
+    const parsed: TrustedInitializeReleaseRequest = {
+      ...common,
+      operation: "initialize_release",
+      expectedLedgerTail: null,
+      predecessorLedgerTail: parseReleaseLedgerTailCommitment(
+        value.predecessorLedgerTail,
+      ),
+      checkpoint: null,
+      event: null,
+    };
+    if (trustedControllerOperationId(parsed) !== operationId) {
+      throw new Error("trusted initialize_release operationId is not canonical.");
+    }
+    return parsed;
+  }
+  const base = {
+    ...common,
     expectedLedgerTail: parseReleaseLedgerTailCommitment(
       value.expectedLedgerTail,
     ),
-    operationId,
   };
   if (value.operation === "append_event") {
     if (value.checkpoint !== null || !isObject(value.event)) {
@@ -347,6 +428,109 @@ export interface TrustedControllerSnapshot {
   pullRequest: TrustedPullRequestSnapshot;
 }
 
+export interface TrustedReleaseInitializationSnapshot {
+  predecessorContract: ReleaseContract;
+  predecessorIssue: GithubIssueSnapshot;
+  predecessorComments: readonly GithubIssueCommentSnapshot[];
+  candidateContract: ReleaseContract;
+  candidatePullRequest: TrustedPullRequestSnapshot;
+}
+
+export interface TrustedReleaseInitializationPlan {
+  draft: SuccessorReleaseDraft;
+  draftSha256: string;
+  initializationKey: string;
+  predecessorTailSha256: string;
+}
+
+const successorDraftFromContract = (
+  contract: ReleaseContract,
+): SuccessorReleaseDraft =>
+  parseSuccessorReleaseDraft({
+    schemaVersion: 1,
+    recordKind: "veroxa_successor_release_draft",
+    releaseId: contract.releaseId,
+    outcome: contract.outcome,
+    acceptanceCriteria: contract.acceptanceCriteria,
+    pullRequestNumber: contract.connectedSystems.github.pullRequestNumber,
+    sourceBranch: contract.connectedSystems.github.sourceBranch,
+  });
+
+/**
+ * Admit only a draft successor against a terminal predecessor. This deliberately
+ * does not accept an existing successor issue: issue identity is created by the
+ * serialized controller and reconciled by its immutable initialization marker.
+ */
+export function validateTrustedReleaseInitializationRequest(
+  request: TrustedInitializeReleaseRequest,
+  snapshot: TrustedReleaseInitializationSnapshot,
+): TrustedReleaseInitializationPlan {
+  const predecessorState = validateReleaseLedger(
+    snapshot.predecessorContract,
+    snapshot.predecessorIssue,
+    snapshot.predecessorComments,
+    null,
+    request.predecessorLedgerTail,
+  );
+  if (
+    predecessorState.currentGate !== "closed" ||
+    predecessorState.status !== "CLOSED" ||
+    snapshot.predecessorIssue.state !== "closed"
+  ) {
+    throw new Error(
+      "initialize_release requires the exact predecessor ledger to be terminal and closed.",
+    );
+  }
+  const candidate = snapshot.candidateContract;
+  const pull = snapshot.candidatePullRequest;
+  if (
+    !isVirginReleaseSeed(candidate) ||
+    candidate.releaseId !== request.releaseId ||
+    candidate.releaseId === snapshot.predecessorContract.releaseId ||
+    candidate.mutableStateAuthority.repository !==
+      snapshot.predecessorContract.mutableStateAuthority.repository ||
+    candidate.connectedSystems.github.pullRequestNumber !==
+      request.pullRequestNumber ||
+    candidate.connectedSystems.github.repository !==
+      candidate.mutableStateAuthority.repository ||
+    pull.number !== request.pullRequestNumber ||
+    pull.state !== "open" ||
+    pull.draft !== true ||
+    pull.merged ||
+    pull.mergedAt !== null ||
+    pull.mergeCommitSha !== null ||
+    pull.headSha !== request.expectedCandidateHead ||
+    pull.baseSha !== request.expectedBaseHead ||
+    pull.headRef !== candidate.connectedSystems.github.sourceBranch ||
+    pull.baseRef !== candidate.connectedSystems.github.branch ||
+    pull.headRepository !== candidate.mutableStateAuthority.repository ||
+    pull.baseRepository !== candidate.mutableStateAuthority.repository
+  ) {
+    throw new Error(
+      "initialize_release requires the exact open draft PR, canonical source/base, and virgin v2 seed.",
+    );
+  }
+  const draft = successorDraftFromContract(candidate);
+  if (
+    draft.pullRequestNumber !== request.pullRequestNumber ||
+    draft.sourceBranch !== pull.headRef
+  ) {
+    throw new Error("successor seed draft does not bind the requested PR.");
+  }
+  return {
+    draft,
+    draftSha256: successorReleaseDraftSha256(draft),
+    initializationKey: successorInitializationKey(
+      draft,
+      request.expectedCandidateHead,
+      request.expectedBaseHead,
+    ),
+    predecessorTailSha256: successorPredecessorTailSha256(
+      request.predecessorLedgerTail,
+    ),
+  };
+}
+
 export type TrustedMergeRefState = "pre_cas" | "cas_applied";
 export type TrustedMergeRefAction =
   | "write_cas"
@@ -417,7 +601,7 @@ export function classifyTrustedMergeRefState(input: {
 }
 
 const validateSnapshotIdentity = (
-  request: TrustedControllerRequest,
+  request: TrustedAppendRequest | TrustedMergeRequest,
   snapshot: TrustedControllerSnapshot,
 ) => {
   const { contract, pullRequest } = snapshot;
@@ -446,7 +630,7 @@ const validateSnapshotIdentity = (
 };
 
 const assertPremergePullRequest = (
-  request: TrustedControllerRequest,
+  request: TrustedAppendRequest | TrustedMergeRequest,
   snapshot: TrustedControllerSnapshot,
 ): void => {
   const pull = snapshot.pullRequest;
@@ -464,7 +648,7 @@ const assertPremergePullRequest = (
 };
 
 const assertPostmergePullRequest = (
-  request: TrustedControllerRequest,
+  request: TrustedAppendRequest | TrustedMergeRequest,
   snapshot: TrustedControllerSnapshot,
   expectedMergeCommit: string | null,
   expectedTree: string | null = null,
@@ -568,6 +752,22 @@ export function validateTrustedAppendRequest(
   commentCreatedAt: string = event.occurredAt,
 ): string {
   const state = validateSnapshotIdentity(request, snapshot);
+  if (isSeedPendingRelease(snapshot.contract)) {
+    if (
+      !isMaterializedReleaseSeed(snapshot.contract) ||
+      state.currentGate !== "planned" ||
+      state.status !== "WORKING" ||
+      event.sequence !== 1 ||
+      event.from !== "planned" ||
+      event.to !== "built" ||
+      event.status !== "WORKING" ||
+      event.candidateHead !== request.expectedCandidateHead
+    ) {
+      throw new Error(
+        "a materialized v2 seed admits only its exact planned-to-built first controller event before checkpoint materialization.",
+      );
+    }
+  }
   if (
     releaseStages.indexOf(state.currentGate) < releaseStages.indexOf("merged")
   ) {
@@ -575,13 +775,25 @@ export function validateTrustedAppendRequest(
   } else {
     assertPostmergePullRequest(request, snapshot, state.mergeCommit);
   }
+  // A source commit can legitimately replace the PR head while the ledger is
+  // still pinned to its last accepted candidate. The first response must be a
+  // same-gate blocker that retains that old candidate; only its following
+  // WORKING recovery may bind the replacement head. Keep this exception
+  // deliberately narrow so it cannot become a general stale-head append.
+  const retainsPinnedCandidateInBlocker =
+    event.status === "BLOCKED" &&
+    event.from === state.currentGate &&
+    event.to === state.currentGate &&
+    state.candidateHead !== null &&
+    event.candidateHead === state.candidateHead;
   if (
     event.releaseId !== request.releaseId ||
     event.sequence !== state.eventCount ||
     event.from !== state.currentGate ||
     event.previousEventSha256 !== state.lastEventSha256 ||
     (event.candidateHead !== null &&
-      event.candidateHead !== request.expectedCandidateHead) ||
+      event.candidateHead !== request.expectedCandidateHead &&
+      !retainsPinnedCandidateInBlocker) ||
     Number.isNaN(Date.parse(commentCreatedAt)) ||
     Math.abs(Date.parse(event.occurredAt) - Date.parse(commentCreatedAt)) >
       60_000
@@ -641,6 +853,11 @@ const validateMergeEvidence = (
   checkRuns: readonly TrustedCheckRunSnapshot[],
   reviewThreads: readonly TrustedReviewThreadSnapshot[],
 ): ReleaseCheckpointEnvelope => {
+  if (snapshot.contract.mutableStateAuthority.durableCheckpointHighWater === null) {
+    throw new Error(
+      "trusted merge rejects a v2 seed until its first durable checkpoint is materialized.",
+    );
+  }
   const state = validateSnapshotIdentity(request, snapshot);
   if (
     state.currentGate !== "reviewed" ||

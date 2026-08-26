@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 export const releaseStages = [
   "planned",
   "built",
@@ -19,8 +21,54 @@ export const releaseStatuses = [
 export type ReleaseStage = (typeof releaseStages)[number];
 export type ReleaseStatus = (typeof releaseStatuses)[number];
 
-export interface ReleaseContract {
+export interface DurableCheckpointHighWater {
+  runId: number;
+  runAttempt: number;
+  checkRunId: number;
+  artifactId: number;
+  artifactName: string;
+  artifactDigest: string;
+  headSha: string;
+  contractSha256: string;
+  eventCount: number;
+  finalCommentId: number;
+  finalEventSha256: string;
+}
+
+export interface ReleaseInitializationSeed {
   schemaVersion: 1;
+  recordKind: "veroxa_release_initialization";
+  state: "seed_pending";
+}
+
+export interface ReleaseInitializationReceipt {
+  schemaVersion: 1;
+  recordKind: "veroxa_release_initialization";
+  /**
+   * `seed_pending` is the one materialized bootstrap state: its issue/genesis
+   * receipt is durable, but the first CI checkpoint has not yet been pinned.
+   */
+  state: "seed_pending" | "initialized";
+  initializationKey: string;
+  operationId: string;
+  requestSha256: string;
+  draftSha256: string;
+  controllerRunId: number;
+  controllerRunAttempt: number;
+  controllerWorkflowSha: string;
+  predecessorReleaseId: string;
+  predecessorIssueNumber: number;
+  predecessorTailSha256: string;
+  seedCandidateHead: string;
+  seedBaseHead: string;
+}
+
+export type ReleaseInitialization =
+  | ReleaseInitializationSeed
+  | ReleaseInitializationReceipt;
+
+export interface ReleaseContract {
+  schemaVersion: 1 | 2;
   recordKind: "veroxa_release_contract";
   releaseId: string;
   createdAt: string;
@@ -39,19 +87,7 @@ export interface ReleaseContract {
       finalEventSha256: string;
       checkpointContinuityStartedAt: string;
     };
-    durableCheckpointHighWater: {
-      runId: number;
-      runAttempt: number;
-      checkRunId: number;
-      artifactId: number;
-      artifactName: string;
-      artifactDigest: string;
-      headSha: string;
-      contractSha256: string;
-      eventCount: number;
-      finalCommentId: number;
-      finalEventSha256: string;
-    };
+    durableCheckpointHighWater: DurableCheckpointHighWater | null;
   };
   outcome: string;
   requiredGates: ReleaseStage[];
@@ -97,10 +133,94 @@ export interface ReleaseContract {
   };
   externalActionLocks: Record<string, boolean>;
   evidencePolicy: Record<string, boolean>;
+  initialization?: ReleaseInitialization;
 }
+
+/** A v2 seed may be materialized, but cannot be merged until checkpointed. */
+export const isSeedPendingRelease = (
+  contract: ReleaseContract,
+): contract is ReleaseContract & {
+  schemaVersion: 2;
+  mutableStateAuthority: ReleaseContract["mutableStateAuthority"] & {
+    durableCheckpointHighWater: null;
+  };
+  initialization: ReleaseInitialization;
+} =>
+  contract.schemaVersion === 2 &&
+  contract.mutableStateAuthority.durableCheckpointHighWater === null &&
+  contract.initialization?.state === "seed_pending";
+
+/** A virgin seed has no issue/genesis and can only be consumed by initialization. */
+export const isVirginReleaseSeed = (
+  contract: ReleaseContract,
+): contract is ReleaseContract & {
+  schemaVersion: 2;
+  mutableStateAuthority: ReleaseContract["mutableStateAuthority"] & {
+    durableCheckpointHighWater: null;
+  };
+  initialization: ReleaseInitializationSeed;
+} =>
+  isSeedPendingRelease(contract) &&
+  !("operationId" in contract.initialization);
+
+/** A materialized seed has a pinned receipt and exactly no durable checkpoint. */
+export const isMaterializedReleaseSeed = (
+  contract: ReleaseContract,
+): contract is ReleaseContract & {
+  schemaVersion: 2;
+  mutableStateAuthority: ReleaseContract["mutableStateAuthority"] & {
+    durableCheckpointHighWater: null;
+  };
+  initialization: ReleaseInitializationReceipt;
+} =>
+  isSeedPendingRelease(contract) && "operationId" in contract.initialization;
+
+/**
+ * Both the seed-pending and initialized v2 forms retain the immutable
+ * initialization receipt. Callers validating the bot-created genesis must not
+ * drop that binding merely because the first checkpoint was later pinned.
+ */
+export const hasReleaseInitializationReceipt = (
+  contract: ReleaseContract,
+): contract is ReleaseContract & {
+  schemaVersion: 2;
+  initialization: ReleaseInitializationReceipt;
+} =>
+  contract.schemaVersion === 2 &&
+  contract.initialization !== undefined &&
+  "operationId" in contract.initialization;
+
+export const isInitializedRelease = (
+  contract: ReleaseContract,
+): contract is ReleaseContract & {
+  schemaVersion: 2;
+  initialization: ReleaseInitializationReceipt & { state: "initialized" };
+  mutableStateAuthority: ReleaseContract["mutableStateAuthority"] & {
+    durableCheckpointHighWater: DurableCheckpointHighWater;
+  };
+} =>
+  contract.schemaVersion === 2 &&
+  contract.initialization?.state === "initialized" &&
+  contract.mutableStateAuthority.durableCheckpointHighWater !== null;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+const stableJsonValue = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(stableJsonValue);
+  if (!isObject(value)) return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, stableJsonValue(value[key])]),
+  );
+};
+
+const stableJson = (value: unknown): string =>
+  JSON.stringify(stableJsonValue(value));
+
+const sha256 = (value: unknown): string =>
+  createHash("sha256").update(stableJson(value)).digest("hex");
 
 const objectAt = (
   value: unknown,
@@ -127,6 +247,18 @@ const stringAt = (
     return "";
   }
   return value;
+};
+
+const commitAt = (
+  value: unknown,
+  path: string,
+  failures: string[],
+): string => {
+  const commit = stringAt(value, path, failures);
+  if (!/^[a-f0-9]{40}$/.test(commit)) {
+    failures.push(`${path} must be a lowercase 40-character commit.`);
+  }
+  return commit;
 };
 
 const booleanAt = (
@@ -165,10 +297,128 @@ export const isReleaseStatus = (value: unknown): value is ReleaseStatus =>
   typeof value === "string" &&
   (releaseStatuses as readonly string[]).includes(value);
 
+const releaseInitializationKeys = [
+  "schemaVersion",
+  "recordKind",
+  "state",
+  "initializationKey",
+  "operationId",
+  "requestSha256",
+  "draftSha256",
+  "controllerRunId",
+  "controllerRunAttempt",
+  "controllerWorkflowSha",
+  "predecessorReleaseId",
+  "predecessorIssueNumber",
+  "predecessorTailSha256",
+  "seedCandidateHead",
+  "seedBaseHead",
+] as const;
+
+const parseReleaseInitialization = (
+  value: unknown,
+  failures: string[],
+): ReleaseInitialization | undefined => {
+  const initialization = objectAt(value, "release.initialization", failures);
+  if (
+    initialization.schemaVersion !== 1 ||
+    initialization.recordKind !== "veroxa_release_initialization"
+  ) {
+    failures.push("release.initialization identity is invalid.");
+  }
+  const isVirginSeed =
+    initialization.state === "seed_pending" &&
+    Object.keys(initialization).length === 3;
+  if (isVirginSeed) {
+    expectExactKeys(
+      initialization,
+      ["schemaVersion", "recordKind", "state"],
+      "release.initialization",
+      failures,
+    );
+    return {
+      schemaVersion: 1,
+      recordKind: "veroxa_release_initialization",
+      state: "seed_pending",
+    };
+  }
+  if (
+    initialization.state !== "seed_pending" &&
+    initialization.state !== "initialized"
+  ) {
+    failures.push(
+      "release.initialization.state must be seed_pending or initialized.",
+    );
+    return undefined;
+  }
+  expectExactKeys(
+    initialization,
+    releaseInitializationKeys,
+    "release.initialization",
+    failures,
+  );
+  const digest = (key: keyof typeof initialization): string => {
+    const candidate = initialization[key];
+    if (typeof candidate !== "string" || !/^[a-f0-9]{64}$/.test(candidate)) {
+      failures.push(`release.initialization.${String(key)} must be a lowercase SHA-256 digest.`);
+      return "";
+    }
+    return candidate;
+  };
+  const commit = initialization.controllerWorkflowSha;
+  if (typeof commit !== "string" || !/^[a-f0-9]{40}$/.test(commit)) {
+    failures.push(
+      "release.initialization.controllerWorkflowSha must be a lowercase commit.",
+    );
+  }
+  const positive = (key: keyof typeof initialization): number => {
+    const candidate = initialization[key];
+    if (
+      typeof candidate !== "number" ||
+      !Number.isInteger(candidate) ||
+      candidate < 1
+    ) {
+      failures.push(`release.initialization.${String(key)} must be positive.`);
+      return 0;
+    }
+    return candidate;
+  };
+  return {
+    schemaVersion: 1,
+    recordKind: "veroxa_release_initialization",
+    state: initialization.state,
+    initializationKey: digest("initializationKey"),
+    operationId: digest("operationId"),
+    requestSha256: digest("requestSha256"),
+    draftSha256: digest("draftSha256"),
+    controllerRunId: positive("controllerRunId"),
+    controllerRunAttempt: positive("controllerRunAttempt"),
+    controllerWorkflowSha: typeof commit === "string" ? commit : "",
+    predecessorReleaseId: stringAt(
+      initialization.predecessorReleaseId,
+      "release.initialization.predecessorReleaseId",
+      failures,
+      3,
+    ),
+    predecessorIssueNumber: positive("predecessorIssueNumber"),
+    predecessorTailSha256: digest("predecessorTailSha256"),
+    seedCandidateHead: commitAt(
+      initialization.seedCandidateHead,
+      "release.initialization.seedCandidateHead",
+      failures,
+    ),
+    seedBaseHead: commitAt(
+      initialization.seedBaseHead,
+      "release.initialization.seedBaseHead",
+      failures,
+    ),
+  };
+};
+
 export function parseReleaseContract(value: unknown): ReleaseContract {
   const failures: string[] = [];
   const root = objectAt(value, "release", failures);
-  const topLevelKeys = [
+  const v1TopLevelKeys = [
     "schemaVersion",
     "recordKind",
     "releaseId",
@@ -184,10 +434,14 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
     "externalActionLocks",
     "evidencePolicy",
   ] as const;
+  const topLevelKeys =
+    root.schemaVersion === 2
+      ? [...v1TopLevelKeys, "initialization"]
+      : v1TopLevelKeys;
   expectExactKeys(root, topLevelKeys, "release", failures);
 
-  if (root.schemaVersion !== 1)
-    failures.push("release.schemaVersion must be 1.");
+  if (root.schemaVersion !== 1 && root.schemaVersion !== 2)
+    failures.push("release.schemaVersion must be 1 or 2.");
   if (root.recordKind !== "veroxa_release_contract") {
     failures.push("release.recordKind must be veroxa_release_contract.");
   }
@@ -203,6 +457,14 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
     failures.push("release.createdAt must be an ISO-8601 timestamp.");
   }
   stringAt(root.outcome, "release.outcome", failures, 20);
+  const initialization =
+    root.schemaVersion === 2
+      ? parseReleaseInitialization(root.initialization, failures)
+      : undefined;
+  const seedPending =
+    root.schemaVersion === 2 && initialization?.state === "seed_pending";
+  const virginSeed =
+    seedPending && initialization !== undefined && !("operationId" in initialization);
 
   const authority = objectAt(
     root.mutableStateAuthority,
@@ -243,10 +505,14 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
   if (
     typeof authority.issueNumber !== "number" ||
     !Number.isInteger(authority.issueNumber) ||
-    authority.issueNumber < 1
+    (virginSeed
+      ? authority.issueNumber !== 0
+      : authority.issueNumber < 1)
   ) {
     failures.push(
-      "release.mutableStateAuthority.issueNumber must be positive.",
+      virginSeed
+        ? "a v2 seed must reserve issueNumber 0 until initialize_release creates its ledger."
+        : "release.mutableStateAuthority.issueNumber must be positive.",
     );
   }
   const issueUrl = stringAt(
@@ -267,104 +533,123 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
   }
   if (
     typeof authority.issueBodySha256 !== "string" ||
-    !/^[a-f0-9]{64}$/.test(authority.issueBodySha256)
+    !/^[a-f0-9]{64}$/.test(authority.issueBodySha256) ||
+    (virginSeed && authority.issueBodySha256 !== "0".repeat(64))
   ) {
     failures.push(
-      "release.mutableStateAuthority.issueBodySha256 must be a lowercase SHA-256 digest.",
+      virginSeed
+        ? "a v2 seed must reserve its issue body digest as all zeroes."
+        : "release.mutableStateAuthority.issueBodySha256 must be a lowercase SHA-256 digest.",
     );
   }
   if (
     typeof authority.genesisCommentId !== "number" ||
     !Number.isInteger(authority.genesisCommentId) ||
-    authority.genesisCommentId < 1
+    (virginSeed
+      ? authority.genesisCommentId !== 0
+      : authority.genesisCommentId < 1)
   ) {
     failures.push(
-      "release.mutableStateAuthority.genesisCommentId must be positive.",
+      virginSeed
+        ? "a v2 seed must reserve genesisCommentId 0 until initialize_release posts genesis."
+        : "release.mutableStateAuthority.genesisCommentId must be positive.",
     );
   }
 
-  const checkpointHighWater = objectAt(
-    authority.durableCheckpointHighWater,
-    "release.mutableStateAuthority.durableCheckpointHighWater",
-    failures,
-  );
-  expectExactKeys(
-    checkpointHighWater,
-    [
+  const checkpointHighWater = seedPending
+    ? null
+    : objectAt(
+        authority.durableCheckpointHighWater,
+        "release.mutableStateAuthority.durableCheckpointHighWater",
+        failures,
+      );
+  if (seedPending && authority.durableCheckpointHighWater !== null) {
+    failures.push(
+      "only a v2 seed may omit durableCheckpointHighWater, and it must use null.",
+    );
+  }
+  if (!seedPending && checkpointHighWater) {
+    expectExactKeys(
+      checkpointHighWater,
+      [
+        "runId",
+        "runAttempt",
+        "checkRunId",
+        "artifactId",
+        "artifactName",
+        "artifactDigest",
+        "headSha",
+        "contractSha256",
+        "eventCount",
+        "finalCommentId",
+        "finalEventSha256",
+      ],
+      "release.mutableStateAuthority.durableCheckpointHighWater",
+      failures,
+    );
+    for (const key of [
       "runId",
       "runAttempt",
       "checkRunId",
       "artifactId",
-      "artifactName",
-      "artifactDigest",
-      "headSha",
-      "contractSha256",
       "eventCount",
       "finalCommentId",
-      "finalEventSha256",
-    ],
-    "release.mutableStateAuthority.durableCheckpointHighWater",
-    failures,
-  );
-  for (const key of [
-    "runId",
-    "runAttempt",
-    "checkRunId",
-    "artifactId",
-    "eventCount",
-    "finalCommentId",
-  ] as const) {
+    ] as const) {
+      if (
+        typeof checkpointHighWater[key] !== "number" ||
+        !Number.isInteger(checkpointHighWater[key]) ||
+        checkpointHighWater[key] < 1
+      ) {
+        failures.push(
+          `release.mutableStateAuthority.durableCheckpointHighWater.${key} must be positive.`,
+        );
+      }
+    }
     if (
-      typeof checkpointHighWater[key] !== "number" ||
-      !Number.isInteger(checkpointHighWater[key]) ||
-      checkpointHighWater[key] < 1
+      typeof checkpointHighWater.headSha !== "string" ||
+      !/^[a-f0-9]{40}$/.test(checkpointHighWater.headSha)
     ) {
       failures.push(
-        `release.mutableStateAuthority.durableCheckpointHighWater.${key} must be positive.`,
+        "release.mutableStateAuthority.durableCheckpointHighWater.headSha must be a lowercase commit.",
       );
     }
-  }
-  if (
-    typeof checkpointHighWater.headSha !== "string" ||
-    !/^[a-f0-9]{40}$/.test(checkpointHighWater.headSha)
-  ) {
-    failures.push(
-      "release.mutableStateAuthority.durableCheckpointHighWater.headSha must be a lowercase commit.",
-    );
-  }
-  for (const key of ["contractSha256", "finalEventSha256"] as const) {
+    for (const key of ["contractSha256", "finalEventSha256"] as const) {
+      if (
+        typeof checkpointHighWater[key] !== "string" ||
+        !/^[a-f0-9]{64}$/.test(checkpointHighWater[key])
+      ) {
+        failures.push(
+          `release.mutableStateAuthority.durableCheckpointHighWater.${key} must be a lowercase SHA-256 digest.`,
+        );
+      }
+    }
     if (
-      typeof checkpointHighWater[key] !== "string" ||
-      !/^[a-f0-9]{64}$/.test(checkpointHighWater[key])
+      typeof checkpointHighWater.artifactDigest !== "string" ||
+      !/^sha256:[a-f0-9]{64}$/.test(checkpointHighWater.artifactDigest)
     ) {
       failures.push(
-        `release.mutableStateAuthority.durableCheckpointHighWater.${key} must be a lowercase SHA-256 digest.`,
+        "release.mutableStateAuthority.durableCheckpointHighWater.artifactDigest must be a GitHub SHA-256 digest.",
       );
     }
-  }
-  if (
-    typeof checkpointHighWater.artifactDigest !== "string" ||
-    !/^sha256:[a-f0-9]{64}$/.test(checkpointHighWater.artifactDigest)
-  ) {
-    failures.push(
-      "release.mutableStateAuthority.durableCheckpointHighWater.artifactDigest must be a GitHub SHA-256 digest.",
-    );
-  }
-  const expectedCheckpointArtifactName =
-    `veroxa-release-checkpoint-v1-${releaseId}-` +
-    `${String(checkpointHighWater.headSha)}-${String(checkpointHighWater.runId)}-` +
-    `${String(checkpointHighWater.runAttempt)}`;
-  if (checkpointHighWater.artifactName !== expectedCheckpointArtifactName) {
-    failures.push(
-      "release durable checkpoint artifact name does not match its release, head, run, and attempt.",
-    );
+    const expectedCheckpointArtifactName =
+      `veroxa-release-checkpoint-v1-${releaseId}-` +
+      `${String(checkpointHighWater.headSha)}-${String(checkpointHighWater.runId)}-` +
+      `${String(checkpointHighWater.runAttempt)}`;
+    if (checkpointHighWater.artifactName !== expectedCheckpointArtifactName) {
+      failures.push(
+        "release durable checkpoint artifact name does not match its release, head, run, and attempt.",
+      );
+    }
   }
   if (
     typeof authority.genesisEventSha256 !== "string" ||
-    !/^[a-f0-9]{64}$/.test(authority.genesisEventSha256)
+    !/^[a-f0-9]{64}$/.test(authority.genesisEventSha256) ||
+    (virginSeed && authority.genesisEventSha256 !== "0".repeat(64))
   ) {
     failures.push(
-      "release.mutableStateAuthority.genesisEventSha256 must be a lowercase SHA-256 digest.",
+      virginSeed
+        ? "a v2 seed must reserve its genesis digest as all zeroes."
+        : "release.mutableStateAuthority.genesisEventSha256 must be a lowercase SHA-256 digest.",
     );
   }
   const prefixAnchor = objectAt(
@@ -386,27 +671,36 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
   if (
     typeof prefixAnchor.eventCount !== "number" ||
     !Number.isInteger(prefixAnchor.eventCount) ||
-    prefixAnchor.eventCount < 1
+    (virginSeed ? prefixAnchor.eventCount !== 0 : prefixAnchor.eventCount < 1)
   ) {
     failures.push(
-      "release.mutableStateAuthority.durablePrefixAnchor.eventCount must be positive.",
+      virginSeed
+        ? "a v2 seed must reserve a zero-event durable prefix."
+        : "release.mutableStateAuthority.durablePrefixAnchor.eventCount must be positive.",
     );
   }
   if (
     typeof prefixAnchor.finalCommentId !== "number" ||
     !Number.isInteger(prefixAnchor.finalCommentId) ||
-    prefixAnchor.finalCommentId < 1
+    (virginSeed
+      ? prefixAnchor.finalCommentId !== 0
+      : prefixAnchor.finalCommentId < 1)
   ) {
     failures.push(
-      "release.mutableStateAuthority.durablePrefixAnchor.finalCommentId must be positive.",
+      virginSeed
+        ? "a v2 seed must reserve a zero comment prefix anchor."
+        : "release.mutableStateAuthority.durablePrefixAnchor.finalCommentId must be positive.",
     );
   }
   if (
     typeof prefixAnchor.finalEventSha256 !== "string" ||
-    !/^[a-f0-9]{64}$/.test(prefixAnchor.finalEventSha256)
+    !/^[a-f0-9]{64}$/.test(prefixAnchor.finalEventSha256) ||
+    (virginSeed && prefixAnchor.finalEventSha256 !== "0".repeat(64))
   ) {
     failures.push(
-      "release.mutableStateAuthority.durablePrefixAnchor.finalEventSha256 must be a lowercase SHA-256 digest.",
+      virginSeed
+        ? "a v2 seed must reserve its prefix digest as all zeroes."
+        : "release.mutableStateAuthority.durablePrefixAnchor.finalEventSha256 must be a lowercase SHA-256 digest.",
     );
   }
   const continuityStartedAt = stringAt(
@@ -424,6 +718,7 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
     );
   }
   if (
+    !virginSeed &&
     typeof prefixAnchor.eventCount === "number" &&
     prefixAnchor.eventCount === 1 &&
     (prefixAnchor.finalCommentId !== authority.genesisCommentId ||
@@ -434,8 +729,9 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
     );
   }
   if (
+    !seedPending &&
     typeof prefixAnchor.eventCount === "number" &&
-    typeof checkpointHighWater.eventCount === "number" &&
+    typeof checkpointHighWater?.eventCount === "number" &&
     checkpointHighWater.eventCount > prefixAnchor.eventCount
   ) {
     failures.push(
@@ -539,6 +835,38 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
     failures.push(
       "release.connectedSystems.github.sourceBranch must be a non-main branch name.",
     );
+  }
+  if (initialization && "operationId" in initialization) {
+    const draft = {
+      schemaVersion: 1,
+      recordKind: "veroxa_successor_release_draft",
+      releaseId,
+      outcome: root.outcome,
+      acceptanceCriteria: root.acceptanceCriteria,
+      pullRequestNumber: github.pullRequestNumber,
+      sourceBranch,
+    };
+    const expectedDraftSha256 = sha256(draft);
+    if (initialization.draftSha256 !== expectedDraftSha256) {
+      failures.push(
+        "release initialization receipt does not bind the current release draft fields.",
+      );
+    }
+    const expectedInitializationKey = sha256({
+      draft,
+      expectedCandidateHead: initialization.seedCandidateHead,
+      expectedBaseHead: initialization.seedBaseHead,
+    });
+    if (initialization.initializationKey !== expectedInitializationKey) {
+      failures.push(
+        "release initialization receipt does not bind its exact draft candidate and base heads.",
+      );
+    }
+    if (initialization.predecessorReleaseId === releaseId) {
+      failures.push(
+        "release initialization receipt cannot name the successor as its predecessor.",
+      );
+    }
   }
   stringAt(
     supabase.projectId,
@@ -656,12 +984,25 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
     controller.requestMarker !== "veroxa-controller-request:v1" ||
     controller.provenanceEvidenceKind !== "controller_operation" ||
     controller.provenanceArtifactPrefix !== "veroxa-controller-operation-v1" ||
-    controller.bootstrapOwnerEventsAllowedThroughMerge !== true ||
+    controller.bootstrapOwnerEventsAllowedThroughMerge !==
+      (root.schemaVersion === 1) ||
     controller.controllerRequiredAfterMerge !== true
   ) {
     failures.push(
       "release.controllerAuthority must pin the reviewed owner-dispatched GitHub Actions controller and post-merge cutover.",
     );
+  }
+  if (
+    root.schemaVersion === 2 &&
+    initialization?.state === "initialized" &&
+    authority.durableCheckpointHighWater === null
+  ) {
+    failures.push(
+      "an initialized v2 release must record its first durable checkpoint; only seed_pending may use null.",
+    );
+  }
+  if (root.schemaVersion === 2 && !initialization) {
+    failures.push("a v2 release requires a typed initialization record.");
   }
 
   const roles = objectAt(

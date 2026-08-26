@@ -4,6 +4,10 @@ import { resolve } from "node:path";
 import { parseReleaseContract } from "./release-controller";
 import { parseControllerOperationIntent } from "./controller-operation-provenance";
 import { postLockedLedgerComment } from "./locked-ledger-comment";
+import {
+  assertOwnerCommentRoute,
+  parseOwnerControllerCommentEnvelope,
+} from "./trusted-controller-comment-ingress";
 import { parseHostedCheckAttestation } from "./hosted-check-attestation";
 import {
   parseTrustedVerificationDispatchResult,
@@ -11,6 +15,7 @@ import {
   verificationRunSelectionInput,
 } from "./trusted-verification-dispatch-core";
 import { selectExactVerificationRun } from "./verification-run-selection";
+import { isTrustedSuccessorLedgerMarkerMatch } from "./successor-release-initialization";
 import {
   createReleaseLedgerTailCommitment,
   formatReleaseEventComment,
@@ -35,11 +40,13 @@ import {
   validateTrustedMergeEventAppend,
   validateTrustedMergeRecovery,
   validateTrustedMergeRequest,
+  validateTrustedReleaseInitializationRequest,
   type TrustedAppendRequest,
   type TrustedCheckRunSnapshot,
   type TrustedControllerRequest,
   type TrustedControllerSnapshot,
   type TrustedMergeRequest,
+  type TrustedInitializeReleaseRequest,
   type TrustedReviewThreadSnapshot,
 } from "./trusted-release-controller-core";
 
@@ -55,6 +62,7 @@ const currentContract = parseReleaseContract(
 const owner = currentContract.mutableStateAuthority.repository.split("/")[0]!;
 const candidate = "1".repeat(40);
 const replacement = "d".repeat(40);
+const checkpointMaterializationHead = "e".repeat(40);
 const base = "2".repeat(40);
 const checkout = "3".repeat(40);
 const candidateTree = "8".repeat(40);
@@ -193,7 +201,10 @@ const state = validateReleaseLedger(contract, issue, comments, candidate);
 const tail = createReleaseLedgerTailCommitment(contract, state);
 
 const finalizeRequest = (
-  raw: Omit<TrustedControllerRequest, "operationId">,
+  raw:
+    | Omit<TrustedAppendRequest, "operationId">
+    | Omit<TrustedMergeRequest, "operationId">
+    | Omit<TrustedInitializeReleaseRequest, "operationId">,
 ): TrustedControllerRequest => {
   const operationId = trustedControllerOperationId(raw);
   if (raw.operation === "append_event" && raw.event === null) {
@@ -244,6 +255,73 @@ const rawMerge = {
   event: null,
 };
 const request = finalizeRequest(rawMerge) as TrustedMergeRequest;
+const canonicalOwnerComment = {
+  action: "created",
+  issue: { number: contract.mutableStateAuthority.issueNumber },
+  comment: {
+    body:
+      "<!-- veroxa-controller-request:v1\n" +
+      `${JSON.stringify(request)}\n-->`,
+    user: { login: owner, id: currentContract.controllerAuthority.dispatcherId },
+  },
+  sender: { login: owner, id: currentContract.controllerAuthority.dispatcherId },
+};
+expectAccept("exact owner controller comment envelope", () => {
+  const envelope = parseOwnerControllerCommentEnvelope(
+    canonicalOwnerComment,
+    owner,
+  );
+  if (envelope.issueNumber !== contract.mutableStateAuthority.issueNumber) {
+    throw new Error("owner comment lost its dynamic issue route.");
+  }
+  assertOwnerCommentRoute({
+    request,
+    issueNumber: envelope.issueNumber,
+    predecessorContract: contract,
+    candidateContract: contract,
+  });
+});
+expectReject("non-owner controller comment sender", () =>
+  parseOwnerControllerCommentEnvelope(
+    {
+      ...canonicalOwnerComment,
+      sender: { login: "outside-reviewer", id: 1 },
+    },
+    owner,
+  ),
+);
+expectReject("controller comment on a pull request", () =>
+  parseOwnerControllerCommentEnvelope(
+    {
+      ...canonicalOwnerComment,
+      issue: {
+        number: contract.mutableStateAuthority.issueNumber,
+        pull_request: {},
+      },
+    },
+    owner,
+  ),
+);
+expectReject("controller comment with non-canonical trailing content", () =>
+  parseOwnerControllerCommentEnvelope(
+    {
+      ...canonicalOwnerComment,
+      comment: {
+        ...canonicalOwnerComment.comment,
+        body: `${canonicalOwnerComment.comment.body}\nnot canonical`,
+      },
+    },
+    owner,
+  ),
+);
+expectReject("owner controller comment routes to an arbitrary issue", () =>
+  assertOwnerCommentRoute({
+    request,
+    issueNumber: 999,
+    predecessorContract: contract,
+    candidateContract: contract,
+  }),
+);
 const migration = {
   fileCount: 1,
   gitTree: "6".repeat(40),
@@ -350,7 +428,7 @@ const checks: TrustedCheckRunSnapshot[] = [
 const noThreads: TrustedReviewThreadSnapshot[] = [];
 validateTrustedMergeRequest(request, snapshot, checkpoint, checks, noThreads);
 
-const expectReject = (name: string, action: () => unknown): void => {
+function expectReject(name: string, action: () => unknown): void {
   let rejected = false;
   try {
     action();
@@ -358,8 +436,8 @@ const expectReject = (name: string, action: () => unknown): void => {
     rejected = true;
   }
   if (!rejected) throw new Error(`trusted controller fixture ${name} passed.`);
-};
-const expectAccept = (name: string, action: () => unknown): void => {
+}
+function expectAccept(name: string, action: () => unknown): void {
   try {
     action();
   } catch (error) {
@@ -367,7 +445,7 @@ const expectAccept = (name: string, action: () => unknown): void => {
       cause: error,
     });
   }
-};
+}
 
 const expectAsyncAccept = async (
   name: string,
@@ -674,6 +752,9 @@ expectAccept("non-223 verification dispatch result", () => {
     eventSequence: 2,
     eventCommentId: 7002,
   });
+  if (result.operation === "initialize_release") {
+    throw new Error("append result parsed as initialization.");
+  }
   const dispatchInputs = verificationDispatchInputs(result, candidate);
   if (dispatchInputs.pull_request_number !== "224") {
     throw new Error("verification dispatch retained a stale pull request.");
@@ -729,6 +810,120 @@ expectReject("verification dispatch result with invalid pull request", () =>
     mergeCommit: null,
     eventSequence: 2,
     eventCommentId: 7002,
+  }),
+);
+expectAccept("initialization result binds the original seed heads", () => {
+  const result = parseTrustedVerificationDispatchResult({
+    schemaVersion: 1,
+    recordKind: "veroxa_controller_operation_result",
+    operationId: "a".repeat(64),
+    operation: "initialize_release",
+    releaseId: "successor-release-controller-v2-20260826",
+    pullRequestNumber: 224,
+    candidateHead: candidate,
+    baseHead: base,
+    initialization: {
+      receipt: {
+        schemaVersion: 1,
+        recordKind: "veroxa_release_initialization",
+        state: "seed_pending",
+        initializationKey: "b".repeat(64),
+        operationId: "a".repeat(64),
+        requestSha256: "c".repeat(64),
+        draftSha256: "d".repeat(64),
+        controllerRunId: 9000,
+        controllerRunAttempt: 1,
+        controllerWorkflowSha: "e".repeat(40),
+        predecessorReleaseId: contract.releaseId,
+        predecessorIssueNumber: contract.mutableStateAuthority.issueNumber,
+        predecessorTailSha256: "f".repeat(64),
+        seedCandidateHead: candidate,
+        seedBaseHead: base,
+      },
+      issueNumber: 8123,
+      issueUrl: "https://github.com/farazmunirgohar-vxa/Veroxa/issues/8123",
+      issueBodySha256: "1".repeat(64),
+      genesisCommentId: 8124,
+      genesisEventSha256: "2".repeat(64),
+    },
+  });
+  if (
+    result.operation !== "initialize_release" ||
+    result.initialization.receipt.seedCandidateHead !== candidate ||
+    result.initialization.receipt.seedBaseHead !== base
+  ) {
+    throw new Error("initialization result lost its original seed identity.");
+  }
+});
+expectReject("initialization result omits its original seed base", () =>
+  parseTrustedVerificationDispatchResult({
+    schemaVersion: 1,
+    recordKind: "veroxa_controller_operation_result",
+    operationId: "a".repeat(64),
+    operation: "initialize_release",
+    releaseId: "successor-release-controller-v2-20260826",
+    pullRequestNumber: 224,
+    candidateHead: candidate,
+    baseHead: base,
+    initialization: {
+      receipt: {
+        schemaVersion: 1,
+        recordKind: "veroxa_release_initialization",
+        state: "seed_pending",
+        initializationKey: "b".repeat(64),
+        operationId: "a".repeat(64),
+        requestSha256: "c".repeat(64),
+        draftSha256: "d".repeat(64),
+        controllerRunId: 9000,
+        controllerRunAttempt: 1,
+        controllerWorkflowSha: "e".repeat(40),
+        predecessorReleaseId: contract.releaseId,
+        predecessorIssueNumber: contract.mutableStateAuthority.issueNumber,
+        predecessorTailSha256: "f".repeat(64),
+        seedCandidateHead: candidate,
+      },
+      issueNumber: 8123,
+      issueUrl: "https://github.com/farazmunirgohar-vxa/Veroxa/issues/8123",
+      issueBodySha256: "1".repeat(64),
+      genesisCommentId: 8124,
+      genesisEventSha256: "2".repeat(64),
+    },
+  }),
+);
+expectReject("initialization result permits a receipt head mismatch", () =>
+  parseTrustedVerificationDispatchResult({
+    schemaVersion: 1,
+    recordKind: "veroxa_controller_operation_result",
+    operationId: "a".repeat(64),
+    operation: "initialize_release",
+    releaseId: "successor-release-controller-v2-20260826",
+    pullRequestNumber: 224,
+    candidateHead: candidate,
+    baseHead: base,
+    initialization: {
+      receipt: {
+        schemaVersion: 1,
+        recordKind: "veroxa_release_initialization",
+        state: "seed_pending",
+        initializationKey: "b".repeat(64),
+        operationId: "a".repeat(64),
+        requestSha256: "c".repeat(64),
+        draftSha256: "d".repeat(64),
+        controllerRunId: 9000,
+        controllerRunAttempt: 1,
+        controllerWorkflowSha: "e".repeat(40),
+        predecessorReleaseId: contract.releaseId,
+        predecessorIssueNumber: contract.mutableStateAuthority.issueNumber,
+        predecessorTailSha256: "f".repeat(64),
+        seedCandidateHead: replacement,
+        seedBaseHead: base,
+      },
+      issueNumber: 8123,
+      issueUrl: "https://github.com/farazmunirgohar-vxa/Veroxa/issues/8123",
+      issueBodySha256: "1".repeat(64),
+      genesisCommentId: 8124,
+      genesisEventSha256: "2".repeat(64),
+    },
   }),
 );
 
@@ -1207,6 +1402,935 @@ if (!closeApplied.applied || !closeApplied.needsIssueClose) {
     "trusted close recovery did not reconcile comment-before-issue-close.",
   );
 }
+
+// The actual active predecessor is not terminal yet: issue #222 is at
+// site_deployed/BLOCKED sequence 28. Model that exact shape so a successor
+// cannot be initialized until controller-owned recovery and closeout complete.
+const current222Comments = [...siteSnapshot.comments];
+let current222Previous = siteEvent;
+for (let sequence = 6; sequence <= 28; sequence += 1) {
+  const blocked = sequence % 2 === 0;
+  const event: ReleaseTransitionEvent = {
+    ...siteEvent,
+    sequence,
+    from: "site_deployed",
+    to: "site_deployed",
+    status: blocked ? "BLOCKED" : "WORKING",
+    candidateHead: candidate,
+    occurredAt: `2026-08-26T01:${String(sequence).padStart(2, "0")}:00Z`,
+    previousEventSha256: releaseEventSha256(current222Previous),
+    evidence: [
+      blocked
+        ? evidence("failure_record", `Issue #222 blocker sequence ${sequence}.`)
+        : evidence("sites_deployment", `Issue #222 recovery sequence ${sequence}.`),
+      {
+        kind: "controller_operation",
+        url: `https://github.com/farazmunirgohar-vxa/Veroxa/actions/runs/${String(9200 + sequence)}/attempts/1`,
+        description: `Pinned current #222 controller fixture sequence ${sequence}.`,
+        digest: createHash("sha256")
+          .update(`current-222-sequence-${sequence}`)
+          .digest("hex"),
+      },
+    ],
+    blocker: blocked
+      ? {
+          summary: `Issue #222 remains blocked at site deployment sequence ${sequence}.`,
+          nextSafeAction:
+            "Land the controller repair and run the same-gate recovery through main.",
+        }
+      : null,
+  };
+  current222Comments.push(botComment(event, 7000 + sequence));
+  current222Previous = event;
+}
+const current222BlockedState = validateReleaseLedger(
+  contract,
+  issue,
+  current222Comments,
+  candidate,
+);
+if (
+  current222BlockedState.lastEvent.sequence !== 28 ||
+  current222BlockedState.currentGate !== "site_deployed" ||
+  current222BlockedState.status !== "BLOCKED"
+) {
+  throw new Error("current #222 blocked predecessor fixture drifted.");
+}
+const current222BlockedTail = createReleaseLedgerTailCommitment(
+  contract,
+  current222BlockedState,
+);
+const current222BlockedSnapshot: TrustedControllerSnapshot = {
+  contract,
+  issue,
+  comments: current222Comments,
+  pullRequest: mergedPull,
+};
+const current222RecoveryDraft: ReleaseTransitionEvent = {
+  ...current222Previous,
+  sequence: 29,
+  from: "site_deployed",
+  to: "site_deployed",
+  status: "WORKING",
+  candidateHead: candidate,
+  occurredAt: "2026-08-26T01:29:00Z",
+  previousEventSha256: current222BlockedState.lastEventSha256,
+  evidence: [
+    evidence("sites_deployment", "Issue #222 repaired Sites deployment readback passed."),
+  ],
+  blocker: null,
+};
+const current222RecoveryRequest = finalizeRequest({
+  ...rawMerge,
+  operation: "append_event",
+  expectedLedgerTail: current222BlockedTail,
+  checkpoint: null,
+  event: current222RecoveryDraft,
+}) as TrustedAppendRequest;
+const current222RecoveryEvent = materializeTrustedAppendEvent(
+  current222RecoveryRequest,
+  controllerUrl,
+  current222RecoveryDraft.occurredAt,
+);
+expectAccept("current #222 site_deployed blocker admits same-gate recovery", () =>
+  validateTrustedAppendRequest(
+    current222RecoveryRequest,
+    current222BlockedSnapshot,
+    current222RecoveryEvent,
+    current222RecoveryDraft.occurredAt,
+  ),
+);
+const current222RecoveredComments = [
+  ...current222Comments,
+  botComment(current222RecoveryEvent, 7029),
+];
+const current222RecoveredState = validateReleaseLedger(
+  contract,
+  issue,
+  current222RecoveredComments,
+  candidate,
+);
+const current222LiveDraft: ReleaseTransitionEvent = {
+  ...current222RecoveryEvent,
+  sequence: 30,
+  from: "site_deployed",
+  to: "live_verified",
+  status: "LIVE_VERIFIED",
+  candidateHead: candidate,
+  occurredAt: "2026-08-26T01:30:00Z",
+  previousEventSha256: current222RecoveredState.lastEventSha256,
+  evidence: [
+    evidence("live_readback", "Issue #222 exact live readback passed."),
+    evidence("role_lock_verification", "Issue #222 exact role-lock readback passed."),
+  ],
+  blocker: null,
+};
+const current222LiveRequest = finalizeRequest({
+  ...rawMerge,
+  operation: "append_event",
+  expectedLedgerTail: createReleaseLedgerTailCommitment(
+    contract,
+    current222RecoveredState,
+  ),
+  checkpoint: null,
+  event: current222LiveDraft,
+}) as TrustedAppendRequest;
+const current222LiveEvent = materializeTrustedAppendEvent(
+  current222LiveRequest,
+  controllerUrl,
+  current222LiveDraft.occurredAt,
+);
+expectAccept("current #222 recovered deployment admits live verification", () =>
+  validateTrustedAppendRequest(
+    current222LiveRequest,
+    {
+      ...current222BlockedSnapshot,
+      comments: current222RecoveredComments,
+    },
+    current222LiveEvent,
+    current222LiveDraft.occurredAt,
+  ),
+);
+const current222LiveComments = [
+  ...current222RecoveredComments,
+  botComment(current222LiveEvent, 7030),
+];
+const current222LiveState = validateReleaseLedger(
+  contract,
+  issue,
+  current222LiveComments,
+  candidate,
+);
+const current222CloseDraft: ReleaseTransitionEvent = {
+  ...current222LiveEvent,
+  sequence: 31,
+  from: "live_verified",
+  to: "closed",
+  status: "CLOSED",
+  candidateHead: candidate,
+  occurredAt: "2026-08-26T01:31:00Z",
+  previousEventSha256: current222LiveState.lastEventSha256,
+  evidence: [
+    evidence("closeout_summary", "Issue #222 exact controller closeout passed."),
+  ],
+  blocker: null,
+};
+const current222CloseRequest = finalizeRequest({
+  ...rawMerge,
+  operation: "append_event",
+  expectedLedgerTail: createReleaseLedgerTailCommitment(contract, current222LiveState),
+  checkpoint: null,
+  event: current222CloseDraft,
+}) as TrustedAppendRequest;
+const current222CloseEvent = materializeTrustedAppendEvent(
+  current222CloseRequest,
+  controllerUrl,
+  current222CloseDraft.occurredAt,
+);
+expectAccept("current #222 live_verified transition admits controlled close", () =>
+  validateTrustedAppendRequest(
+    current222CloseRequest,
+    {
+      ...current222BlockedSnapshot,
+      comments: current222LiveComments,
+    },
+    current222CloseEvent,
+    current222CloseDraft.occurredAt,
+  ),
+);
+const current222ClosedComments = [
+  ...current222LiveComments,
+  botComment(current222CloseEvent, 7031),
+];
+const current222ClosedIssue: GithubIssueSnapshot = { ...issue, state: "closed" };
+const current222ClosedState = validateReleaseLedger(
+  contract,
+  current222ClosedIssue,
+  current222ClosedComments,
+  candidate,
+);
+const current222ClosedTail = createReleaseLedgerTailCommitment(
+  contract,
+  current222ClosedState,
+);
+
+const closedComments = [...liveSnapshot.comments, botComment(closeEvent, 7007)];
+const closedIssue: GithubIssueSnapshot = { ...issue, state: "closed" };
+const closedPredecessorState = validateReleaseLedger(
+  contract,
+  closedIssue,
+  closedComments,
+  candidate,
+);
+const closedPredecessorTail = createReleaseLedgerTailCommitment(
+  contract,
+  closedPredecessorState,
+);
+const successorSeed = parseReleaseContract({
+  ...currentContract,
+  schemaVersion: 2,
+  releaseId: "successor-release-controller-v2-20260826",
+  mutableStateAuthority: {
+    ...currentContract.mutableStateAuthority,
+    issueNumber: 0,
+    url: "https://github.com/farazmunirgohar-vxa/Veroxa/issues/0",
+    issueBodySha256: "0".repeat(64),
+    genesisCommentId: 0,
+    genesisEventSha256: "0".repeat(64),
+    durablePrefixAnchor: {
+      eventCount: 0,
+      finalCommentId: 0,
+      finalEventSha256: "0".repeat(64),
+      checkpointContinuityStartedAt: currentContract.createdAt,
+    },
+    durableCheckpointHighWater: null,
+  },
+  connectedSystems: {
+    ...currentContract.connectedSystems,
+    github: {
+      ...currentContract.connectedSystems.github,
+      pullRequestNumber: 224,
+      sourceBranch: "fix/successor-release-controller-v2-20260826",
+    },
+  },
+  controllerAuthority: {
+    ...currentContract.controllerAuthority,
+    bootstrapOwnerEventsAllowedThroughMerge: false,
+  },
+  initialization: {
+    schemaVersion: 1,
+    recordKind: "veroxa_release_initialization",
+    state: "seed_pending",
+  },
+});
+const rawInitialize: Omit<TrustedInitializeReleaseRequest, "operationId"> = {
+  schemaVersion: 1,
+  recordKind: "veroxa_trusted_release_request",
+  operation: "initialize_release",
+  releaseId: successorSeed.releaseId,
+  pullRequestNumber: 224,
+  expectedCandidateHead: candidate,
+  expectedBaseHead: base,
+  expectedLedgerTail: null,
+  predecessorLedgerTail: closedPredecessorTail,
+  checkpoint: null,
+  event: null,
+};
+const initializeRequest = parseTrustedControllerRequest({
+  ...rawInitialize,
+  operationId: trustedControllerOperationId(rawInitialize),
+}) as TrustedInitializeReleaseRequest;
+expectAccept("initialize comment routes to its dynamic predecessor ledger", () =>
+  assertOwnerCommentRoute({
+    request: initializeRequest,
+    issueNumber: contract.mutableStateAuthority.issueNumber,
+    predecessorContract: contract,
+    candidateContract: null,
+  }),
+);
+expectReject("initialize comment bypasses its dynamic predecessor ledger", () =>
+  assertOwnerCommentRoute({
+    request: initializeRequest,
+    issueNumber: 999,
+    predecessorContract: contract,
+    candidateContract: null,
+  }),
+);
+const current222BlockedInitializeRaw: Omit<
+  TrustedInitializeReleaseRequest,
+  "operationId"
+> = {
+  ...rawInitialize,
+  predecessorLedgerTail: current222BlockedTail,
+};
+const current222BlockedInitializeRequest = parseTrustedControllerRequest({
+  ...current222BlockedInitializeRaw,
+  operationId: trustedControllerOperationId(current222BlockedInitializeRaw),
+}) as TrustedInitializeReleaseRequest;
+expectReject("current #222 blocker cannot initialize a successor", () =>
+  validateTrustedReleaseInitializationRequest(current222BlockedInitializeRequest, {
+    predecessorContract: contract,
+    predecessorIssue: issue,
+    predecessorComments: current222Comments,
+    candidateContract: successorSeed,
+    candidatePullRequest: {
+      ...premergePull,
+      number: 224,
+      draft: true,
+      headRef: successorSeed.connectedSystems.github.sourceBranch,
+    },
+  }),
+);
+const current222ClosedInitializeRaw: Omit<
+  TrustedInitializeReleaseRequest,
+  "operationId"
+> = {
+  ...rawInitialize,
+  predecessorLedgerTail: current222ClosedTail,
+};
+const current222ClosedInitializeRequest = parseTrustedControllerRequest({
+  ...current222ClosedInitializeRaw,
+  operationId: trustedControllerOperationId(current222ClosedInitializeRaw),
+}) as TrustedInitializeReleaseRequest;
+expectAccept("current #222 terminal close admits successor initialization", () =>
+  validateTrustedReleaseInitializationRequest(current222ClosedInitializeRequest, {
+    predecessorContract: contract,
+    predecessorIssue: current222ClosedIssue,
+    predecessorComments: current222ClosedComments,
+    candidateContract: successorSeed,
+    candidatePullRequest: {
+      ...premergePull,
+      number: 224,
+      draft: true,
+      headRef: successorSeed.connectedSystems.github.sourceBranch,
+    },
+  }),
+);
+expectAccept("v2 successor initialization against a closed predecessor", () => {
+  const plan = validateTrustedReleaseInitializationRequest(initializeRequest, {
+    predecessorContract: contract,
+    predecessorIssue: closedIssue,
+    predecessorComments: closedComments,
+    candidateContract: successorSeed,
+    candidatePullRequest: {
+      ...premergePull,
+      number: 224,
+      draft: true,
+      headRef: successorSeed.connectedSystems.github.sourceBranch,
+    },
+  });
+  if (
+    plan.draft.pullRequestNumber !== 224 ||
+    plan.initializationKey.length !== 64 ||
+    plan.predecessorTailSha256.length !== 64
+  ) {
+    throw new Error("successor initialization did not bind its exact draft.");
+  }
+});
+const initializationPlan = validateTrustedReleaseInitializationRequest(
+  initializeRequest,
+  {
+    predecessorContract: contract,
+    predecessorIssue: closedIssue,
+    predecessorComments: closedComments,
+    candidateContract: successorSeed,
+    candidatePullRequest: {
+      ...premergePull,
+      number: 224,
+      draft: true,
+      headRef: successorSeed.connectedSystems.github.sourceBranch,
+    },
+  },
+);
+const trustedSuccessorIssueAuthor = {
+  login: successorSeed.controllerAuthority.commentAuthorLogin,
+  id: successorSeed.controllerAuthority.commentAuthorId,
+  type: successorSeed.controllerAuthority.commentAuthorType,
+};
+const successorInitializationMarker =
+  `<!-- veroxa-successor-release-initialization:v1 ${initializationPlan.initializationKey} -->`;
+const trustedMarkerIssue = {
+  body: `${successorInitializationMarker}\ntrusted body drift retained for fail-closed readback`,
+  user: {
+    login: trustedSuccessorIssueAuthor.login,
+    id: trustedSuccessorIssueAuthor.id,
+    type: trustedSuccessorIssueAuthor.type,
+  },
+};
+if (
+  !isTrustedSuccessorLedgerMarkerMatch(
+    trustedMarkerIssue,
+    initializationPlan.initializationKey,
+    trustedSuccessorIssueAuthor,
+  )
+) {
+  throw new Error("trusted successor marker was not retained for reconciliation.");
+}
+for (const untrustedMarkerIssue of [
+  {
+    ...trustedMarkerIssue,
+    user: { ...trustedMarkerIssue.user, login: "attacker" },
+  },
+  {
+    ...trustedMarkerIssue,
+    user: { ...trustedMarkerIssue.user, id: 1 },
+  },
+  {
+    ...trustedMarkerIssue,
+    user: { ...trustedMarkerIssue.user, type: "User" },
+  },
+  {
+    ...trustedMarkerIssue,
+    pull_request: { url: "https://api.github.com/repos/example/example/pulls/1" },
+  },
+]) {
+  if (
+    isTrustedSuccessorLedgerMarkerMatch(
+      untrustedMarkerIssue,
+      initializationPlan.initializationKey,
+      trustedSuccessorIssueAuthor,
+    )
+  ) {
+    throw new Error("untrusted successor marker reserved the initialization key.");
+  }
+}
+const successorIssueBody = [
+  `<!-- ${releaseLedgerMarker} -->`,
+  `<!-- veroxa-successor-release-initialization:v1 ${initializationPlan.initializationKey} -->`,
+  "",
+  "# Release ledger",
+  "",
+  `- Release ID: \`${successorSeed.releaseId}\``,
+  `- Outcome: ${successorSeed.outcome}`,
+  "- Contract: `artifacts/veroxa/docs/release/CURRENT_RELEASE.json`",
+  "- Transition protocol: append-only structured issue comments",
+  "",
+  "This body is immutable release context. Mutable release state exists only in controller-authored transition comments.",
+  "",
+  "## Acceptance criteria",
+  "",
+  ...successorSeed.acceptanceCriteria.map((criterion) => `- ${criterion}`),
+].join("\n");
+const successorGenesis: ReleaseTransitionEvent = {
+  schemaVersion: 1,
+  recordKind: "veroxa_release_transition",
+  releaseId: successorSeed.releaseId,
+  sequence: 0,
+  from: null,
+  to: "planned",
+  status: "WORKING",
+  candidateHead: null,
+  occurredAt: "2026-08-26T03:10:00Z",
+  previousEventSha256: null,
+  evidence: [
+    {
+      kind: "release_contract",
+      url: `https://github.com/${successorSeed.mutableStateAuthority.repository}/blob/${candidate}/artifacts/veroxa/docs/release/CURRENT_RELEASE.json`,
+      description: "Exact v2 successor draft fixture.",
+      digest: null,
+    },
+    {
+      kind: "connected_baseline",
+      url: closedIssue.url,
+      description: "Exact terminal predecessor fixture.",
+      digest: closedPredecessorTail.finalEventSha256,
+    },
+    {
+      kind: "controller_operation",
+      url: controllerUrl,
+      description: "Pinned successor initialization fixture.",
+      digest: initializeRequest.operationId,
+    },
+  ],
+  blocker: null,
+};
+const materializedSuccessorSeed = parseReleaseContract({
+  ...successorSeed,
+  mutableStateAuthority: {
+    ...successorSeed.mutableStateAuthority,
+    issueNumber: 8123,
+    url: "https://github.com/farazmunirgohar-vxa/Veroxa/issues/8123",
+    issueBodySha256: createHash("sha256")
+      .update(successorIssueBody, "utf8")
+      .digest("hex"),
+    genesisCommentId: 8124,
+    genesisEventSha256: releaseEventSha256(successorGenesis),
+    durablePrefixAnchor: {
+      eventCount: 1,
+      finalCommentId: 8124,
+      finalEventSha256: releaseEventSha256(successorGenesis),
+      checkpointContinuityStartedAt: successorGenesis.occurredAt,
+    },
+  },
+  initialization: {
+    schemaVersion: 1,
+    recordKind: "veroxa_release_initialization",
+    state: "seed_pending",
+    initializationKey: initializationPlan.initializationKey,
+    operationId: initializeRequest.operationId,
+    requestSha256: "a".repeat(64),
+    draftSha256: initializationPlan.draftSha256,
+    controllerRunId: 9000,
+    controllerRunAttempt: 1,
+    controllerWorkflowSha: "b".repeat(40),
+    predecessorReleaseId: closedPredecessorTail.releaseId,
+    predecessorIssueNumber: closedPredecessorTail.issueNumber,
+    predecessorTailSha256: initializationPlan.predecessorTailSha256,
+    seedCandidateHead: candidate,
+    seedBaseHead: base,
+  },
+});
+expectReject("initialized successor retains a null high-water", () =>
+  parseReleaseContract({
+    ...materializedSuccessorSeed,
+    initialization: {
+      ...materializedSuccessorSeed.initialization!,
+      state: "initialized",
+    },
+  }),
+);
+const materializedSuccessorIssue: GithubIssueSnapshot = {
+  number: 8123,
+  url: "https://github.com/farazmunirgohar-vxa/Veroxa/issues/8123",
+  state: "open",
+  locked: true,
+  body: successorIssueBody,
+  authorLogin: materializedSuccessorSeed.controllerAuthority.commentAuthorLogin,
+  authorId: materializedSuccessorSeed.controllerAuthority.commentAuthorId,
+  authorType: materializedSuccessorSeed.controllerAuthority.commentAuthorType,
+};
+const materializedSuccessorComments = [botComment(successorGenesis, 8124)];
+const materializedSuccessorState = validateReleaseLedger(
+  materializedSuccessorSeed,
+  materializedSuccessorIssue,
+  materializedSuccessorComments,
+);
+if (
+  materializedSuccessorState.currentGate !== "planned" ||
+  materializedSuccessorState.status !== "WORKING"
+) {
+  throw new Error("materialized v2 seed did not expose its pinned genesis.");
+}
+expectReject("materialized seed rebinds its genesis controller operation", () => {
+  const forgedGenesis: ReleaseTransitionEvent = {
+    ...successorGenesis,
+    evidence: successorGenesis.evidence.map((item) =>
+      item.kind === "controller_operation"
+        ? { ...item, digest: "0".repeat(64) }
+        : item,
+    ),
+  };
+  const forgedContract = parseReleaseContract({
+    ...materializedSuccessorSeed,
+    mutableStateAuthority: {
+      ...materializedSuccessorSeed.mutableStateAuthority,
+      genesisEventSha256: releaseEventSha256(forgedGenesis),
+      durablePrefixAnchor: {
+        ...materializedSuccessorSeed.mutableStateAuthority.durablePrefixAnchor,
+        finalEventSha256: releaseEventSha256(forgedGenesis),
+      },
+    },
+  });
+  return validateReleaseLedger(
+    forgedContract,
+    materializedSuccessorIssue,
+    [botComment(forgedGenesis, 8124)],
+  );
+});
+const materializedSuccessorTail = createReleaseLedgerTailCommitment(
+  materializedSuccessorSeed,
+  materializedSuccessorState,
+);
+const initialBuildDraft: ReleaseTransitionEvent = {
+  ...successorGenesis,
+  sequence: 1,
+  from: "planned",
+  to: "built",
+  candidateHead: replacement,
+  occurredAt: "2026-08-26T03:11:00Z",
+  previousEventSha256: releaseEventSha256(successorGenesis),
+  evidence: [
+    {
+      kind: "candidate_head",
+      url: `https://github.com/${successorSeed.mutableStateAuthority.repository}/commit/${replacement}`,
+      description: "Exact receipt-materialized candidate fixture.",
+      digest: null,
+    },
+    {
+      kind: "build_validation",
+      url: "https://github.com/farazmunirgohar-vxa/Veroxa/actions/runs/9001",
+      description: "First successor build fixture passed.",
+      digest: null,
+    },
+  ],
+};
+const initialBuildRequest = finalizeRequest({
+  schemaVersion: 1,
+  recordKind: "veroxa_trusted_release_request",
+  operation: "append_event",
+  releaseId: materializedSuccessorSeed.releaseId,
+  pullRequestNumber: 224,
+  expectedCandidateHead: replacement,
+  expectedBaseHead: base,
+  expectedLedgerTail: materializedSuccessorTail,
+  checkpoint: null,
+  event: initialBuildDraft,
+}) as TrustedAppendRequest;
+const materializedSuccessorSnapshot: TrustedControllerSnapshot = {
+  contract: materializedSuccessorSeed,
+  issue: materializedSuccessorIssue,
+  comments: materializedSuccessorComments,
+  pullRequest: {
+    ...premergePull,
+    number: 224,
+    draft: true,
+    headSha: replacement,
+    headRef: materializedSuccessorSeed.connectedSystems.github.sourceBranch,
+  },
+};
+const initialBuiltEvent = materializeTrustedAppendEvent(
+  initialBuildRequest,
+  controllerUrl,
+  initialBuildDraft.occurredAt,
+);
+expectAccept("materialized seed admits only its first built event", () => {
+  validateTrustedAppendRequest(
+    initialBuildRequest,
+    materializedSuccessorSnapshot,
+    initialBuiltEvent,
+    initialBuildDraft.occurredAt,
+  );
+  const state = validateReleaseLedger(
+    materializedSuccessorSeed,
+    materializedSuccessorIssue,
+    [...materializedSuccessorComments, botComment(initialBuiltEvent, 8125)],
+    replacement,
+  );
+  if (state.currentGate !== "built" || state.candidateHead !== replacement) {
+    throw new Error("first successor built event did not produce a CI candidate.");
+  }
+});
+const initialBuiltComments = [
+  ...materializedSuccessorComments,
+  botComment(initialBuiltEvent, 8125),
+];
+const initialBuiltState = validateReleaseLedger(
+  materializedSuccessorSeed,
+  materializedSuccessorIssue,
+  initialBuiltComments,
+  replacement,
+);
+const initialBuiltTail = createReleaseLedgerTailCommitment(
+  materializedSuccessorSeed,
+  initialBuiltState,
+);
+const initializedSuccessor = parseReleaseContract({
+  ...materializedSuccessorSeed,
+  mutableStateAuthority: {
+    ...materializedSuccessorSeed.mutableStateAuthority,
+    durablePrefixAnchor: {
+      eventCount: initialBuiltState.eventCount,
+      finalCommentId: initialBuiltState.lastEventCommentId,
+      finalEventSha256: initialBuiltState.lastEventSha256,
+      checkpointContinuityStartedAt: successorGenesis.occurredAt,
+    },
+    durableCheckpointHighWater: {
+      runId: 9100,
+      runAttempt: 1,
+      checkRunId: 9101,
+      artifactId: 9102,
+      artifactName:
+        `veroxa-release-checkpoint-v1-${materializedSuccessorSeed.releaseId}-` +
+        `${replacement}-9100-1`,
+      artifactDigest: `sha256:${"c".repeat(64)}`,
+      headSha: replacement,
+      contractSha256: "f".repeat(64),
+      eventCount: initialBuiltState.eventCount,
+      finalCommentId: initialBuiltState.lastEventCommentId,
+      finalEventSha256: initialBuiltState.lastEventSha256,
+    },
+  },
+  initialization: {
+    ...materializedSuccessorSeed.initialization!,
+    state: "initialized",
+  },
+});
+const initializedSuccessorSnapshot: TrustedControllerSnapshot = {
+  contract: initializedSuccessor,
+  issue: materializedSuccessorIssue,
+  comments: initialBuiltComments,
+  pullRequest: {
+    ...materializedSuccessorSnapshot.pullRequest,
+    headSha: checkpointMaterializationHead,
+  },
+};
+const replacementBlockerDraft: ReleaseTransitionEvent = {
+  ...initialBuiltEvent,
+  sequence: initialBuiltState.eventCount,
+  from: "built",
+  to: "built",
+  status: "BLOCKED",
+  candidateHead: replacement,
+  occurredAt: "2026-08-26T03:12:00Z",
+  previousEventSha256: initialBuiltState.lastEventSha256,
+  evidence: [
+    {
+      kind: "failure_record",
+      url: materializedSuccessorIssue.url,
+      description: "Checkpoint materialization replaced the accepted candidate head.",
+      digest: null,
+    },
+  ],
+  blocker: {
+    summary: "The checkpoint materialization commit replaced the accepted candidate.",
+    nextSafeAction: "Recover the built gate against the exact replacement PR head.",
+  },
+};
+const replacementBlockerRequest = finalizeRequest({
+  schemaVersion: 1,
+  recordKind: "veroxa_trusted_release_request",
+  operation: "append_event",
+  releaseId: initializedSuccessor.releaseId,
+  pullRequestNumber: 224,
+  expectedCandidateHead: checkpointMaterializationHead,
+  expectedBaseHead: base,
+  expectedLedgerTail: initialBuiltTail,
+  checkpoint: null,
+  event: replacementBlockerDraft,
+}) as TrustedAppendRequest;
+const replacementBlockerEvent = materializeTrustedAppendEvent(
+  replacementBlockerRequest,
+  controllerUrl,
+  replacementBlockerDraft.occurredAt,
+);
+expectAccept("checkpoint materialization records a pinned-candidate blocker", () => {
+  validateTrustedAppendRequest(
+    replacementBlockerRequest,
+    initializedSuccessorSnapshot,
+    replacementBlockerEvent,
+    replacementBlockerDraft.occurredAt,
+  );
+});
+expectReject("replacement blocker cannot bind an arbitrary stale candidate", () =>
+  validateTrustedAppendRequest(
+    {
+      ...replacementBlockerRequest,
+      event: {
+        ...replacementBlockerEvent,
+        candidateHead: "9".repeat(40),
+      },
+    },
+    initializedSuccessorSnapshot,
+    {
+      ...replacementBlockerEvent,
+      candidateHead: "9".repeat(40),
+    },
+    replacementBlockerDraft.occurredAt,
+  ),
+);
+const blockedSuccessorComments = [
+  ...initialBuiltComments,
+  botComment(replacementBlockerEvent, 8126),
+];
+const blockedSuccessorState = validateReleaseLedger(
+  initializedSuccessor,
+  materializedSuccessorIssue,
+  blockedSuccessorComments,
+  replacement,
+);
+const blockedSuccessorTail = createReleaseLedgerTailCommitment(
+  initializedSuccessor,
+  blockedSuccessorState,
+);
+const replacementRecoveryDraft: ReleaseTransitionEvent = {
+  ...replacementBlockerEvent,
+  sequence: blockedSuccessorState.eventCount,
+  from: "built",
+  to: "built",
+  status: "WORKING",
+  candidateHead: checkpointMaterializationHead,
+  occurredAt: "2026-08-26T03:13:00Z",
+  previousEventSha256: blockedSuccessorState.lastEventSha256,
+  evidence: [
+    {
+      kind: "candidate_head",
+      url: `https://github.com/${successorSeed.mutableStateAuthority.repository}/commit/${checkpointMaterializationHead}`,
+      description: "Exact checkpoint-materialized replacement candidate fixture.",
+      digest: null,
+    },
+    {
+      kind: "fix_validation",
+      url: "https://github.com/farazmunirgohar-vxa/Veroxa/actions/runs/9103",
+      description: "Replacement candidate validation is ready for rerun.",
+      digest: null,
+    },
+  ],
+  blocker: null,
+};
+const replacementRecoveryRequest = finalizeRequest({
+  schemaVersion: 1,
+  recordKind: "veroxa_trusted_release_request",
+  operation: "append_event",
+  releaseId: initializedSuccessor.releaseId,
+  pullRequestNumber: 224,
+  expectedCandidateHead: checkpointMaterializationHead,
+  expectedBaseHead: base,
+  expectedLedgerTail: blockedSuccessorTail,
+  checkpoint: null,
+  event: replacementRecoveryDraft,
+}) as TrustedAppendRequest;
+const replacementRecoveryEvent = materializeTrustedAppendEvent(
+  replacementRecoveryRequest,
+  controllerUrl,
+  replacementRecoveryDraft.occurredAt,
+);
+expectAccept("checkpoint-materialized successor recovers on its replacement head", () => {
+  validateTrustedAppendRequest(
+    replacementRecoveryRequest,
+    {
+      ...initializedSuccessorSnapshot,
+      comments: blockedSuccessorComments,
+    },
+    replacementRecoveryEvent,
+    replacementRecoveryDraft.occurredAt,
+  );
+  const recovered = validateReleaseLedger(
+    initializedSuccessor,
+    materializedSuccessorIssue,
+    [...blockedSuccessorComments, botComment(replacementRecoveryEvent, 8127)],
+    checkpointMaterializationHead,
+  );
+  if (recovered.currentGate !== "built" || recovered.candidateHead !== checkpointMaterializationHead) {
+    throw new Error("checkpoint-materialized successor did not recover onto its replacement head.");
+  }
+});
+expectReject("materialized seed admits a second transition before checkpoint", () =>
+  validateTrustedAppendRequest(
+    {
+      ...initialBuildRequest,
+      event: {
+        ...initialBuiltEvent,
+        sequence: 2,
+        from: "built",
+        to: "reviewed",
+      },
+    },
+    materializedSuccessorSnapshot,
+    {
+      ...initialBuiltEvent,
+      sequence: 2,
+      from: "built",
+      to: "reviewed",
+    },
+    initialBuildDraft.occurredAt,
+  ),
+);
+expectReject("successor initialization reuses a materialized seed", () =>
+  validateTrustedReleaseInitializationRequest(initializeRequest, {
+    predecessorContract: contract,
+    predecessorIssue: closedIssue,
+    predecessorComments: closedComments,
+    candidateContract: materializedSuccessorSeed,
+    candidatePullRequest: {
+      ...premergePull,
+      number: 224,
+      draft: true,
+      headRef: materializedSuccessorSeed.connectedSystems.github.sourceBranch,
+    },
+  }),
+);
+expectReject("successor initialization from a nonterminal predecessor", () =>
+  validateTrustedReleaseInitializationRequest(initializeRequest, {
+    predecessorContract: contract,
+    predecessorIssue: { ...closedIssue, state: "open" },
+    predecessorComments: closedComments,
+    candidateContract: successorSeed,
+    candidatePullRequest: {
+      ...premergePull,
+      number: 224,
+      draft: true,
+      headRef: successorSeed.connectedSystems.github.sourceBranch,
+    },
+  }),
+);
+expectReject("successor initialization accepts a ready PR", () =>
+  validateTrustedReleaseInitializationRequest(initializeRequest, {
+    predecessorContract: contract,
+    predecessorIssue: closedIssue,
+    predecessorComments: closedComments,
+    candidateContract: successorSeed,
+    candidatePullRequest: {
+      ...premergePull,
+      number: 224,
+      draft: false,
+      headRef: successorSeed.connectedSystems.github.sourceBranch,
+    },
+  }),
+);
+expectReject("successor initialization accepts a stale PR base", () =>
+  validateTrustedReleaseInitializationRequest(initializeRequest, {
+    predecessorContract: contract,
+    predecessorIssue: closedIssue,
+    predecessorComments: closedComments,
+    candidateContract: successorSeed,
+    candidatePullRequest: {
+      ...premergePull,
+      number: 224,
+      draft: true,
+      baseSha: replacement,
+      headRef: successorSeed.connectedSystems.github.sourceBranch,
+    },
+  }),
+);
+expectReject("merge accepts a seed with null high-water", () =>
+  validateTrustedMergeRequest(
+    request,
+    { ...snapshot, contract: successorSeed },
+    checkpoint,
+    checks,
+    noThreads,
+  ),
+);
 
 const intentFixture = parseControllerOperationIntent({
   schemaVersion: 1,

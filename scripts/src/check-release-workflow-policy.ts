@@ -87,10 +87,8 @@ const requiredWorkflows = {
       "workflow_dispatch",
       "pull_request",
       "push",
-      "issue_comment",
-      "issues",
     ],
-    jobKeys: ["if", "name", "runs-on", "timeout-minutes", "steps"],
+    jobKeys: ["name", "runs-on", "timeout-minutes", "steps"],
     stepNames: [
       "Checkout",
       "Verify pristine exact checkout",
@@ -270,17 +268,6 @@ const requiredWorkflowFailures = (
     same(workflowDispatch, { inputs: expectedDispatchInputs }),
     "manual exact-head inputs drifted",
   );
-  if (path === ".github/workflows/ci.yml") {
-    requireValue(
-      same(objectAt(triggers.issue_comment), {
-        types: ["created", "edited", "deleted"],
-      }) &&
-        same(objectAt(triggers.issues), {
-          types: ["edited", "closed", "reopened", "locked", "unlocked"],
-        }),
-      "release-ledger readback triggers drifted",
-    );
-  }
   const jobs = objectAt(workflow.jobs);
   requireValue(
     exactKeys(jobs, [policy.jobKey]),
@@ -293,13 +280,6 @@ const requiredWorkflowFailures = (
     job["runs-on"] === "ubuntu-latest" && job["timeout-minutes"] === 20,
     "job runtime or timeout drifted",
   );
-  if (path === ".github/workflows/ci.yml") {
-    requireValue(
-      job.if ===
-        "github.event_name != 'issue_comment' && github.event_name != 'issues' || github.event.issue.user.login == github.repository_owner && github.event.issue.number == 222",
-      "CI ledger-event job guard drifted",
-    );
-  }
   if (path === ".github/workflows/sites-verify.yml") {
     requireValue(
       same(objectAt(job.defaults), {
@@ -471,10 +451,13 @@ const controllerFailures = (
     typeof job.if === "string" &&
       job.if.includes("github.actor == github.repository_owner") &&
       job.if.includes("github.triggering_actor == github.repository_owner") &&
-      job.if.includes("github.event.issue.number == 222") &&
+      job.if.includes("github.event_name == 'workflow_dispatch'") &&
+      job.if.includes("github.event_name == 'issue_comment'") &&
+      job.if.includes("github.event.sender.login == github.repository_owner") &&
       job.if.includes("github.event.sender.id == 287048686") &&
-      job.if.includes("veroxa-controller-request:v1"),
-    "owner, ledger, or canonical request guard drifted",
+      job.if.includes("veroxa-controller-request:v1") &&
+      !job.if.includes("github.event.issue.number =="),
+    "owner-comment or workflow-dispatch request guard drifted",
   );
   const steps = stepsFor(workflow, "control");
   const expectedNames = [
@@ -483,6 +466,7 @@ const controllerFailures = (
     "Prepare immutable operation intent",
     "Upload immutable operation intent",
     "Execute serialized operation",
+    "Upload immutable operation result",
     "Dispatch exact verification",
   ];
   requireValue(
@@ -527,7 +511,17 @@ const controllerFailures = (
     "controller execution bundle drifted",
   );
   requireValue(
-    steps[5]?.run ===
+    steps[5]?.uses === uploadPin &&
+      String(objectAt(steps[5]?.with).name).startsWith(
+        "veroxa-controller-result-v1-${{ steps.prepare.outputs.operation-id }}-",
+      ) &&
+      objectAt(steps[5]?.with).path ===
+        "${{ runner.temp }}/veroxa-controller-operation-result.json" &&
+      objectAt(steps[5]?.with)["if-no-files-found"] === "error",
+    "controller result is not durably uploaded after mutation",
+  );
+  requireValue(
+    steps[6]?.run ===
       "node scripts/dist/dispatch-trusted-release-verification.mjs",
     "controller explicit verification dispatch drifted",
   );
