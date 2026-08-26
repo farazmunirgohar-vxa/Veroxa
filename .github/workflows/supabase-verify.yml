@@ -61,7 +61,7 @@ jobs:
           do
             deno check --node-modules-dir=auto "$edge_entrypoint"
           done
-      - name: Apply the frozen v4 chain and four reviewed follow-ups
+      - name: Apply the frozen v4 chain and five reviewed follow-ups
         shell: bash
         run: |
           set -euo pipefail
@@ -69,9 +69,9 @@ jobs:
           # PR #213's exact migration-1 -> migration-65 rehearsal remains the
           # reviewed historical contract. Extract and execute that immutable
           # shell block from its exact merged main commit, while temporarily
-          # holding migrations 66 through 69. The guarded preview prerequisite becomes an
+          # holding migrations 67 through 71. The guarded preview prerequisite becomes an
           # extra clean-chain migration before the historical upload-to-Ready
-          # migration. Then restore and apply the four ordered forward migrations.
+          # migration. Then restore and apply the five ordered forward migrations.
           frozen_v4_commit="057ad2a2036b0a178a0da499b3823eabb51d044f"
           preview_fixture_migration="20260712213931_preview_momo_scope_fixture_v1.sql"
           legacy_lock_migration="20260824220000_momo_ready_v4_legacy_decision_bypass_lock.sql"
@@ -82,6 +82,8 @@ jobs:
           owner_correction_version="20260825060000"
           checklist_retirement_migration="20260825225456_retire_restaurant_setup_checklist_v1.sql"
           checklist_retirement_version="20260825225456"
+          profile_lock_migration="20260826180643_momo_team_profile_post_onboarding_lock_v1.sql"
+          profile_lock_version="20260826180643"
           frozen_workflow="$(mktemp)"
           frozen_script="$(mktemp)"
           forward_hold_dir="$(mktemp -d)"
@@ -91,6 +93,7 @@ jobs:
           test -f "supabase/migrations/$media_followup_migration"
           test -f "supabase/migrations/$owner_correction_migration"
           test -f "supabase/migrations/$checklist_retirement_migration"
+          test -f "supabase/migrations/$profile_lock_migration"
           git fetch --no-tags --depth=1 origin "$frozen_v4_commit"
           git show "$frozen_v4_commit:.github/workflows/supabase-verify.yml" \
             > "$frozen_workflow"
@@ -166,6 +169,8 @@ jobs:
               + 'mv "supabase/migrations/$owner_correction_migration" '
               + '"$forward_hold_dir/"\n'
               + 'mv "supabase/migrations/$checklist_retirement_migration" '
+              + '"$forward_hold_dir/"\n'
+              + 'mv "supabase/migrations/$profile_lock_migration" '
               + '"$forward_hold_dir/"\n',
               1,
           )
@@ -188,7 +193,8 @@ jobs:
               '":(exclude)supabase/migrations/$legacy_lock_migration" '
               '":(exclude)supabase/migrations/$media_followup_migration" '
               '":(exclude)supabase/migrations/$owner_correction_migration" '
-              '":(exclude)supabase/migrations/$checklist_retirement_migration"\n',
+              '":(exclude)supabase/migrations/$checklist_retirement_migration" '
+              '":(exclude)supabase/migrations/$profile_lock_migration"\n',
               1,
           )
 
@@ -318,18 +324,159 @@ jobs:
           test -f "$forward_hold_dir/$media_followup_migration"
           test -f "$forward_hold_dir/$owner_correction_migration"
           test -f "$forward_hold_dir/$checklist_retirement_migration"
+          test -f "$forward_hold_dir/$profile_lock_migration"
           mv "$forward_hold_dir/$legacy_lock_migration" supabase/migrations/
           mv "$forward_hold_dir/$media_followup_migration" supabase/migrations/
           mv "$forward_hold_dir/$owner_correction_migration" supabase/migrations/
           mv "$forward_hold_dir/$checklist_retirement_migration" supabase/migrations/
+          mv "$forward_hold_dir/$profile_lock_migration" supabase/migrations/
           rmdir "$forward_hold_dir"
 
           # Migration 67 is the additive security lock; migration 68 removes the
           # restaurant-facing technical media profile; migration 69 corrects the
           # evidence-backed Momo owner authority; migration 70 retires the obsolete
-          # restaurant setup checklist while preserving its private audit history.
+          # restaurant setup checklist while preserving its private audit history;
+          # migration 71 locks Team profile/contact prefills after real-owner
+          # confirmation of Momo's complete current truth profile.
           # They apply only after every frozen v4 assertion and perform no external action.
           supabase migration up --local --debug
+
+          # Prove the durable completion transition and post-lock read use the
+          # same serialization boundary. The owner transaction completes the
+          # one-field profile while a Team contact prefill is forced to wait on
+          # the same tenant advisory lock.
+          concurrency_truth_id="$(
+            docker exec -i "$database_container" \
+              psql -X --quiet --tuples-only --no-align \
+              --username postgres --dbname postgres <<'SQL'
+          select pg_catalog.set_config(
+            'request.jwt.claims',
+            pg_catalog.jsonb_build_object(
+              'sub', '10000000-0000-4000-8000-000000000160',
+              'role', 'authenticated'
+            )::text,
+            false
+          ) \g /dev/null
+          select (public.veroxa_create_truth_revisions_v1(
+            '6386d7e3-7966-4498-a13e-8736590bd505',
+            pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
+              'field_key', 'brand.voice',
+              'section', 'brand',
+              'value_json', '{"text":"Concurrent profile lock"}'::jsonb,
+              'source', 'team'
+            ))
+          ))[1];
+          SQL
+          )"
+          [[ "$concurrency_truth_id" =~ ^[0-9a-f-]{36}$ ]]
+          concurrency_snapshot_sha256="$(
+            docker exec -i "$database_container" \
+              psql -X --quiet --tuples-only --no-align \
+              --username postgres --dbname postgres <<SQL
+          select pg_catalog.set_config(
+            'request.jwt.claims',
+            pg_catalog.jsonb_build_object(
+              'sub', '10000000-0000-4000-8000-000000000161',
+              'role', 'authenticated'
+            )::text,
+            false
+          ) \g /dev/null
+          select snapshot.subject_snapshot_sha256
+          from public.veroxa_owner_truth_subject_snapshots_v1(
+            '6386d7e3-7966-4498-a13e-8736590bd505'
+          ) snapshot
+          where snapshot.truth_field_id = '$concurrency_truth_id';
+          SQL
+          )"
+          [[ "$concurrency_snapshot_sha256" =~ ^[0-9a-f]{64}$ ]]
+
+          concurrency_owner_log="$(mktemp)"
+          docker exec -i "$database_container" \
+            psql -X --quiet --set ON_ERROR_STOP=1 \
+            --username postgres --dbname postgres \
+            >"$concurrency_owner_log" 2>&1 <<SQL &
+          begin;
+          select pg_catalog.set_config(
+            'request.jwt.claims',
+            pg_catalog.jsonb_build_object(
+              'sub', '10000000-0000-4000-8000-000000000161',
+              'role', 'authenticated'
+            )::text,
+            true
+          ) \g /dev/null
+          select *
+          from public.veroxa_owner_confirm_all_truth_v2(
+            '6386d7e3-7966-4498-a13e-8736590bd505',
+            pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
+              'truthFieldId', '$concurrency_truth_id',
+              'expectedSubjectSnapshotSha256',
+                '$concurrency_snapshot_sha256',
+              'decision', 'confirm',
+              'proposedValue', null,
+              'notes',
+                'Concurrent post-onboarding profile-lock verification.'
+            ))
+          );
+          select pg_catalog.pg_sleep(4);
+          commit;
+          SQL
+          concurrency_owner_pid="$!"
+
+          concurrency_lock_observed=false
+          for _ in $(seq 1 50); do
+            lock_state="$(
+              docker exec -i "$database_container" \
+                psql -X --quiet --tuples-only --no-align \
+                --username postgres --dbname postgres \
+                --command "select case when pg_catalog.pg_try_advisory_lock(pg_catalog.hashtextextended('veroxa-truth-v4:6386d7e3-7966-4498-a13e-8736590bd505', 0)) then (pg_catalog.pg_advisory_unlock(pg_catalog.hashtextextended('veroxa-truth-v4:6386d7e3-7966-4498-a13e-8736590bd505', 0)) and false) else true end"
+            )"
+            if [ "$lock_state" = "t" ]; then
+              concurrency_lock_observed=true
+              break
+            fi
+            sleep 0.1
+          done
+          test "$concurrency_lock_observed" = true
+
+          set +e
+          concurrency_team_output="$(
+            docker exec -i "$database_container" \
+              psql -X --quiet --tuples-only --no-align \
+              --set ON_ERROR_STOP=1 \
+              --username postgres --dbname postgres 2>&1 <<'SQL'
+          select pg_catalog.set_config(
+            'request.jwt.claims',
+            pg_catalog.jsonb_build_object(
+              'sub', '10000000-0000-4000-8000-000000000160',
+              'role', 'authenticated'
+            )::text,
+            false
+          ) \g /dev/null
+          select public.veroxa_save_momo_contact_prefill_v1(
+            '6386d7e3-7966-4498-a13e-8736590bd505',
+            null,
+            'manager',
+            'Concurrent Team bypass',
+            'concurrent-team-bypass@veroxa.invalid',
+            null,
+            false
+          );
+          SQL
+          )"
+          concurrency_team_status="$?"
+          set -e
+          wait "$concurrency_owner_pid"
+          grep -Fq 'momo_restaurant_profile_is_client_owned' \
+            <<<"$concurrency_team_output"
+          test "$concurrency_team_status" -ne 0
+          test "$(
+            docker exec -i "$database_container" \
+              psql -X --quiet --tuples-only --no-align \
+              --username postgres --dbname postgres \
+              --command "select count(*) from public.veroxa_restaurant_contacts where email = 'concurrent-team-bypass@veroxa.invalid'"
+          )" -eq 0
+          rm -f "$concurrency_owner_log"
+
           docker exec -i "$database_container" \
             psql --username postgres --dbname postgres <<'SQL'
           do $assert_production_shaped_reconciliation$
@@ -357,6 +504,83 @@ jobs:
                )
                or not exists (
                  select 1
+                 from pg_catalog.pg_trigger trigger_record
+                 where trigger_record.tgrelid =
+                   'public.veroxa_restaurant_truth_fields'::regclass
+                   and trigger_record.tgname =
+                     'aa_veroxa_truth_restaurant_lock_v4'
+                   and not trigger_record.tgisinternal
+                   and trigger_record.tgenabled = 'O'
+               )
+               or not exists (
+                 select 1
+                 from pg_catalog.pg_proc procedure
+                 where procedure.oid =
+                   'veroxa_private.assert_momo_team_profile_prefill_open_v1(uuid)'::regprocedure
+                   and procedure.prosecdef
+                   and procedure.provolatile = 'v'
+               )
+               or pg_catalog.has_function_privilege(
+                 'authenticated',
+                 'veroxa_private.assert_momo_team_profile_prefill_open_v1(uuid)',
+                 'execute'
+               )
+               or pg_catalog.has_function_privilege(
+                 'service_role',
+                 'veroxa_private.assert_momo_team_profile_prefill_open_v1(uuid)',
+                 'execute'
+               )
+               or pg_catalog.has_function_privilege(
+                 'authenticated',
+                 'veroxa_private.momo_create_truth_revisions_prefill_unchecked_v1(uuid,jsonb)',
+                 'execute'
+               )
+               or pg_catalog.has_function_privilege(
+                 'authenticated',
+                 'veroxa_private.momo_save_contact_prefill_unchecked_v1(uuid,uuid,text,text,text,text,boolean)',
+                 'execute'
+               )
+               or pg_catalog.has_function_privilege(
+                 'authenticated',
+                 'veroxa_private.momo_owner_confirm_all_truth_unchecked_v2(uuid,jsonb)',
+                 'execute'
+               )
+               or pg_catalog.has_table_privilege(
+                 'authenticated',
+                 'veroxa_private.momo_client_owned_profile_locks_v1',
+                 'select'
+               )
+               or pg_catalog.has_table_privilege(
+                 'service_role',
+                 'veroxa_private.momo_client_owned_profile_locks_v1',
+                 'select'
+               )
+               or not pg_catalog.has_function_privilege(
+                 'authenticated',
+                 'public.veroxa_create_truth_revisions_v1(uuid,jsonb)',
+                 'execute'
+               )
+               or not pg_catalog.has_function_privilege(
+                 'authenticated',
+                 'public.veroxa_save_momo_contact_prefill_v1(uuid,uuid,text,text,text,text,boolean)',
+                 'execute'
+               )
+               or not pg_catalog.has_function_privilege(
+                 'authenticated',
+                 'public.veroxa_owner_confirm_all_truth_v2(uuid,jsonb)',
+                 'execute'
+               )
+               or not exists (
+                 select 1
+                 from veroxa_private.momo_client_owned_profile_locks_v1 profile_lock
+                 where profile_lock.restaurant_id =
+                   '6386d7e3-7966-4498-a13e-8736590bd505'
+                   and profile_lock.completion_kind =
+                     'owner_complete_truth_batch'
+                   and profile_lock.completion_batch_id is not null
+               )
+               or not exists (
+                 select 1
                  from public.veroxa_momo_evidence_authorities authority
                  where authority.restaurant_id =
                    '6386d7e3-7966-4498-a13e-8736590bd505'
@@ -372,9 +596,10 @@ jobs:
           $assert_production_shaped_reconciliation$;
           SQL
           expected_versions_with_followup="$(
-            printf '%s\n%s\n%s\n%s\n%s\n' \
+            printf '%s\n%s\n%s\n%s\n%s\n%s\n' \
               "$expected_versions" "$legacy_lock_version" "$media_followup_version" \
               "$owner_correction_version" "$checklist_retirement_version" \
+              "$profile_lock_version" \
               | sort
           )"
           actual_versions_with_followup="$(
@@ -384,15 +609,17 @@ jobs:
           )"
           test "$actual_versions_with_followup" = "$expected_versions_with_followup"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 1)" \
-            = "$checklist_retirement_version"
+            = "$profile_lock_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 2 | head -n 1)" \
-            = "$owner_correction_version"
+            = "$checklist_retirement_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 3 | head -n 1)" \
-            = "$media_followup_version"
+            = "$owner_correction_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 4 | head -n 1)" \
+            = "$media_followup_version"
+          test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 5 | head -n 1)" \
             = "$legacy_lock_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | wc -l)" \
-            -eq "$((candidate_migration_count + 4))"
+            -eq "$((candidate_migration_count + 5))"
 
           # Leave the database clean for the rollback-only pgTAP fixtures. The
           # production-shaped row contained no retired checklist records, so
@@ -446,6 +673,8 @@ jobs:
           owner_correction_version="$owner_correction_version" \
           checklist_retirement_migration="$checklist_retirement_migration" \
           checklist_retirement_version="$checklist_retirement_version" \
+          profile_lock_migration="$profile_lock_migration" \
+          profile_lock_version="$profile_lock_version" \
           forward_hold_dir="$forward_hold_dir" \
             bash "$frozen_script"
           rm -f "$frozen_workflow" "$frozen_script"

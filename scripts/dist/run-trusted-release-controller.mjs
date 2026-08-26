@@ -133,6 +133,65 @@ function parseControllerOperationIntent(value) {
   };
 }
 
+// scripts/src/locked-ledger-comment.ts
+var failure = (message, cause) => new Error(message, { cause });
+var postLockedLedgerComment = async (operations) => {
+  const relockAndAssert = async () => {
+    let relockFailure = null;
+    try {
+      await operations.relock();
+    } catch (error) {
+      relockFailure = error;
+    }
+    try {
+      await operations.assertLocked();
+    } catch (error) {
+      throw failure(
+        "trusted controller could not prove the release ledger was relocked.",
+        error
+      );
+    }
+    if (relockFailure !== null) {
+      console.warn(
+        "trusted controller reconciled an ambiguous ledger relock with locked-state readback."
+      );
+    }
+  };
+  let unlockFailure = null;
+  try {
+    await operations.unlock();
+  } catch (error) {
+    unlockFailure = error;
+  }
+  if (unlockFailure !== null) {
+    await relockAndAssert();
+    throw failure(
+      "trusted controller could not confirm the release ledger unlock; no comment was written.",
+      unlockFailure
+    );
+  }
+  let posted;
+  let postCompleted = false;
+  let postFailure = null;
+  try {
+    posted = await operations.post();
+    postCompleted = true;
+  } catch (error) {
+    postFailure = error;
+  }
+  await relockAndAssert();
+  if (postFailure !== null) {
+    throw failure(
+      "trusted controller ledger comment write did not complete.",
+      postFailure
+    );
+  }
+  if (!postCompleted) {
+    throw new Error("trusted controller ledger comment result is missing.");
+  }
+  return posted;
+};
+
 // scripts/src/hosted-check-attestation.ts
 var hostedCheckArtifactPrefix = "veroxa-hosted-check-attestation-v1";
 var commitPattern2 = /^[a-f0-9]{40}$/;
@@ -3183,6 +3242,36 @@ var validatePostedComment = (value, expectedBody) => {
   }
   return comment;
 };
+var postAuthoritativeLedgerComment = async (issueNumber, body) => validatePostedComment(
+  await postLockedLedgerComment({
+    unlock: async () => {
+      await responseFor(`${repositoryApi}/issues/${issueNumber}/lock`, {
+        method: "DELETE"
+      });
+    },
+    post: () => jsonFor(`${repositoryApi}/issues/${issueNumber}/comments`, {
+      method: "POST",
+      body: JSON.stringify({ body }),
+      headers: { "Content-Type": "application/json" }
+    }),
+    relock: async () => {
+      await responseFor(`${repositoryApi}/issues/${issueNumber}/lock`, {
+        method: "PUT",
+        body: JSON.stringify({ lock_reason: "resolved" }),
+        headers: { "Content-Type": "application/json" }
+      });
+    },
+    assertLocked: async () => {
+      const issue = normalizeIssue(
+        await jsonFor(`${repositoryApi}/issues/${issueNumber}`)
+      );
+      if (issue.number !== issueNumber || !issue.locked) {
+        throw new Error("trusted controller ledger lock readback drifted.");
+      }
+    }
+  }),
+  body
+);
 var writeResult = (operation, state, comment) => {
   const output = process.env.VEROXA_CONTROLLER_RESULT_OUTPUT;
   if (!output) throw new Error("VEROXA_CONTROLLER_RESULT_OUTPUT is required.");
@@ -3227,15 +3316,8 @@ if (request.operation === "append_event") {
       event,
       occurredAt
     );
-    validatePostedComment(
-      await jsonFor(
-        `${repositoryApi}/issues/${snapshot2.contract.mutableStateAuthority.issueNumber}/comments`,
-        {
-          method: "POST",
-          body: JSON.stringify({ body }),
-          headers: { "Content-Type": "application/json" }
-        }
-      ),
+    await postAuthoritativeLedgerComment(
+      snapshot2.contract.mutableStateAuthority.issueNumber,
       body
     );
     snapshot2 = await loadSnapshot();
@@ -3375,15 +3457,8 @@ if (!appliedMergeEvent) {
     event,
     event.occurredAt
   );
-  validatePostedComment(
-    await jsonFor(
-      `${repositoryApi}/issues/${snapshot.contract.mutableStateAuthority.issueNumber}/comments`,
-      {
-        method: "POST",
-        body: JSON.stringify({ body }),
-        headers: { "Content-Type": "application/json" }
-      }
-    ),
+  await postAuthoritativeLedgerComment(
+    snapshot.contract.mutableStateAuthority.issueNumber,
     body
   );
   snapshot = await loadSnapshot();

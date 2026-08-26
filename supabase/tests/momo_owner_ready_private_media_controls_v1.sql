@@ -627,6 +627,16 @@ begin
     and application.submitted_truth_id = submitted_truth_id
     and application.applied_by = owner_id;
 
+  if not exists (
+    select 1
+    from veroxa_private.momo_client_owned_profile_locks_v1 profile_lock
+    where profile_lock.restaurant_id = restaurant_id
+      and profile_lock.completion_kind = 'owner_complete_truth_batch'
+      and profile_lock.completion_batch_id is not null
+  ) then
+    raise exception 'Complete owner confirmation did not durably lock Team profile prefills';
+  end if;
+
   if snapshot_sha256 !~ '^[0-9a-f]{64}$'
      or applied_truth_id is null
      or applied_truth_id = submitted_truth_id
@@ -668,6 +678,47 @@ begin
   )::text, true);
   perform set_config('request.jwt.claim.sub', team_id::text, true);
   execute 'set local role authenticated';
+  begin
+    perform public.veroxa_create_truth_revisions_v1(
+      restaurant_id,
+      jsonb_build_array(jsonb_build_object(
+        'field_key', 'identity.cuisine',
+        'section', 'identity',
+        'value_json', '{"text":"Team bypass"}'::jsonb,
+        'source', 'team'
+      ))
+    );
+    raise exception 'Team added truth after complete owner confirmation';
+  exception when sqlstate '42501' then
+    if sqlerrm <> 'momo_restaurant_profile_is_client_owned' then
+      raise;
+    end if;
+  end;
+  begin
+    perform public.veroxa_save_momo_contact_prefill_v1(
+      restaurant_id, null, 'manager', 'Team bypass',
+      'owner-ready-team-bypass@veroxa.invalid', null, false
+    );
+    raise exception 'Team added a contact after complete owner confirmation';
+  exception when sqlstate '42501' then
+    if sqlerrm <> 'momo_restaurant_profile_is_client_owned' then
+      raise;
+    end if;
+  end;
+  if exists (
+    select 1
+    from public.veroxa_restaurant_truth_fields field
+    where field.restaurant_id = restaurant_id
+      and field.field_key = 'identity.cuisine'
+      and field.is_current
+  ) or exists (
+    select 1
+    from public.veroxa_restaurant_contacts contact
+    where contact.restaurant_id = restaurant_id
+      and contact.email = 'owner-ready-team-bypass@veroxa.invalid'
+  ) then
+    raise exception 'Rejected post-onboarding Team write changed state';
+  end if;
   begin
     perform public.veroxa_apply_confirmation_v1(
       owner_confirmation_id, 'approved', null,

@@ -26,8 +26,17 @@ const rootMigrationUrl = new URL(
   "../../../supabase/migrations/20260824120000_momo_owner_truth_and_ready_workflow_v3.sql",
   import.meta.url,
 );
+const profileLockMigrationUrl = new URL(
+  "../supabase/migrations/20260826180643_momo_team_profile_post_onboarding_lock_v1.sql",
+  import.meta.url,
+);
+const rootProfileLockMigrationUrl = new URL(
+  "../../../supabase/migrations/20260826180643_momo_team_profile_post_onboarding_lock_v1.sql",
+  import.meta.url,
+);
 const [migrationBytes, rootMigrationBytes, clientPortal, operatingCenter,
-  clientData, workspaceData] = await Promise.all([
+  clientData, workspaceData, profileLockMigrationBytes,
+  rootProfileLockMigrationBytes] = await Promise.all([
   readFile(migrationUrl),
   readFile(rootMigrationUrl).catch((error) => {
     if (error?.code === "ENOENT") return readFile(migrationUrl);
@@ -37,8 +46,14 @@ const [migrationBytes, rootMigrationBytes, clientPortal, operatingCenter,
   readFile(new URL("../app/momo-operating-center.tsx", import.meta.url), "utf8"),
   readFile(new URL("../app/momo-client-data.ts", import.meta.url), "utf8"),
   readFile(new URL("../app/momo-data.ts", import.meta.url), "utf8"),
+  readFile(profileLockMigrationUrl),
+  readFile(rootProfileLockMigrationUrl).catch((error) => {
+    if (error?.code === "ENOENT") return readFile(profileLockMigrationUrl);
+    throw error;
+  }),
 ]);
 const migration = migrationBytes.toString("utf8");
+const profileLockMigration = profileLockMigrationBytes.toString("utf8");
 
 const uuid = (value) => `00000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
 const hash = (value) => createHash("sha256").update(value).digest("hex");
@@ -67,6 +82,71 @@ function status(overrides = {}) {
 
 test("root and Sites migration bytes are exact mirrors", () => {
   assert.deepEqual(rootMigrationBytes, migrationBytes);
+  assert.deepEqual(rootProfileLockMigrationBytes, profileLockMigrationBytes);
+});
+
+test("Momo's complete owner-confirmed profile is locked against Team prefills", () => {
+  assert.match(profileLockMigration, /scope\.scope_key = 'momo_house_san_antonio'/u);
+  assert.match(profileLockMigration, /scope\.enabled/u);
+  assert.match(
+    profileLockMigration,
+    /restaurant\.status = 'active'::public\.veroxa_account_status_v1/u,
+  );
+  assert.match(profileLockMigration, /field\.is_current/u);
+  assert.match(profileLockMigration, /field\.status is distinct from 'owner_confirmed'/u);
+  assert.match(profileLockMigration, /field\.evidence_class is distinct from 'real_owner'/u);
+  assert.match(
+    profileLockMigration,
+    /create table veroxa_private\.momo_client_owned_profile_locks_v1/u,
+  );
+  assert.match(profileLockMigration, /completion_kind = 'migration_backfill'/u);
+  assert.match(profileLockMigration, /'owner_complete_truth_batch'/u);
+  assert.match(
+    profileLockMigration,
+    /join veroxa_private\.momo_client_owned_profile_locks_v1 profile_lock/u,
+  );
+  assert.match(profileLockMigration, /language plpgsql\s+volatile/u);
+  assert.match(profileLockMigration, /pg_advisory_xact_lock[\s\S]*?'veroxa-truth-v4:'/u);
+  assert.match(profileLockMigration, /errcode = '42501'/u);
+  assert.match(profileLockMigration, /message = 'momo_restaurant_profile_is_client_owned'/u);
+  assert.match(
+    profileLockMigration,
+    /alter function public\.veroxa_create_truth_revisions_v1[\s\S]*?set schema veroxa_private/u,
+  );
+  assert.match(
+    profileLockMigration,
+    /alter function public\.veroxa_save_momo_contact_prefill_v1[\s\S]*?set schema veroxa_private/u,
+  );
+  assert.match(
+    profileLockMigration,
+    /alter function public\.veroxa_owner_confirm_all_truth_v2[\s\S]*?set schema veroxa_private/u,
+  );
+  assert.match(
+    profileLockMigration,
+    /create or replace function public\.veroxa_owner_confirm_all_truth_v2[\s\S]*?insert into veroxa_private\.momo_client_owned_profile_locks_v1/u,
+  );
+  assert.equal(
+    profileLockMigration.match(
+      /perform veroxa_private\.assert_momo_team_profile_prefill_open_v1\(/gu,
+    )?.length,
+    2,
+  );
+  assert.match(
+    profileLockMigration,
+    /revoke all on function\s+veroxa_private\.momo_create_truth_revisions_prefill_unchecked_v1[\s\S]*?from public, anon, authenticated, service_role/u,
+  );
+  assert.match(
+    profileLockMigration,
+    /revoke all on function\s+veroxa_private\.momo_save_contact_prefill_unchecked_v1[\s\S]*?from public, anon, authenticated, service_role/u,
+  );
+  assert.match(
+    profileLockMigration,
+    /revoke all on function\s+veroxa_private\.momo_owner_confirm_all_truth_unchecked_v2[\s\S]*?from public, anon, authenticated, service_role/u,
+  );
+  assert.match(
+    profileLockMigration,
+    /revoke all on table\s+veroxa_private\.momo_client_owned_profile_locks_v1\s+from public, anon, authenticated, service_role/u,
+  );
 });
 
 test("the complete truth action is real-owner-only and transactional", () => {

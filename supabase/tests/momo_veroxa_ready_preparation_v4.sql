@@ -15,7 +15,8 @@ declare
 begin
   foreach table_name in array array[
     'momo_ready_images_v4',
-    'momo_ready_revision_requests_v4'
+    'momo_ready_revision_requests_v4',
+    'momo_client_owned_profile_locks_v1'
   ] loop
     if to_regclass('veroxa_private.' || table_name) is null
        or not exists (
@@ -110,7 +111,8 @@ begin
     'public.veroxa_decide_momo_ready_package_v3(uuid,text,text,text,text)',
     'public.veroxa_decide_momo_ready_package_v2(uuid,text,text,text,text)',
     'public.veroxa_record_momo_ready_disposition_v1(uuid,uuid,text,text,text,text,jsonb)',
-    'veroxa_private.momo_materialize_veroxa_ready_v2(jsonb)'
+    'veroxa_private.momo_materialize_veroxa_ready_v2(jsonb)',
+    'veroxa_private.momo_owner_confirm_all_truth_unchecked_v2(uuid,jsonb)'
   ] loop
     if to_regprocedure(function_name) is null
        or pg_catalog.has_function_privilege(
@@ -133,6 +135,7 @@ select lives_ok($contract$
 do $$
 declare
   owner_source text;
+  owner_implementation_source text;
   lock_source text;
   materializer_source text;
   decision_source text;
@@ -141,6 +144,11 @@ begin
   owner_source := pg_catalog.lower(pg_catalog.pg_get_functiondef(
     to_regprocedure('public.veroxa_owner_confirm_all_truth_v2(uuid,jsonb)')
   ));
+  owner_implementation_source := pg_catalog.lower(
+    pg_catalog.pg_get_functiondef(to_regprocedure(
+      'veroxa_private.momo_owner_confirm_all_truth_unchecked_v2(uuid,jsonb)'
+    ))
+  );
   lock_source := pg_catalog.lower(pg_catalog.pg_get_functiondef(
     to_regprocedure('veroxa_private.lock_truth_restaurant_v4()')
   ));
@@ -155,9 +163,16 @@ begin
     )
   ));
 
-  if pg_catalog.strpos(owner_source, 'real_owner') = 0
+  if pg_catalog.strpos(owner_implementation_source, 'real_owner') = 0
      or pg_catalog.strpos(
-       owner_source, 'complete_truth_profile_application_incomplete'
+       owner_implementation_source,
+       'complete_truth_profile_application_incomplete'
+     ) = 0
+     or pg_catalog.strpos(
+       owner_source, 'momo_client_owned_profile_locks_v1'
+     ) = 0
+     or pg_catalog.strpos(
+       owner_source, 'owner_complete_truth_batch'
      ) = 0
      or pg_catalog.strpos(lock_source, 'pg_advisory_xact_lock') = 0
      or pg_catalog.strpos(lock_source, 'lock table') > 0 then
@@ -184,8 +199,8 @@ begin
     raise exception 'Image-bound Team decision/revision contract is incomplete';
   end if;
 
-  combined_source := owner_source || lock_source || materializer_source ||
-    decision_source;
+  combined_source := owner_source || owner_implementation_source ||
+    lock_source || materializer_source || decision_source;
   if pg_catalog.strpos(
        combined_source, 'insert into public.veroxa_content_calendar'
      ) > 0
