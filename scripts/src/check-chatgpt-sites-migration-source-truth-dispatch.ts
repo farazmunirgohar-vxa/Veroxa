@@ -51,7 +51,16 @@ import {
   assertMomoRealOwnerAuthorityCandidate,
   isMomoRealOwnerAuthorityCandidate,
 } from "./momo-real-owner-authority-candidate";
-if (isMomoRealOwnerAuthorityCandidate()) {
+import {
+  assertRetiredRestaurantSetupChecklistCandidate,
+  isRetiredRestaurantSetupChecklistCandidate,
+} from "./retired-restaurant-setup-checklist-candidate";
+if (isRetiredRestaurantSetupChecklistCandidate()) {
+  assertRetiredRestaurantSetupChecklistCandidate();
+  console.log(
+    "PASS: Restaurant setup-checklist retirement preserves GitHub as canonical source and binds exact Restaurant, Team, Veroxa OS, migration, and test mirrors.",
+  );
+} else if (isMomoRealOwnerAuthorityCandidate()) {
   assertMomoRealOwnerAuthorityCandidate();
   console.log(
     "PASS: Momo owner-authority correction preserves GitHub as canonical source and mirrors the exact migration and integration test into Sites source.",

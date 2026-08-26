@@ -30,7 +30,6 @@ begin
     'public.veroxa_submit_momo_confirmation_v1(uuid,text,uuid,text,text,jsonb,text)',
     'public.veroxa_create_truth_revisions_v1(uuid,jsonb)',
     'public.veroxa_save_momo_contact_prefill_v1(uuid,uuid,text,text,text,text,boolean)',
-    'public.veroxa_update_momo_onboarding_step_v1(uuid,uuid,public.veroxa_readiness_status_v1,jsonb,text,uuid)',
     'public.veroxa_update_momo_presence_v1(uuid,uuid,text,public.veroxa_connection_status_v1,public.veroxa_truth_status_v1,text,uuid)',
     'public.veroxa_add_momo_media_tag_v1(uuid,uuid,text)',
     'public.veroxa_revoke_momo_media_rights_v1(uuid,uuid,text)',
@@ -59,6 +58,23 @@ begin
       raise exception 'RPC execute privilege is unsafe: %', function_name;
     end if;
   end loop;
+
+  if to_regprocedure(
+       'public.veroxa_update_momo_onboarding_step_v1(uuid,uuid,public.veroxa_readiness_status_v1,jsonb,text,uuid)'
+     ) is not null then
+    raise exception 'Retired onboarding writer remains active';
+  end if;
+  if to_regclass('public.veroxa_onboarding_steps') is null
+     or exists (select 1 from public.veroxa_onboarding_steps)
+     or has_table_privilege('authenticated', 'public.veroxa_onboarding_steps', 'select')
+     or has_table_privilege('service_role', 'public.veroxa_onboarding_steps', 'select') then
+    raise exception 'Retired onboarding compatibility tombstone is missing, populated, or exposed';
+  end if;
+  if to_regclass(
+       'veroxa_private.veroxa_retired_onboarding_step_records_v1'
+     ) is null then
+    raise exception 'Private onboarding audit archive is missing';
+  end if;
 
   function_name :=
     'public.veroxa_register_momo_media_v2(uuid,text,text,bigint,text,text,jsonb,date)';
@@ -241,11 +257,7 @@ declare
   v_owner_truth_items jsonb;
   v_identity_id uuid;
   v_confirmation_id uuid;
-  v_old_confirmation_id uuid;
-  v_help_confirmation_id uuid;
   v_contact_id uuid;
-  v_step_id uuid;
-  v_help_step_id uuid;
   v_presence_id uuid;
   v_connection_id uuid;
   v_asset_id uuid;
@@ -325,15 +337,6 @@ begin
   );
   execute 'reset role';
 
-  insert into public.veroxa_onboarding_steps
-    (restaurant_id, step_key, title, position)
-  values
-    (v_restaurant_id, 'welcome', 'Welcome evidence', 1),
-    (v_restaurant_id, 'contacts', 'Early help path', 2);
-  select id into v_step_id from public.veroxa_onboarding_steps
-  where restaurant_id = v_restaurant_id and step_key = 'welcome';
-  select id into v_help_step_id from public.veroxa_onboarding_steps
-  where restaurant_id = v_restaurant_id and step_key = 'contacts';
   insert into public.veroxa_presence_profiles (restaurant_id, provider)
   values (v_restaurant_id, 'facebook') returning id into v_presence_id;
   insert into public.veroxa_provider_connections (
@@ -452,19 +455,9 @@ begin
     raise exception 'Complete owner truth batch lost application lineage';
   end if;
   v_truth_ids := v_applied_truth_ids;
-  execute 'set local role authenticated';
-
-  -- Owner reject/needs-help is valid before a step becomes ready for review.
-  v_help_confirmation_id := public.veroxa_submit_momo_confirmation_v1(
-    v_restaurant_id, 'onboarding_step', v_help_step_id, 'onboarding',
-    'needs_help', null, 'Owner needs help before evidence is prepared.');
-
-  execute 'reset role';
   perform set_config('request.jwt.claims', jsonb_build_object(
     'sub', v_team_user_id::text, 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';
-  perform * from public.veroxa_apply_confirmation_v1(
-    v_help_confirmation_id, 'changes_requested', null, 'Help request stays blocked.');
 
   -- Semantic positive cases allow framing while retaining value containment.
   perform public.veroxa_create_manual_content_draft_v1(
@@ -517,10 +510,6 @@ begin
   v_contact_id := public.veroxa_save_momo_contact_prefill_v1(
     v_restaurant_id, null, 'owner', 'Owner Rehearsal',
     'owner-rehearsal@veroxa.invalid', null, true);
-  perform public.veroxa_update_momo_onboarding_step_v1(
-    v_restaurant_id, v_step_id, 'ready_for_review',
-    '[{"kind":"manual_rehearsal","reviewed":true}]'::jsonb, null, null);
-
   execute 'reset role';
   perform set_config('request.jwt.claims', jsonb_build_object(
     'sub', v_client_user_id::text, 'role', 'authenticated')::text, true);
@@ -528,9 +517,20 @@ begin
   v_confirmation_id := public.veroxa_submit_momo_confirmation_v1(
     v_restaurant_id, 'contact', v_contact_id, 'contact', 'confirm', null,
     'Owner confirms the contact prefill.');
-  v_old_confirmation_id := public.veroxa_submit_momo_confirmation_v1(
-    v_restaurant_id, 'onboarding_step', v_step_id, 'onboarding', 'confirm', null,
-    'Owner confirms the prepared onboarding evidence.');
+  begin
+    perform public.veroxa_submit_momo_confirmation_v1(
+      v_restaurant_id,
+      'onboarding_step',
+      '70000000-0000-0000-0000-000000000099'::uuid,
+      'onboarding',
+      'needs_help',
+      null,
+      'This retired checklist subject must be rejected.'
+    );
+    raise exception 'Retired onboarding confirmation was accepted';
+  exception
+    when check_violation or foreign_key_violation then null;
+  end;
 
   execute 'reset role';
   perform set_config('request.jwt.claims', jsonb_build_object(
@@ -538,8 +538,6 @@ begin
   execute 'set local role authenticated';
   perform * from public.veroxa_apply_confirmation_v1(
     v_confirmation_id, 'approved', null, 'Contact reviewed.');
-  perform * from public.veroxa_apply_confirmation_v1(
-    v_old_confirmation_id, 'approved', null, 'Onboarding evidence reviewed.');
   begin
     perform public.veroxa_save_momo_contact_prefill_v1(
       v_restaurant_id, v_contact_id, 'owner', 'Changed by Team',
@@ -552,33 +550,6 @@ begin
   perform set_config('request.jwt.claims', jsonb_build_object(
     'sub', v_client_user_id::text, 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';
-  v_confirmation_id := public.veroxa_submit_momo_confirmation_v1(
-    v_restaurant_id, 'onboarding_step', v_step_id, 'onboarding', 'needs_help', null,
-    'Owner raised a newer onboarding blocker.');
-
-  execute 'reset role';
-  perform set_config('request.jwt.claims', jsonb_build_object(
-    'sub', v_team_user_id::text, 'role', 'authenticated')::text, true);
-  execute 'set local role authenticated';
-  begin
-    perform public.veroxa_update_momo_onboarding_step_v1(
-      v_restaurant_id, v_step_id, 'verified',
-      '[{"kind":"manual_rehearsal","reviewed":true}]'::jsonb,
-      null, v_old_confirmation_id);
-    raise exception 'Stale onboarding confirmation verified newer contrary intent';
-  exception when check_violation then null;
-  end;
-  perform * from public.veroxa_apply_confirmation_v1(
-    v_confirmation_id, 'changes_requested', null, 'Resolve the newer blocker first.');
-
-  execute 'reset role';
-  perform set_config('request.jwt.claims', jsonb_build_object(
-    'sub', v_client_user_id::text, 'role', 'authenticated')::text, true);
-  execute 'set local role authenticated';
-  v_confirmation_id := public.veroxa_submit_momo_confirmation_v1(
-    v_restaurant_id, 'onboarding_step', v_step_id, 'onboarding', 'confirm', null,
-    'Owner reconfirms the exact onboarding evidence.');
-  v_old_confirmation_id := v_confirmation_id;
   v_confirmation_id := public.veroxa_submit_momo_confirmation_v1(
     v_restaurant_id, 'presence_profile', v_presence_id, 'presence', 'correct',
     '{"publicUrl":"https://Example.COM:443/#fragment","accessAuthorized":true}'::jsonb,
@@ -597,12 +568,6 @@ begin
   perform set_config('request.jwt.claims', jsonb_build_object(
     'sub', v_team_user_id::text, 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';
-  perform * from public.veroxa_apply_confirmation_v1(
-    v_old_confirmation_id, 'approved', null, 'Fresh onboarding confirmation reviewed.');
-  perform public.veroxa_update_momo_onboarding_step_v1(
-    v_restaurant_id, v_step_id, 'verified',
-    '[{"kind":"manual_rehearsal","reviewed":true}]'::jsonb,
-    null, v_old_confirmation_id);
   perform * from public.veroxa_apply_confirmation_v1(
     v_confirmation_id, 'approved', null, 'Presence correction reviewed.');
   perform public.veroxa_update_momo_presence_v1(

@@ -50,18 +50,6 @@ export type MomoContact = {
   updated_at: string;
 };
 
-export type MomoOnboardingStep = {
-  id: string;
-  step_key: string;
-  title: string;
-  position: number;
-  status: string;
-  completion_evidence: unknown;
-  blocker_reason: string | null;
-  completed_by: string | null;
-  completed_at: string | null;
-};
-
 export type MomoPresenceProfile = {
   id: string;
   provider: string;
@@ -837,7 +825,6 @@ export type MomoActivationDecision = {
 export type MomoWorkspaceData = {
   truth: MomoTruthField[];
   contacts: MomoContact[];
-  onboarding: MomoOnboardingStep[];
   presence: MomoPresenceProfile[];
   confirmations: MomoConfirmation[];
   readiness: MomoReadinessDimension[];
@@ -886,7 +873,6 @@ export type MomoWorkspaceData = {
 export const emptyMomoWorkspaceData = (): MomoWorkspaceData => ({
   truth: [],
   contacts: [],
-  onboarding: [],
   presence: [],
   confirmations: [],
   readiness: [],
@@ -960,13 +946,6 @@ const intelligenceQueries: QueryDefinition[] = [
       "id, restaurant_id, contact_kind, name, email, phone, is_primary, status, created_at, updated_at",
     order: "is_primary",
     ascending: false,
-  },
-  {
-    key: "onboarding",
-    table: "veroxa_onboarding_steps",
-    columns:
-      "id, restaurant_id, step_key, title, position, status, completion_evidence, blocker_reason, completed_by, completed_at, created_at, updated_at",
-    order: "position",
   },
   {
     key: "presence",
@@ -1358,9 +1337,9 @@ export function hydrateMomoClientSnapshot(
   restaurantId: string,
 ): MomoWorkspaceData {
   const result = emptyMomoWorkspaceData();
-  const onboarding =
-    raw.onboarding && typeof raw.onboarding === "object"
-      ? (raw.onboarding as Record<string, unknown>)
+  const profile =
+    raw.profile && typeof raw.profile === "object"
+      ? (raw.profile as Record<string, unknown>)
       : {};
   const rows = (value: unknown) =>
     Array.isArray(value)
@@ -1369,7 +1348,7 @@ export function hydrateMomoClientSnapshot(
         )
       : [];
 
-  result.truth = rows(onboarding.truthFields).map((item) => ({
+  result.truth = rows(profile.truthFields).map((item) => ({
     id: String(item.id),
     restaurant_id: restaurantId,
     field_key: String(item.fieldKey),
@@ -1385,7 +1364,7 @@ export function hydrateMomoClientSnapshot(
     created_at: "",
     updated_at: item.updatedAt ? String(item.updatedAt) : "",
   }));
-  result.contacts = rows(onboarding.contacts).map((item) => ({
+  result.contacts = rows(profile.contacts).map((item) => ({
     id: String(item.id),
     restaurant_id: restaurantId,
     contact_kind: String(item.kind),
@@ -1397,18 +1376,7 @@ export function hydrateMomoClientSnapshot(
     created_at: "",
     updated_at: "",
   }));
-  result.onboarding = rows(onboarding.steps).map((item) => ({
-    id: String(item.id),
-    step_key: String(item.stepKey),
-    title: String(item.title),
-    position: Number(item.position),
-    status: String(item.status),
-    completion_evidence: [],
-    blocker_reason: null,
-    completed_by: null,
-    completed_at: item.completedAt ? String(item.completedAt) : null,
-  }));
-  result.presence = rows(onboarding.presence).map((item) => ({
+  result.presence = rows(profile.presence).map((item) => ({
     id: String(item.id),
     provider: String(item.provider),
     public_url: item.publicUrl ? String(item.publicUrl) : null,
@@ -1431,7 +1399,11 @@ export function hydrateMomoClientSnapshot(
     reviewed_by: null,
     reviewed_at: item.reviewedAt ? String(item.reviewedAt) : null,
     created_at: item.submittedAt ? String(item.submittedAt) : "",
-  }));
+  })).filter(
+    (item) =>
+      item.subject_type !== "onboarding_step" &&
+      item.confirmation_kind !== "onboarding",
+  );
   for (const item of rows(raw.media)) {
     const assetId = String(item.id);
     result.media.push({
@@ -2378,6 +2350,11 @@ export async function loadMomoWorkspaceData(
     if (response.error) throw new Error("workspace_data_unavailable");
     (result[definition.key] as unknown[]) = response.data ?? [];
   }
+  result.confirmations = result.confirmations.filter(
+    (item) =>
+      item.subject_type !== "onboarding_step" &&
+      item.confirmation_kind !== "onboarding",
+  );
   result.aiJobs = filterMomoRoutineAiJobs(result.aiJobs, result.media);
   if (shouldLoadReadyVariantsV2 && result.veroxaReadyPackagesV2.length > 0) {
     const readyPackageIds = result.veroxaReadyPackagesV2.map((item) => item.id);
@@ -2956,7 +2933,6 @@ export async function submitMomoConfirmation(input: {
   subjectType:
     | "truth_field"
     | "contact"
-    | "onboarding_step"
     | "presence_profile"
     | "media_rights"
     | "content_item";
@@ -2964,7 +2940,6 @@ export async function submitMomoConfirmation(input: {
   confirmationKind:
     | "business_truth"
     | "contact"
-    | "onboarding"
     | "presence"
     | "usage_rights"
     | "content_direction";
@@ -3047,35 +3022,6 @@ export async function saveMomoContact(input: {
     p_is_primary: proposed.is_primary,
   });
   if (response.error || !response.data) throw new Error("contact_save_failed");
-}
-
-export async function updateMomoOnboardingStep(input: {
-  restaurantId: string;
-  stepId: string;
-  status:
-    | "not_started"
-    | "foundation_ready"
-    | "in_progress"
-    | "blocked"
-    | "ready_for_review"
-    | "verified";
-  completionEvidence: unknown[];
-  blockerReason?: string;
-  confirmationId?: string;
-}): Promise<void> {
-  const client = requiredClient();
-  const { data, error } = await client.rpc(
-    "veroxa_update_momo_onboarding_step_v1",
-    {
-      p_restaurant_id: input.restaurantId,
-      p_step_id: input.stepId,
-      p_status: input.status,
-      p_completion_evidence: input.completionEvidence,
-      p_blocker_reason: input.blockerReason?.trim() || null,
-      p_confirmation_id: input.confirmationId || null,
-    },
-  );
-  if (error || !data) throw new Error("onboarding_update_failed");
 }
 
 export async function updateMomoPresenceProfile(input: {

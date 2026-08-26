@@ -62,18 +62,13 @@ export type MomoClientSnapshot = {
       isPrimary: boolean;
       status: string;
     }>;
-    steps: Array<{
-      id: string;
-      stepKey: string;
-      title: string;
-      position: number;
-      status: string;
-      completedAt: string | null;
-    }>;
     presence: Array<{
       id: string;
-      channel: string;
+      provider: string;
       publicUrl: string | null;
+      accessStatus: string;
+      truthStatus: string;
+      lastCheckedAt: string | null;
     }>;
   };
   decisions: MomoClientDecision[];
@@ -267,14 +262,14 @@ const actionScope = (value: unknown): MomoClientSnapshot["actionConsents"][numbe
 
 export function parseMomoClientSnapshot(value: unknown): MomoClientSnapshot {
   const root = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-  const onboarding = root.onboarding && typeof root.onboarding === "object" && !Array.isArray(root.onboarding) ? (root.onboarding as Record<string, unknown>) : {};
+  const profile = root.profile && typeof root.profile === "object" && !Array.isArray(root.profile) ? (root.profile as Record<string, unknown>) : {};
 
   return {
     mediaReadbackAvailable: false,
     mediaPipelineReadbackAvailable: false,
     mediaAssessmentReadbackAvailable: false,
     profile: {
-      truthFields: records(onboarding.truthFields)
+      truthFields: records(profile.truthFields)
         .map((row) => ({
           id: String(row.id || ""),
           fieldKey: String(row.fieldKey || ""),
@@ -286,7 +281,7 @@ export function parseMomoClientSnapshot(value: unknown): MomoClientSnapshot {
           updatedAt: textValue(row.updatedAt),
         }))
         .filter((row) => row.id && row.fieldKey),
-      contacts: records(onboarding.contacts)
+      contacts: records(profile.contacts)
         .map((row) => ({
           id: String(row.id || ""),
           kind: String(row.kind || "contact"),
@@ -297,22 +292,14 @@ export function parseMomoClientSnapshot(value: unknown): MomoClientSnapshot {
           status: String(row.status || "unknown"),
         }))
         .filter((row) => row.id && row.name),
-      steps: records(onboarding.steps)
+      presence: records(profile.presence)
         .map((row) => ({
           id: String(row.id || ""),
-          stepKey: String(row.stepKey || ""),
-          title: String(row.title || "Setup step"),
-          position: Number(row.position || 0),
-          status: String(row.status || "not_started"),
-          completedAt: textValue(row.completedAt),
-        }))
-        .filter((row) => row.id)
-        .sort((left, right) => left.position - right.position),
-      presence: records(onboarding.presence)
-        .map((row) => ({
-          id: String(row.id || ""),
-          channel: String(row.channel || "online profile"),
+          provider: String(row.provider || "online_profile"),
           publicUrl: textValue(row.publicUrl),
+          accessStatus: String(row.accessStatus || "not_connected"),
+          truthStatus: String(row.truthStatus || "unverified"),
+          lastCheckedAt: textValue(row.lastCheckedAt),
         }))
         .filter((row) => row.id),
     },
@@ -329,7 +316,12 @@ export function parseMomoClientSnapshot(value: unknown): MomoClientSnapshot {
         submittedAt: String(row.submittedAt || ""),
         reviewedAt: textValue(row.reviewedAt),
       }))
-      .filter((row) => row.id),
+      .filter(
+        (row) =>
+          row.id &&
+          row.subjectType !== "onboarding_step" &&
+          row.kind !== "onboarding",
+      ),
     actionConsents: records(root.actionConsents)
       .map((row) => ({
         id: String(row.id || ""),
@@ -819,7 +811,7 @@ export async function appendMomoClientMessage(requestId: string, body: string, i
   return row.message_id;
 }
 
-export async function submitMomoClientDecision(input: { restaurantId: string; subjectType: "truth_field" | "contact" | "onboarding_step" | "presence_profile" | "media_rights" | "content_item"; subjectId: string; kind: "business_truth" | "contact" | "onboarding" | "presence" | "usage_rights" | "content_direction"; decision: "confirm" | "correct" | "reject" | "needs_help"; proposedValue?: unknown; notes?: string }): Promise<void> {
+export async function submitMomoClientDecision(input: { restaurantId: string; subjectType: "truth_field" | "contact" | "presence_profile" | "media_rights" | "content_item"; subjectId: string; kind: "business_truth" | "contact" | "presence" | "usage_rights" | "content_direction"; decision: "confirm" | "correct" | "reject" | "needs_help"; proposedValue?: unknown; notes?: string }): Promise<void> {
   const { data, error } = await requiredClient().rpc("veroxa_submit_momo_confirmation_v1", {
     p_restaurant_id: input.restaurantId,
     p_subject_type: input.subjectType,

@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 const allowedPaths = new Set([
   "/client/dashboard",
   "/client/requests",
-  "/client/onboarding",
+  "/client/restaurant",
   "/client/media",
   "/client/content",
   "/client/reports",
@@ -20,6 +20,7 @@ const allowedPaths = new Set([
 export default async function MomoClientRoute({ params }: { params: Promise<{ slug?: string[] }> }) {
   const { slug = [] } = await params;
   const requestedPath = `/client${slug.length ? `/${slug.join("/")}` : ""}`;
+  if (requestedPath === "/client/onboarding") redirect("/client/restaurant");
   if (!allowedPaths.has(requestedPath)) redirect("/client/dashboard");
 
   const access = await getServerVeroxaAccess();

@@ -2,11 +2,69 @@
   "schemaVersion": 1,
   "recordKind": "veroxa_current_state",
   "stateAuthority": "current_deployed_state_and_explicit_forward_candidate",
-  "updatedAt": "2026-08-25T00:00:00Z",
-  "phase": "restaurant_media_requirements_removal_followup_in_review",
-  "currentVerdict": "SEPARATE SOURCE FOLLOW-UP IN REVIEW — PR #214 IS MERGED; RESTAURANT-FACING TECHNICAL MEDIA REQUIREMENTS ARE REMOVED AND VEROXA OWNS SAFE REPAIR/CONVERSION; FOLLOW-UP MERGE, MIGRATION APPLY, EDGE DEPLOYMENT, SITES PUBLICATION, REAL MEDIA, AND EXTERNAL ACTIONS REMAIN UNAUTHORIZED",
+  "updatedAt": "2026-08-25T23:24:59Z",
+  "phase": "restaurant_setup_checklist_retirement_source_candidate",
+  "currentVerdict": "SOURCE CANDIDATE — REMOVE THE 11-STEP CHECKLIST FROM RESTAURANT, TEAM, AND ACTIVE VEROXA OS; OWNER-CONFIRMED DETAILS LEAD TO CONNECTED PLATFORMS, WHILE MEDIA WORK REMAINS INDEPENDENT AND PLATFORM CONNECTIONS GATE PUBLISHING ONLY; REVIEW, MERGE, MIGRATION 70, SITES PUBLICATION, AND LIVE READBACK REMAIN REQUIRED",
   "currentStatusCloseout": "artifacts/veroxa/docs/VEROXA_LIVE_STATUS_CLOSEOUT_20260823.json",
-  "currentStatusCloseoutScope": "immutable historical observation; the restaurantMediaRequirementsRemovalV1Candidate object and exact connected GitHub and production readback govern the current 2026-08-25 follow-up",
+  "currentStatusCloseoutScope": "immutable historical observation; the restaurantSetupChecklistRetirementV1Candidate object and exact connected GitHub and production readback govern the current 2026-08-25 change",
+  "restaurantSetupChecklistRetirementV1Candidate": {
+    "state": "source_only_local_verification_in_progress",
+    "authorityRecord": "artifacts/veroxa/docs/VEROXA_LOCKED_OPERATING_MEMORY.md#2026-08-25--retire-the-restaurant-setup-checklist-everywhere",
+    "repository": "farazmunirgohar-vxa/Veroxa",
+    "branch": "fix/retire-restaurant-setup-checklist-20260825",
+    "observedCanonicalMain": "2d355066c31797a84fa5861d2a71c28324978810",
+    "candidateCommit": null,
+    "futureMergeCommit": null,
+    "liveBaseline": {
+      "sitesVersion": 75,
+      "supabaseHealth": "ACTIVE_HEALTHY",
+      "supabasePlan": "pro",
+      "supabaseMigrationCount": 69
+    },
+    "ownerTruth": {
+      "verifiedOwnerAccount": "faraz.munir.gohar@icloud.com",
+      "currentDetailCount": 18,
+      "ownerConfirmedDetailCount": 18,
+      "confirmedAt": "2026-08-25T21:51:23Z",
+      "teamConfirmationAllowed": false
+    },
+    "retirementContract": {
+      "restaurantChecklistVisible": false,
+      "teamChecklistVisible": false,
+      "activeChecklistTablePresent": false,
+      "emptyCompatibilityTombstonePresent": true,
+      "compatibilityTombstoneExposedOrWritable": false,
+      "activeChecklistWriterPresent": false,
+      "activeChecklistConfirmationsPresent": false,
+      "readinessDependsOnChecklist": false,
+      "privateHashVerifiedHistoryRetained": true,
+      "activeFlow": [
+        "confirm_complete_restaurant_profile",
+        "review_connected_platforms"
+      ]
+    },
+    "mediaContract": {
+      "connectedPlatformsGate": "publishing_only",
+      "mediaUploadRequiresConnectedPlatform": false,
+      "privateMediaPreparationRequiresConnectedPlatform": false,
+      "teamMediaWorkRequiresConnectedPlatform": false
+    },
+    "forwardMigration": {
+      "filename": "20260825225456_retire_restaurant_setup_checklist_v1.sql",
+      "candidateMigrationCount": 70,
+      "rootSitesMirrorsExact": true,
+      "applied": false
+    },
+    "releaseBoundary": {
+      "copilotUsed": false,
+      "alternateIndependentReviewRequired": true,
+      "exactHeadHostedGatesRequired": true,
+      "databaseBeforeSites": true,
+      "edgeSourceChanged": false,
+      "productionMutationCompleted": false,
+      "externalWriteAllowed": false
+    }
+  },
   "restaurantMediaRequirementsRemovalV1Candidate": {
     "state": "source_followup_in_review",
     "authorityRecord": "artifacts/veroxa/docs/MOMO_RESTAURANT_MEDIA_REQUIREMENTS_REMOVAL_V1_RELEASE_CANDIDATE_20260825.json",

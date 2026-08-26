@@ -10,8 +10,11 @@ import { isCodebasePolishCandidate } from "./codebase-polish-candidate";
 import { isRestaurantMediaRequirementsRemovalReconciliation } from "./restaurant-media-requirements-removal-reconciliation";
 import { isClientUploadAuthorityRepairCandidate } from "./client-upload-authority-repair-candidate";
 import { isMomoRealOwnerAuthorityCandidate } from "./momo-real-owner-authority-candidate";
+import { isRetiredRestaurantSetupChecklistCandidate } from "./retired-restaurant-setup-checklist-candidate";
 
-if (isMomoRealOwnerAuthorityCandidate()) {
+if (isRetiredRestaurantSetupChecklistCandidate()) {
+  await import("./generate-retired-restaurant-setup-checklist-attestation");
+} else if (isMomoRealOwnerAuthorityCandidate()) {
   await import("./generate-momo-real-owner-authority-attestation");
 } else if (isClientUploadAuthorityRepairCandidate()) {
   await import("./generate-client-upload-authority-repair-attestation");

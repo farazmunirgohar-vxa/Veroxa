@@ -50,7 +50,16 @@ import {
   assertMomoRealOwnerAuthorityCandidate,
   isMomoRealOwnerAuthorityCandidate,
 } from "./momo-real-owner-authority-candidate";
-if (isMomoRealOwnerAuthorityCandidate()) {
+import {
+  assertRetiredRestaurantSetupChecklistCandidate,
+  isRetiredRestaurantSetupChecklistCandidate,
+} from "./retired-restaurant-setup-checklist-candidate";
+if (isRetiredRestaurantSetupChecklistCandidate()) {
+  assertRetiredRestaurantSetupChecklistCandidate();
+  console.log(
+    "PASS: Restaurant setup-checklist retirement preserves immutable RR history and keeps database/Sites production actions behind the release gate.",
+  );
+} else if (isMomoRealOwnerAuthorityCandidate()) {
   assertMomoRealOwnerAuthorityCandidate();
   console.log(
     "PASS: Momo owner-authority correction preserves immutable RR history and keeps production apply behind the release gate.",

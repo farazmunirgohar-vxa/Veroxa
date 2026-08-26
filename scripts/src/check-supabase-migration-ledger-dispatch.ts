@@ -61,7 +61,16 @@ import {
   assertMomoRealOwnerAuthorityCandidate,
   isMomoRealOwnerAuthorityCandidate,
 } from "./momo-real-owner-authority-candidate";
-if (isMomoRealOwnerAuthorityCandidate()) {
+import {
+  assertRetiredRestaurantSetupChecklistCandidate,
+  isRetiredRestaurantSetupChecklistCandidate,
+} from "./retired-restaurant-setup-checklist-candidate";
+if (isRetiredRestaurantSetupChecklistCandidate()) {
+  assertRetiredRestaurantSetupChecklistCandidate();
+  console.log(
+    "PASS: Restaurant setup-checklist retirement carries exact mirrored migration 70 and pgTAP coverage without claiming production apply.",
+  );
+} else if (isMomoRealOwnerAuthorityCandidate()) {
   assertMomoRealOwnerAuthorityCandidate();
   console.log(
     "PASS: Momo owner-authority correction carries an exact mirrored forward migration and makes no premature database-apply claim.",

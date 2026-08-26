@@ -92,7 +92,6 @@ import {
   transitionMomoWorkItem,
   transitionMomoClientRequest,
   transitionMomoAlert,
-  updateMomoOnboardingStep,
   updateMomoPresenceProfile,
   runMomoProviderPreflight,
   runMomoNoGoRehearsal,
@@ -2147,7 +2146,7 @@ const momoRequestReasonLabels: Record<MomoRequestReasonCategory, string> = {
   operational_change: "Operational change",
 };
 
-type MomoProfileSection = "profile" | "owner" | "setup";
+type MomoProfileSection = "profile" | "owner" | "connections";
 
 function IntelligencePanel(props: PanelProps) {
   const { data, role, restaurantName, busy, run, onNavigate } = props;
@@ -2167,23 +2166,14 @@ function IntelligencePanel(props: PanelProps) {
   const currentOwnerTruth = currentTruthFields.filter((item) =>
     momoTruthFieldIsCurrentlyUsable(data, item.id),
   ).length;
+  const restaurantDetailsConfirmed =
+    currentTruthFields.length > 0 &&
+    currentOwnerTruth === currentTruthFields.length;
   const currentOwnerContacts = data.contacts.filter(
     (item) =>
       item.status === "owner_confirmed" &&
       subjectHasNoContraryOwnerIntent(data.confirmations, "contact", item.id),
   ).length;
-  const currentVerifiedOnboarding = data.onboarding.filter((item) => {
-    const latest = latestSubjectConfirmation(
-      data.confirmations,
-      "onboarding_step",
-      item.id,
-    );
-    return (
-      item.status === "verified" &&
-      latest?.status === "approved" &&
-      ["confirm", "correct"].includes(latest.decision || "")
-    );
-  }).length;
   const pendingConfirmations = data.confirmations.filter((item) =>
     ["pending", "in_review"].includes(item.status),
   );
@@ -2435,22 +2425,20 @@ function IntelligencePanel(props: PanelProps) {
       )}
     </section>
   );
-  const setupNextAction =
+  const connectionNextAction =
     pendingConfirmations.length > 0
       ? `Review ${restaurantName}'s response in Owner review.`
       : currentOwnerTruth < currentTruthFields.length
         ? `${restaurantName} still needs to confirm current business details.`
-        : data.onboarding.some((step) =>
-              ["blocked", "not_started"].includes(step.status),
-            )
-          ? "Review setup items with blockers or missing evidence."
-          : "No owner response or setup blocker is waiting.";
-  const setupDetails = (
+        : data.presence.length === 0
+          ? "Add the connected-platform records that apply to this restaurant."
+          : "Review connected-platform access and profile status.";
+  const connectionDetails = (
     <div className="momo-setup-details">
       {role === "team" && (
         <section
           className="momo-profile-summary momo-setup-summary"
-          aria-label="Setup progress"
+          aria-label="Restaurant and connected-platform status"
         >
           <span>
             <strong>
@@ -2462,14 +2450,11 @@ function IntelligencePanel(props: PanelProps) {
             <strong>{currentOwnerContacts}</strong> confirmed contacts
           </span>
           <span>
-            <strong>
-              {currentVerifiedOnboarding}/{data.onboarding.length}
-            </strong>{" "}
-            verified setup steps
+            <strong>{data.presence.length}</strong> connected-platform records
           </span>
           <span className="momo-setup-next">
             <strong>Next action</strong>
-            <small>{setupNextAction}</small>
+            <small>{connectionNextAction}</small>
           </span>
           <em>Posting off</em>
         </section>
@@ -2545,33 +2530,12 @@ function IntelligencePanel(props: PanelProps) {
           )}
         </div>
       </details>
-      <details className="momo-setup-disclosure">
-        <summary>
-          <span>
-            <strong>Required setup</strong>
-            <small>Progress, evidence, and blockers—one item at a time.</small>
-          </span>
-          <b>{data.onboarding.length}</b>
-        </summary>
-        <div className="momo-setup-disclosure-body">
-          {data.onboarding.length === 0 ? (
-            <EmptyState
-              title="No onboarding steps exist."
-              detail="A step is never complete without a stored record and evidence."
-            />
-          ) : (
-            <div className="momo-record-list momo-setup-item-list">
-              {data.onboarding.map((step) => (
-                <OnboardingStepDisclosure
-                  key={step.id}
-                  step={step}
-                  {...props}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-      </details>
+      {!restaurantDetailsConfirmed ? (
+        <EmptyState
+          title={`${restaurantName} must confirm restaurant details first.`}
+          detail="Connected-platform records become active after every current business detail is owner-confirmed."
+        />
+      ) : (
       <details className="momo-setup-disclosure">
         <summary>
           <span>
@@ -2602,6 +2566,7 @@ function IntelligencePanel(props: PanelProps) {
           )}
         </div>
       </details>
+      )}
     </div>
   );
 
@@ -2610,7 +2575,7 @@ function IntelligencePanel(props: PanelProps) {
       <MomoIntro
         eyebrow={restaurantName.toLocaleUpperCase("en-US")}
         title={`${restaurantName} profile`}
-        description="Restaurant facts, responsible contacts, owner decisions, and required setup."
+        description="Restaurant facts, responsible contacts, owner decisions, and connected-platform status."
       />
       <SafetyBoundary role={role} />
       {role === "team" ? (
@@ -2638,257 +2603,28 @@ function IntelligencePanel(props: PanelProps) {
             </button>
             <button
               type="button"
-              className={activeSection === "setup" ? "active" : ""}
-              onClick={() => setActiveSection("setup")}
+              className={activeSection === "connections" ? "active" : ""}
+              onClick={() => setActiveSection("connections")}
             >
-              Setup details
+              Connected platforms
             </button>
           </nav>
           <section hidden={activeSection !== "profile"}>
             {profileEditor}
           </section>
           <section hidden={activeSection !== "owner"}>{ownerReview}</section>
-          <section hidden={activeSection !== "setup"}>{setupDetails}</section>
+          <section hidden={activeSection !== "connections"}>
+            {connectionDetails}
+          </section>
         </>
       ) : (
         <>
           {profileEditor}
           {ownerReview}
-          {setupDetails}
+          {connectionDetails}
         </>
       )}
     </div>
-  );
-}
-
-function OnboardingStepRow({
-  step,
-  data,
-  role,
-  restaurantId,
-  busy,
-  run,
-}: PanelProps & { step: MomoWorkspaceData["onboarding"][number] }) {
-  const [status, setStatus] = useState(step.status);
-  const [evidence, setEvidence] = useState(
-    jsonList(step.completion_evidence).join("\n"),
-  );
-  const [blockerReason, setBlockerReason] = useState(step.blocker_reason || "");
-  const latestOwnerDecision = data.confirmations
-    .filter(
-      (item) =>
-        item.subject_type === "onboarding_step" && item.subject_id === step.id,
-    )
-    .map((item, index) => ({
-      item,
-      index,
-      timestamp: Date.parse(item.created_at),
-    }))
-    .sort(
-      (left, right) =>
-        (Number.isFinite(right.timestamp) ? right.timestamp : 0) -
-          (Number.isFinite(left.timestamp) ? left.timestamp : 0) ||
-        left.index - right.index,
-    )[0]?.item;
-  const pending = Boolean(
-    latestOwnerDecision &&
-    ["pending", "in_review"].includes(latestOwnerDecision.status),
-  );
-  const contraryOwnerIntent = Boolean(
-    latestOwnerDecision &&
-    ["reject", "needs_help"].includes(latestOwnerDecision.decision || ""),
-  );
-  const approvedConfirmation =
-    latestOwnerDecision?.status === "approved" &&
-    ["confirm", "correct"].includes(latestOwnerDecision.decision || "")
-      ? latestOwnerDecision
-      : undefined;
-  const evidenceItems = evidence
-    .split("\n")
-    .map((item) => item.trim())
-    .filter(Boolean);
-  const invalidVerified =
-    status === "verified" &&
-    (evidenceItems.length === 0 ||
-      !approvedConfirmation ||
-      contraryOwnerIntent);
-  const invalidBlocked = status === "blocked" && !blockerReason.trim();
-  const readyForOwnerConfirmation = step.status === "ready_for_review";
-  return (
-    <article>
-      <div>
-        <strong>{step.title}</strong>
-        <p>
-          {step.blocker_reason ||
-            valueText(step.completion_evidence) ||
-            "No evidence recorded"}
-        </p>
-      </div>
-      <StatusBadge
-        status={
-          pending
-            ? "pending"
-            : contraryOwnerIntent
-              ? "owner_blocked"
-              : step.status
-        }
-      />
-      {role === "client" && (
-        <div className="momo-decision">
-          <button
-            type="button"
-            disabled={busy || pending || !readyForOwnerConfirmation}
-            onClick={() =>
-              void run(
-                () =>
-                  submitMomoConfirmation({
-                    restaurantId,
-                    subjectType: "onboarding_step",
-                    subjectId: step.id,
-                    confirmationKind: "onboarding",
-                    decision: "confirm",
-                    proposedValue: { stepKey: step.step_key },
-                  }),
-                "Onboarding step confirmation queued for Team review.",
-              )
-            }
-          >
-            Confirm complete
-          </button>
-          <button
-            type="button"
-            disabled={busy || pending}
-            onClick={() =>
-              void run(
-                () =>
-                  submitMomoConfirmation({
-                    restaurantId,
-                    subjectType: "onboarding_step",
-                    subjectId: step.id,
-                    confirmationKind: "onboarding",
-                    decision: "needs_help",
-                    notes: `Owner requested help with ${step.title}.`,
-                  }),
-                "Onboarding step marked as needing help.",
-              )
-            }
-          >
-            Need help
-          </button>
-          {!readyForOwnerConfirmation && (
-            <small>
-              Team evidence must reach Ready for review before completion can be
-              confirmed.
-            </small>
-          )}
-        </div>
-      )}
-      {role === "team" && (
-        <div className="momo-form momo-compact-form">
-          <label>
-            Status
-            <select
-              value={status}
-              onChange={(event) => setStatus(event.target.value)}
-            >
-              <option value="not_started">Not started</option>
-              <option value="foundation_ready">Foundation ready</option>
-              <option value="in_progress">In progress</option>
-              <option value="blocked">Blocked</option>
-              <option value="ready_for_review">Ready for review</option>
-              <option value="verified">Verified</option>
-            </select>
-          </label>
-          <label>
-            Evidence, one item per line
-            <textarea
-              value={evidence}
-              onChange={(event) => setEvidence(event.target.value)}
-              rows={2}
-            />
-          </label>
-          <label>
-            Blocker reason
-            <input
-              value={blockerReason}
-              onChange={(event) => setBlockerReason(event.target.value)}
-            />
-          </label>
-          {contraryOwnerIntent && (
-            <p className="momo-warning">
-              The latest owner decision blocks verification until a newer exact
-              owner confirmation is approved.
-            </p>
-          )}
-          <button
-            type="button"
-            disabled={
-              busy ||
-              pending ||
-              contraryOwnerIntent ||
-              invalidVerified ||
-              invalidBlocked
-            }
-            onClick={() =>
-              void run(
-                () =>
-                  updateMomoOnboardingStep({
-                    restaurantId,
-                    stepId: step.id,
-                    status: status as Parameters<
-                      typeof updateMomoOnboardingStep
-                    >[0]["status"],
-                    completionEvidence: evidenceItems,
-                    blockerReason,
-                    confirmationId: approvedConfirmation?.id,
-                  }),
-                "Onboarding evidence and status updated.",
-              )
-            }
-          >
-            Save step review
-          </button>
-        </div>
-      )}
-    </article>
-  );
-}
-
-function OnboardingStepDisclosure(
-  props: PanelProps & { step: MomoWorkspaceData["onboarding"][number] },
-) {
-  const { step, data } = props;
-  const latestOwnerDecision = latestSubjectConfirmation(
-    data.confirmations,
-    "onboarding_step",
-    step.id,
-  );
-  const status =
-    latestOwnerDecision &&
-    ["pending", "in_review"].includes(latestOwnerDecision.status)
-      ? "pending"
-      : latestOwnerDecision &&
-          ["reject", "needs_help"].includes(latestOwnerDecision.decision || "")
-        ? "owner_blocked"
-        : step.status;
-  const summary =
-    step.blocker_reason ||
-    (jsonList(step.completion_evidence).length > 0
-      ? "Evidence recorded; open to review."
-      : "No evidence recorded yet.");
-  return (
-    <details className="momo-setup-item">
-      <summary>
-        <span>
-          <strong>{step.title}</strong>
-          <small>{summary}</small>
-        </span>
-        <StatusBadge status={status} />
-      </summary>
-      <div className="momo-setup-item-body">
-        <OnboardingStepRow {...props} />
-      </div>
-    </details>
   );
 }
 
@@ -6898,18 +6634,41 @@ function ApprovalRow({
 }
 
 function ConnectionsPanel(props: PanelProps) {
-  const { data, role, restaurantName, restaurantId, busy, run } = props;
+  const { data, role, restaurantName, restaurantId, busy, run, onNavigate } = props;
   const [preflights, setPreflights] = useState<
     Record<string, MomoProviderPreflight>
   >({});
+  const currentTruthFields = data.truth.filter((item) => item.is_current);
+  const restaurantDetailsConfirmed =
+    currentTruthFields.length > 0 &&
+    currentTruthFields.every((item) =>
+      momoTruthFieldIsCurrentlyUsable(data, item.id),
+    );
   return (
     <div className="view">
       <MomoIntro
         eyebrow={`${restaurantName.toLocaleUpperCase("en-US")} ONLINE PRESENCE`}
         title="See what is connected and what is missing"
-        description="Review Google, social accounts, local visibility, website checks, and customer reviews in one place."
+        description="Review publishing connections, local visibility, website checks, and customer reviews. Missing connections never block media intake or private preparation."
       />
       <SafetyBoundary role={role} />
+      {!restaurantDetailsConfirmed ? (
+        <section className="momo-panel">
+          <EmptyState
+            title={`${restaurantName} must confirm restaurant details first.`}
+            detail="Connected-platform records and provider checks become available after every current business detail is owner-confirmed."
+          />
+          {role === "team" && onNavigate && (
+            <button
+              className="secondary-button"
+              onClick={() => onNavigate("onboarding")}
+            >
+              Open restaurant profile
+            </button>
+          )}
+        </section>
+      ) : (
+        <>
       <section className="momo-panel">
         <div className="momo-panel-heading">
           <div>
@@ -7150,6 +6909,8 @@ function ConnectionsPanel(props: PanelProps) {
             workspace={data}
           />
         </TeamSystemTools>
+      )}
+        </>
       )}
     </div>
   );

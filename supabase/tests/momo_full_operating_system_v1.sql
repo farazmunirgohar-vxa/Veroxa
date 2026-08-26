@@ -14,7 +14,7 @@ declare
   function_name text;
 begin
   foreach table_name in array array[
-    'veroxa_restaurant_truth_fields','veroxa_restaurant_contacts','veroxa_onboarding_steps',
+    'veroxa_restaurant_truth_fields','veroxa_restaurant_contacts',
     'veroxa_presence_profiles','veroxa_confirmations','veroxa_readiness_dimensions',
     'veroxa_readiness_gate_runs','veroxa_media_assets','veroxa_media_rights','veroxa_media_reviews',
     'veroxa_media_tags','veroxa_media_asset_tags','veroxa_ai_jobs','veroxa_content_strategies',
@@ -47,6 +47,18 @@ begin
       raise exception 'Anonymous table grant exists for %', table_name;
     end if;
   end loop;
+
+  if to_regclass('public.veroxa_onboarding_steps') is null
+     or exists (select 1 from public.veroxa_onboarding_steps)
+     or has_table_privilege('authenticated', 'public.veroxa_onboarding_steps', 'select')
+     or has_table_privilege('service_role', 'public.veroxa_onboarding_steps', 'select') then
+    raise exception 'Retired onboarding compatibility tombstone is missing, populated, or exposed';
+  end if;
+  if to_regclass(
+       'veroxa_private.veroxa_retired_onboarding_step_records_v1'
+     ) is null then
+    raise exception 'Private onboarding audit archive is missing';
+  end if;
 
   foreach table_name in array array[
     'veroxa_restaurant_truth_fields','veroxa_restaurant_contacts',
@@ -164,7 +176,7 @@ begin
     'veroxa_confirmations_prepare_submission',
     'veroxa_contacts_owner_confirmed_guard',
     'veroxa_content_items_owner_confirmation_guard',
-    'veroxa_onboarding_owner_evidence_guard',
+    'veroxa_onboarding_steps_retired_immutable',
     'veroxa_media_rights_attestation_guard',
     'veroxa_content_input_ledger_validate',
     'veroxa_approvals_prepare_snapshot',

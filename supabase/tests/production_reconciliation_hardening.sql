@@ -794,7 +794,7 @@ begin
     gate.passed_check_count, gate.blocker_count
   into v_status, v_can_review, v_required, v_passed, v_blockers
   from public.veroxa_momo_manual_pilot_gate_v1(v_restaurant_id) gate;
-  if v_status <> 'blocked' or v_can_review or v_required <> 7
+  if v_status <> 'blocked' or v_can_review or v_required <> 6
      or v_passed >= v_required or v_blockers < 1 then
     raise exception 'incomplete Momo fixture did not remain honestly blocked';
   end if;
