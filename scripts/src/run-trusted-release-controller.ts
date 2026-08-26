@@ -9,6 +9,7 @@ import {
   type DurableCheckpointPin,
 } from "./release-checkpoint-continuity";
 import { parseControllerOperationIntent } from "./controller-operation-provenance";
+import { postLockedLedgerComment } from "./locked-ledger-comment";
 import {
   hostedCheckArtifactPrefix,
   parseHostedCheckAttestation,
@@ -1091,6 +1092,42 @@ const validatePostedComment = (
   return comment;
 };
 
+const postAuthoritativeLedgerComment = async (
+  issueNumber: number,
+  body: string,
+): Promise<GithubIssueCommentSnapshot> =>
+  validatePostedComment(
+    await postLockedLedgerComment({
+      unlock: async () => {
+        await responseFor(`${repositoryApi}/issues/${issueNumber}/lock`, {
+          method: "DELETE",
+        });
+      },
+      post: () =>
+        jsonFor(`${repositoryApi}/issues/${issueNumber}/comments`, {
+          method: "POST",
+          body: JSON.stringify({ body }),
+          headers: { "Content-Type": "application/json" },
+        }),
+      relock: async () => {
+        await responseFor(`${repositoryApi}/issues/${issueNumber}/lock`, {
+          method: "PUT",
+          body: JSON.stringify({ lock_reason: "resolved" }),
+          headers: { "Content-Type": "application/json" },
+        });
+      },
+      assertLocked: async () => {
+        const issue = normalizeIssue(
+          await jsonFor(`${repositoryApi}/issues/${issueNumber}`),
+        );
+        if (issue.number !== issueNumber || !issue.locked) {
+          throw new Error("trusted controller ledger lock readback drifted.");
+        }
+      },
+    }),
+    body,
+  );
+
 const writeResult = (
   operation: "append_event" | "merge",
   state: ReturnType<typeof validateReleaseLedger>,
@@ -1139,15 +1176,8 @@ if (request.operation === "append_event") {
       event,
       occurredAt,
     );
-    validatePostedComment(
-      await jsonFor(
-        `${repositoryApi}/issues/${snapshot.contract.mutableStateAuthority.issueNumber}/comments`,
-        {
-          method: "POST",
-          body: JSON.stringify({ body }),
-          headers: { "Content-Type": "application/json" },
-        },
-      ),
+    await postAuthoritativeLedgerComment(
+      snapshot.contract.mutableStateAuthority.issueNumber,
       body,
     );
     snapshot = await loadSnapshot();
@@ -1294,15 +1324,8 @@ if (!appliedMergeEvent) {
     event,
     event.occurredAt,
   );
-  validatePostedComment(
-    await jsonFor(
-      `${repositoryApi}/issues/${snapshot.contract.mutableStateAuthority.issueNumber}/comments`,
-      {
-        method: "POST",
-        body: JSON.stringify({ body }),
-        headers: { "Content-Type": "application/json" },
-      },
-    ),
+  await postAuthoritativeLedgerComment(
+    snapshot.contract.mutableStateAuthority.issueNumber,
     body,
   );
   snapshot = await loadSnapshot();

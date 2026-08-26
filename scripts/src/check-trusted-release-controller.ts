@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseReleaseContract } from "./release-controller";
 import { parseControllerOperationIntent } from "./controller-operation-provenance";
+import { postLockedLedgerComment } from "./locked-ledger-comment";
 import { parseHostedCheckAttestation } from "./hosted-check-attestation";
 import {
   parseTrustedVerificationDispatchResult,
@@ -367,6 +368,158 @@ const expectAccept = (name: string, action: () => unknown): void => {
     });
   }
 };
+
+const expectAsyncAccept = async (
+  name: string,
+  action: () => Promise<unknown>,
+): Promise<void> => {
+  try {
+    await action();
+  } catch (error) {
+    throw new Error(`trusted controller fixture ${name} failed.`, {
+      cause: error,
+    });
+  }
+};
+const expectAsyncReject = async (
+  name: string,
+  action: () => Promise<unknown>,
+): Promise<void> => {
+  let rejected = false;
+  try {
+    await action();
+  } catch {
+    rejected = true;
+  }
+  if (!rejected) throw new Error(`trusted controller fixture ${name} passed.`);
+};
+
+await expectAsyncAccept("locked-ledger comment exact sequence", async () => {
+  const operations: string[] = [];
+  const result = await postLockedLedgerComment({
+    unlock: async () => {
+      operations.push("unlock");
+    },
+    post: async () => {
+      operations.push("post");
+      return "comment";
+    },
+    relock: async () => {
+      operations.push("relock");
+    },
+    assertLocked: async () => {
+      operations.push("assert-locked");
+    },
+  });
+  if (
+    result !== "comment" ||
+    operations.join(",") !== "unlock,post,relock,assert-locked"
+  ) {
+    throw new Error("locked-ledger comment sequence drifted.");
+  }
+});
+
+const failedPostOperations: string[] = [];
+await expectAsyncReject("locked-ledger post failure still relocks", async () => {
+  await postLockedLedgerComment({
+    unlock: async () => {
+      failedPostOperations.push("unlock");
+    },
+    post: async () => {
+      failedPostOperations.push("post");
+      throw new Error("simulated post failure");
+    },
+    relock: async () => {
+      failedPostOperations.push("relock");
+    },
+    assertLocked: async () => {
+      failedPostOperations.push("assert-locked");
+    },
+  });
+});
+if (failedPostOperations.join(",") !== "unlock,post,relock,assert-locked") {
+  throw new Error("failed post did not relock the ledger exactly.");
+}
+
+const ambiguousUnlockOperations: string[] = [];
+await expectAsyncReject("locked-ledger recovers an ambiguous unlock", async () => {
+  await postLockedLedgerComment({
+    unlock: async () => {
+      ambiguousUnlockOperations.push("unlock");
+      throw new Error("simulated unlock transport failure");
+    },
+    post: async () => {
+      ambiguousUnlockOperations.push("post");
+      return "comment";
+    },
+    relock: async () => {
+      ambiguousUnlockOperations.push("relock");
+    },
+    assertLocked: async () => {
+      ambiguousUnlockOperations.push("assert-locked");
+    },
+  });
+});
+if (
+  ambiguousUnlockOperations.join(",") !== "unlock,relock,assert-locked"
+) {
+  throw new Error("ambiguous unlock did not restore the locked ledger safely.");
+}
+
+await expectAsyncAccept(
+  "locked-ledger reconciles an ambiguous relock only after proof",
+  async () => {
+    const operations: string[] = [];
+    const result = await postLockedLedgerComment({
+      unlock: async () => {
+        operations.push("unlock");
+      },
+      post: async () => {
+        operations.push("post");
+        return "comment";
+      },
+      relock: async () => {
+        operations.push("relock");
+        throw new Error("simulated ambiguous transport failure");
+      },
+      assertLocked: async () => {
+        operations.push("assert-locked");
+      },
+    });
+    if (
+      result !== "comment" ||
+      operations.join(",") !== "unlock,post,relock,assert-locked"
+    ) {
+      throw new Error("ambiguous relock was not reconciled by proof.");
+    }
+  },
+);
+
+const unprovenRelockOperations: string[] = [];
+await expectAsyncReject("locked-ledger rejects unproven relock", async () => {
+  await postLockedLedgerComment({
+    unlock: async () => {
+      unprovenRelockOperations.push("unlock");
+    },
+    post: async () => {
+      unprovenRelockOperations.push("post");
+      return "comment";
+    },
+    relock: async () => {
+      unprovenRelockOperations.push("relock");
+      throw new Error("simulated relock failure");
+    },
+    assertLocked: async () => {
+      unprovenRelockOperations.push("assert-locked");
+      throw new Error("ledger remains unlocked");
+    },
+  });
+});
+if (
+  unprovenRelockOperations.join(",") !== "unlock,post,relock,assert-locked"
+) {
+  throw new Error("unproven relock did not execute the required sequence.");
+}
 
 expectAccept("exact pre-CAS ref state", () => {
   if (
