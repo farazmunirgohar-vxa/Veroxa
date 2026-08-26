@@ -85,7 +85,6 @@ import {
   reviewMomoMedia,
   revokeMomoMediaRights,
   saveMomoContact,
-  saveMomoTruthRevisions,
   startMomoRecoveryRun,
   submitMomoContentConfirmation,
   submitMomoConfirmation,
@@ -2151,7 +2150,7 @@ type MomoProfileSection = "profile" | "owner" | "connections";
 function IntelligencePanel(props: PanelProps) {
   const { data, role, restaurantName, busy, run, onNavigate } = props;
   const [activeSection, setActiveSection] =
-    useState<MomoProfileSection>("profile");
+    useState<MomoProfileSection>(role === "team" ? "owner" : "profile");
   const [ownerRequest, setOwnerRequest] = useState<MomoConfirmation | null>(
     null,
   );
@@ -2258,7 +2257,7 @@ function IntelligencePanel(props: PanelProps) {
       </article>
     );
   };
-  const profileEditor = (
+  const profileEditor = role === "client" ? (
     <>
       <RestaurantTruthForm
         key={data.truth
@@ -2273,7 +2272,7 @@ function IntelligencePanel(props: PanelProps) {
         {...props}
       />
     </>
-  );
+  ) : null;
   const ownerReview = (
     <section className="momo-panel">
       <div className="momo-panel-heading">
@@ -2586,10 +2585,11 @@ function IntelligencePanel(props: PanelProps) {
           >
             <button
               type="button"
-              className={activeSection === "profile" ? "active" : ""}
-              onClick={() => setActiveSection("profile")}
+              className="momo-profile-tab-disabled"
+              disabled
+              aria-describedby="momo-team-profile-locked"
             >
-              Profile
+              Restaurant profile
             </button>
             <button
               type="button"
@@ -2609,8 +2609,17 @@ function IntelligencePanel(props: PanelProps) {
               Connected platforms
             </button>
           </nav>
-          <section hidden={activeSection !== "profile"}>
-            {profileEditor}
+          <section
+            id="momo-team-profile-locked"
+            className="momo-panel momo-team-profile-locked"
+            aria-label="Restaurant profile is restaurant-owned"
+          >
+            <p className="eyebrow">RESTAURANT-OWNED</p>
+            <h2>Restaurant profile</h2>
+            <p>
+              Momo completed onboarding. Team cannot prefill, edit, review, or
+              apply restaurant profile details here.
+            </p>
           </section>
           <section hidden={activeSection !== "owner"}>{ownerReview}</section>
           <section hidden={activeSection !== "connections"}>
@@ -2972,16 +2981,6 @@ function RestaurantTruthForm({
         ? ownerSnapshotLoad.state
         : "loading"
       : "idle";
-  const changedFields = useMemo(
-    () =>
-      truthDefinitions.filter(
-        ([key]) =>
-          (values[key] || "").trim() &&
-          (values[key] || "").trim() !== (current[key] || "").trim(),
-      ),
-    [current, values],
-  );
-
   useEffect(() => {
     if (role !== "client") return;
     let active = true;
@@ -3174,108 +3173,23 @@ function RestaurantTruthForm({
     );
   }
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (changedFields.length === 0) return;
-    void run(
-      () =>
-        saveMomoTruthRevisions({
-          restaurantId,
-          revisions: changedFields.map(([key, section]) => {
-            const existing = data.truth.find(
-              (item) => item.field_key === key && item.is_current,
-            );
-            const raw = values[key].trim();
-            const value = storedValue(key, raw);
-            return {
-              existingId: existing?.id,
-              existingStatus: existing?.status,
-              fieldKey: key,
-              section,
-              value,
-            };
-          }),
-        }),
-      "Team business truth revisions saved atomically.",
-    );
-  };
-
   return (
-    <form className="momo-panel momo-form" onSubmit={submit}>
+    <section
+      className="momo-panel momo-team-profile-locked"
+      aria-label="Restaurant profile is restaurant-owned"
+    >
       <div className="momo-panel-heading">
         <div>
-          <p className="eyebrow">TEAM PREFILL</p>
+          <p className="eyebrow">RESTAURANT-OWNED</p>
           <h2>Restaurant profile</h2>
         </div>
-        <StatusBadge status="team_review" />
-      </div>
-      <div className="momo-form-grid">
-        {truthDefinitions.map(([key, , label, type]) => (
-          <label className={type === "textarea" ? "wide" : ""} key={key}>
-            {label}
-            {type === "textarea" ? (
-              <textarea
-                value={values[key] || ""}
-                onChange={(event) =>
-                  setValues((previous) => ({
-                    ...previous,
-                    [key]: event.target.value,
-                  }))
-                }
-                rows={3}
-              />
-            ) : type === "halal_select" ? (
-              <select
-                value={values[key] || ""}
-                onChange={(event) =>
-                  setValues((previous) => ({
-                    ...previous,
-                    [key]: event.target.value,
-                  }))
-                }
-              >
-                <option value="">Select status</option>
-                <option value="yes">Yes</option>
-                <option value="no">No</option>
-              </select>
-            ) : (
-              <input
-                type={type}
-                value={values[key] || ""}
-                onChange={(event) =>
-                  setValues((previous) => ({
-                    ...previous,
-                    [key]: event.target.value,
-                  }))
-                }
-              />
-            )}
-          </label>
-        ))}
+        <StatusBadge status="restaurant_owned" />
       </div>
       <p className="momo-form-note">
-        Only populated, changed fields are saved as Team-prefilled review data.
-        “Save Team revisions” persists a prefill; {restaurantName} must still
-        confirm or correct each field before it becomes owner truth.
+        This area is read-only for Team. Restaurant profile details originate
+        and remain controlled in the Client Portal.
       </p>
-      <div className="momo-review-save-status" aria-live="polite">
-        <strong>
-          {changedFields.length > 0
-            ? `${changedFields.length} unsaved prefill change${changedFields.length === 1 ? "" : "s"}`
-            : "No unsaved prefill changes"}
-        </strong>
-        <span>
-          Save persists the Team prefill; it never confirms owner truth.
-        </span>
-      </div>
-      <button
-        className="primary-button"
-        type="submit"
-        disabled={busy || changedFields.length === 0}
-      >
-        {busy ? "Saving prefill…" : "Save Team prefill"}
-      </button>
-    </form>
+    </section>
   );
 }
 

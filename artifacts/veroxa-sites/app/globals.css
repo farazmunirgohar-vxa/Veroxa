@@ -574,9 +574,12 @@ button { color: inherit; }
 .momo-content-tabs button { flex: 0 0 auto; min-height: 42px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 14px; color: var(--muted); background: transparent; border: 1px solid transparent; border-radius: 10px; font-size: 10px; font-weight: 800; cursor: pointer; }
 .momo-content-tabs button:hover { color: var(--ink); background: rgba(255,255,255,.55); }
 .momo-content-tabs button.active { color: var(--forest); background: white; border-color: rgba(26,73,53,.12); box-shadow: 0 5px 14px rgba(24,55,39,.07); }
+.momo-content-tabs button.momo-profile-tab-disabled,.momo-content-tabs button.momo-profile-tab-disabled:hover { color: #96a099; background: transparent; border-color: transparent; box-shadow: none; cursor: not-allowed; opacity: .72; }
 .momo-content-tabs button:focus-visible { outline: 3px solid rgba(200,241,105,.58); outline-offset: 1px; }
 .momo-content-tabs b { min-width: 23px; height: 23px; display: grid; place-items: center; padding: 0 6px; color: var(--forest); background: #edf2e9; border-radius: 7px; font-size: 9px; }
 .momo-content-tabs button.active b { background: var(--lime); }
+.momo-team-profile-locked { color: #68736d; background: #f2f3ef; border-style: dashed; box-shadow: none; }
+.momo-team-profile-locked h2 { color: #68736d; }
 .momo-content-tabpanel[hidden] { display: none; }
 .momo-content-create-layout { display: grid; gap: 16px; }
 .momo-strategy-disclosure { margin-bottom: 0; }

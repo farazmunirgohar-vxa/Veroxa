@@ -84,12 +84,24 @@ test("the complete truth action is real-owner-only and transactional", () => {
   assert.doesNotMatch(migration, /current_user_is_team_for_restaurant\([\s\S]{0,400}veroxa_owner_confirm_all_truth_v2/u);
 });
 
-test("both restaurant surfaces apply complete owner truth directly", () => {
-  for (const source of [clientPortal, operatingCenter]) {
-    assert.match(source, /confirmAllMomoOwnerTruth/u);
-    assert.match(source, /Confirm all restaurant details/u);
-    assert.match(source, /not (?:sent to|a) Team/u);
-  }
+test("only the Client Portal exposes owner confirmation; Team profile is disabled", () => {
+  const teamProfileForm = operatingCenter.slice(
+    operatingCenter.indexOf("function RestaurantTruthForm"),
+    operatingCenter.indexOf("function ContactForm"),
+  );
+  assert.match(clientPortal, /confirmAllMomoOwnerTruth/u);
+  assert.match(clientPortal, /Confirm all restaurant details/u);
+  assert.match(clientPortal, /not (?:sent to|a) Team/u);
+  assert.match(operatingCenter, /role === "client" \? \(/u);
+  assert.match(operatingCenter, /momo-profile-tab-disabled/u);
+  assert.match(operatingCenter, /Restaurant profile is restaurant-owned/u);
+  assert.match(
+    operatingCenter,
+    /useState<MomoProfileSection>\(role === "team" \? "owner" : "profile"\)/u,
+  );
+  assert.doesNotMatch(teamProfileForm, /TEAM PREFILL/u);
+  assert.doesNotMatch(teamProfileForm, /Save Team prefill/u);
+  assert.doesNotMatch(teamProfileForm, /saveMomoTruthRevisions/u);
   assert.match(clientData, /veroxa_owner_truth_subject_snapshots_v1/u);
   assert.match(clientData, /veroxa_owner_confirm_all_truth_v2/u);
   assert.doesNotMatch(
