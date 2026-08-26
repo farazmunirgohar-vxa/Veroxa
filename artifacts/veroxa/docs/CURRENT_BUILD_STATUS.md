@@ -2,6 +2,36 @@
 
 # Veroxa Current Build Status
 
+<!-- MOMO_CHECKLIST_READINESS_ACTOR_RECONCILIATION_20260826_BEGIN -->
+## 2026-08-26 — production readiness-actor reconciliation
+
+- **Observed failure:** PR #220 merged as
+  `e338a74e764a5cfce5214342c36779ab016bcb3c`, but the first production
+  migration request failed at `momo_team_readiness_actor_required` while
+  renaming Momo's populated legacy readiness row.
+- **Atomic safety:** the migration API rolled the entire request back. The
+  checklist still has 11 live rows, its one decision remains active, migration
+  count remains 69, Sites remains v75, and no partial schema/data change exists.
+- **Owner safety:** `faraz.munir.gohar@icloud.com` remains enabled, active,
+  unbanned, undeleted, and bound to Momo as the verified real owner; all 18/18
+  current restaurant facts remain real-owner confirmed.
+- **Repair:** migration 70 now drops the readiness actor/identity trigger only
+  inside the migration transaction while the legacy key and evidence are
+  reconciled, then recreates and verifies the guard before commit.
+- **Regression coverage:** PR #221's first hosted database run proved the legacy
+  row had been injected after the frozen rehearsal had intentionally removed
+  its tenant, so the fixture—not migration 70—failed at the Team-actor guard.
+  Supabase Verify now recreates and validates the exact Momo Team/owner actor
+  boundary before seeding the production-shaped row, applies migration 70, and
+  removes the deterministic fixture afterward. pgTAP also requires the actor
+  guard to exist after the migration.
+- **Release state:** corrective source candidate
+  `fix/retired-checklist-readiness-actor-20260826` is rooted at merged PR #220.
+  Fresh hosted gates, alternate independent exact-head review, merge, database
+  apply/readback, and only then Sites publication remain required. Copilot
+  remains excluded while its quota is unavailable.
+<!-- MOMO_CHECKLIST_READINESS_ACTOR_RECONCILIATION_20260826_END -->
+
 <!-- MOMO_SETUP_CHECKLIST_RETIREMENT_20260825_BEGIN -->
 ## 2026-08-25 — restaurant setup checklist retirement
 

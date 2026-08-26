@@ -404,6 +404,14 @@ revoke all on function public.veroxa_momo_manual_pilot_gate_v1(uuid)
 grant execute on function public.veroxa_momo_manual_pilot_gate_v1(uuid)
   to authenticated;
 
+-- The readiness identity guard correctly rejects ordinary identity changes and
+-- requires a Team actor for status writes. This migration must rename the
+-- retired dimension and reconcile its evidence as one trusted transaction.
+-- Dropping the trigger takes an access-exclusive table lock until commit; it is
+-- recreated before this migration can complete.
+drop trigger veroxa_readiness_dimensions_actor_guard
+  on public.veroxa_readiness_dimensions;
+
 alter table public.veroxa_readiness_dimensions
   drop constraint if exists veroxa_readiness_dimensions_dimension_key_check;
 
@@ -497,6 +505,10 @@ set status = case
 from truth_summary summary
 where dimension.restaurant_id = summary.restaurant_id
   and dimension.dimension_key = 'business_truth';
+
+create trigger veroxa_readiness_dimensions_actor_guard
+before insert or update on public.veroxa_readiness_dimensions
+for each row execute function veroxa_private.bind_readiness_actor_v1();
 
 create or replace function public.veroxa_reconcile_momo_readiness_v1(
   p_restaurant_id uuid
@@ -677,6 +689,17 @@ grant execute on function public.veroxa_reconcile_momo_readiness_v1(uuid)
 
 do $$
 begin
+  if not exists (
+    select 1
+    from pg_catalog.pg_trigger trigger_record
+    where trigger_record.tgrelid =
+      'public.veroxa_readiness_dimensions'::regclass
+      and trigger_record.tgname = 'veroxa_readiness_dimensions_actor_guard'
+      and not trigger_record.tgisinternal
+  ) then
+    raise exception using errcode = '23514',
+      message = 'readiness_actor_guard_not_restored';
+  end if;
   if to_regclass('public.veroxa_onboarding_steps') is null
      or exists (select 1 from public.veroxa_onboarding_steps) then
     raise exception using errcode = '23514',

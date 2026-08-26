@@ -55,7 +55,16 @@ import {
   assertRetiredRestaurantSetupChecklistCandidate,
   isRetiredRestaurantSetupChecklistCandidate,
 } from "./retired-restaurant-setup-checklist-candidate";
-if (isRetiredRestaurantSetupChecklistCandidate()) {
+import {
+  assertRetiredChecklistReadinessActorReconciliation,
+  isRetiredChecklistReadinessActorReconciliation,
+} from "./retired-checklist-readiness-actor-reconciliation";
+if (isRetiredChecklistReadinessActorReconciliation()) {
+  assertRetiredChecklistReadinessActorReconciliation();
+  console.log(
+    "PASS: The PR #220-rooted readiness-actor repair preserves exact migration/test mirrors and canonical GitHub source without claiming production apply.",
+  );
+} else if (isRetiredRestaurantSetupChecklistCandidate()) {
   assertRetiredRestaurantSetupChecklistCandidate();
   console.log(
     "PASS: Restaurant setup-checklist retirement preserves GitHub as canonical source and binds exact Restaurant, Team, Veroxa OS, migration, and test mirrors.",

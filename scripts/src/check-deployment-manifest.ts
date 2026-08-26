@@ -58,6 +58,10 @@ import {
   assertRetiredRestaurantSetupChecklistCandidate,
   isRetiredRestaurantSetupChecklistCandidate,
 } from "./retired-restaurant-setup-checklist-candidate";
+import {
+  assertRetiredChecklistReadinessActorReconciliation,
+  isRetiredChecklistReadinessActorReconciliation,
+} from "./retired-checklist-readiness-actor-reconciliation";
 
 const failures: string[] = [];
 const must = (condition: boolean, message: string): void => {
@@ -69,6 +73,22 @@ must(
   !/^(<<<<<<<|=======|>>>>>>>)/mu.test(raw),
   "Manifest contains merge markers.",
 );
+
+if (isRetiredChecklistReadinessActorReconciliation()) {
+  try {
+    assertRetiredChecklistReadinessActorReconciliation();
+  } catch (error) {
+    failures.push(error instanceof Error ? error.message : String(error));
+  }
+  if (failures.length > 0) {
+    for (const failure of failures) console.error("FAIL:", failure);
+    process.exit(1);
+  }
+  console.log(
+    "PASS: Readiness-actor reconciliation is exactly rooted at merged PR #220 and makes no premature production claim.",
+  );
+  process.exit(0);
+}
 
 if (isRetiredRestaurantSetupChecklistCandidate()) {
   try {

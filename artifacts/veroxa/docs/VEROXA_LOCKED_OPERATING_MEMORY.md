@@ -1,5 +1,36 @@
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+<!-- MOMO_CHECKLIST_READINESS_ACTOR_RECONCILIATION_20260826_BEGIN -->
+## 2026-08-26 — production rollout must exercise the readiness actor guard
+
+- PR #220 merged as `e338a74e764a5cfce5214342c36779ab016bcb3c`,
+  but its first production database attempt failed at the existing readiness
+  actor guard and rolled back atomically. Never claim that checklist retirement
+  or Sites publication is live from that attempt.
+- Production remained unchanged: 11 checklist rows, one attached decision,
+  migration count 69, Sites v75, and no archive or replacement readiness key.
+  Momo's verified owner login remains active/unlocked and all 18 current facts
+  remain real-owner confirmed.
+- The migration may drop `veroxa_readiness_dimensions_actor_guard` only inside
+  the same transaction that renames the retired readiness identity and
+  reconciles evidence. The identical guard must be recreated and catalog-verified
+  before commit; any failure must roll back the whole migration.
+- Clean-chain CI must seed a production-shaped
+  `business_truth_and_onboarding` row under the verified fixture Team identity
+  before migration 70. Empty-schema success is insufficient release evidence.
+- PR #221's first hosted Supabase run failed before migration 70 because the
+  added row followed the frozen rehearsal's intentional tenant cleanup. The
+  durable rehearsal must recreate and validate the exact fixture Team/owner
+  boundary before inserting that row, then remove only the deterministic
+  fixture after migration 70. Never weaken the actor trigger to make a fixture
+  pass.
+- Database apply/readback remains before Sites publication. Connected platforms
+  remain publishing-only and never gate media intake or private preparation.
+- Copilot remains excluded until Faraz says its quota is refurbished. Every
+  corrective head requires a fresh alternate independent review and all four
+  hosted workflows.
+<!-- MOMO_CHECKLIST_READINESS_ACTOR_RECONCILIATION_20260826_END -->
+
 <!-- MOMO_REAL_OWNER_AUTHORITY_CORRECTION_20260825_BEGIN -->
 ## 2026-08-25 — Momo owner login is a verified real-owner account
 

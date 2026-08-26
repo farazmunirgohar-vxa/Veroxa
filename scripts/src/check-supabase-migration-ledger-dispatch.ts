@@ -65,7 +65,16 @@ import {
   assertRetiredRestaurantSetupChecklistCandidate,
   isRetiredRestaurantSetupChecklistCandidate,
 } from "./retired-restaurant-setup-checklist-candidate";
-if (isRetiredRestaurantSetupChecklistCandidate()) {
+import {
+  assertRetiredChecklistReadinessActorReconciliation,
+  isRetiredChecklistReadinessActorReconciliation,
+} from "./retired-checklist-readiness-actor-reconciliation";
+if (isRetiredChecklistReadinessActorReconciliation()) {
+  assertRetiredChecklistReadinessActorReconciliation();
+  console.log(
+    "PASS: Readiness-actor reconciliation preserves exact mirrored migration 70, exercises a production-shaped row, and makes no premature database-apply claim.",
+  );
+} else if (isRetiredRestaurantSetupChecklistCandidate()) {
   assertRetiredRestaurantSetupChecklistCandidate();
   console.log(
     "PASS: Restaurant setup-checklist retirement carries exact mirrored migration 70 and pgTAP coverage without claiming production apply.",

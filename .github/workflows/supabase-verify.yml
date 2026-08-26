@@ -181,6 +181,126 @@ jobs:
 
           script += r'''
 
+          # The frozen rehearsal deliberately removes its deterministic tenant
+          # before returning. Recreate that exact Momo actor boundary, then add
+          # the production-shaped legacy readiness row. This exercises the
+          # actor/identity trigger that exists on live Momo data before the
+          # checklist-retirement migration reconciles that row.
+          docker exec -i "$database_container" \
+            psql --username postgres --dbname postgres <<'SQL'
+          begin;
+          insert into public.veroxa_restaurants (
+            id, name, city, state, timezone, status
+          ) values (
+            '6386d7e3-7966-4498-a13e-8736590bd505',
+            'Momo''s House San Antonio',
+            'San Antonio',
+            'TX',
+            'America/Chicago',
+            'active'
+          );
+          insert into veroxa_private.operational_restaurant_scope (
+            scope_key, restaurant_id, enabled
+          ) values (
+            'momo_house_san_antonio',
+            '6386d7e3-7966-4498-a13e-8736590bd505',
+            true
+          );
+          insert into veroxa_private.auth_identity_allowlist (
+            email, role, display_name, restaurant_id, enabled
+          ) values
+            (
+              'faraz.munir.gohar@gmail.com',
+              'team',
+              'Preview Momo Team Authorizer',
+              '6386d7e3-7966-4498-a13e-8736590bd505',
+              true
+            ),
+            (
+              'faraz.munir.gohar@icloud.com',
+              'client',
+              'Preview Momo Client',
+              '6386d7e3-7966-4498-a13e-8736590bd505',
+              true
+            );
+          insert into auth.users (
+            id, instance_id, aud, role, email, email_confirmed_at,
+            raw_app_meta_data, raw_user_meta_data, created_at, updated_at
+          ) values
+            (
+              '10000000-0000-4000-8000-000000000160',
+              '00000000-0000-0000-0000-000000000000',
+              'authenticated',
+              'authenticated',
+              'faraz.munir.gohar@gmail.com',
+              now(),
+              '{"provider":"email","providers":["email"]}'::jsonb,
+              '{}'::jsonb,
+              now(),
+              now()
+            ),
+            (
+              '10000000-0000-4000-8000-000000000161',
+              '00000000-0000-0000-0000-000000000000',
+              'authenticated',
+              'authenticated',
+              'faraz.munir.gohar@icloud.com',
+              now(),
+              '{"provider":"email","providers":["email"]}'::jsonb,
+              '{}'::jsonb,
+              now(),
+              now()
+            );
+          insert into public.veroxa_momo_evidence_authorities (
+            restaurant_id,
+            user_id,
+            evidence_class,
+            active,
+            assigned_by,
+            notes
+          ) values (
+            '6386d7e3-7966-4498-a13e-8736590bd505',
+            '10000000-0000-4000-8000-000000000161',
+            'development_proxy',
+            true,
+            '10000000-0000-4000-8000-000000000160',
+            'Production-shaped legacy owner classification fixture.'
+          );
+          select set_config(
+            'request.jwt.claims',
+            '{"sub":"10000000-0000-4000-8000-000000000160","role":"authenticated"}',
+            true
+          );
+          select set_config(
+            'request.jwt.claim.sub',
+            '10000000-0000-4000-8000-000000000160',
+            true
+          );
+          select set_config('request.jwt.claim.role', 'authenticated', true);
+          do $fixture_actor$
+          begin
+            if not public.veroxa_current_user_is_team_for_restaurant(
+              '6386d7e3-7966-4498-a13e-8736590bd505'
+            ) then
+              raise exception 'ci_production_shaped_readiness_team_actor_missing';
+            end if;
+          end
+          $fixture_actor$;
+          insert into public.veroxa_readiness_dimensions (
+            restaurant_id, dimension_key, label
+          ) values (
+            '6386d7e3-7966-4498-a13e-8736590bd505',
+            'business_truth_and_onboarding',
+            'Business truth and onboarding'
+          ) on conflict (restaurant_id, dimension_key) do nothing;
+          commit;
+          SQL
+          test "$(
+            docker exec -i "$database_container" \
+              psql --tuples-only --no-align --username postgres --dbname postgres \
+              --command "select count(*) from public.veroxa_readiness_dimensions where dimension_key = 'business_truth_and_onboarding'"
+          )" -eq 1
+
           test -f "$forward_hold_dir/$legacy_lock_migration"
           test -f "$forward_hold_dir/$media_followup_migration"
           test -f "$forward_hold_dir/$owner_correction_migration"
@@ -191,12 +311,53 @@ jobs:
           mv "$forward_hold_dir/$checklist_retirement_migration" supabase/migrations/
           rmdir "$forward_hold_dir"
 
-          # Migration 66 is the additive security lock; migration 67 removes the
-          # restaurant-facing technical media profile; migration 68 corrects the
-          # evidence-backed Momo owner authority; migration 69 retires the obsolete
+          # Migration 67 is the additive security lock; migration 68 removes the
+          # restaurant-facing technical media profile; migration 69 corrects the
+          # evidence-backed Momo owner authority; migration 70 retires the obsolete
           # restaurant setup checklist while preserving its private audit history.
           # They apply only after every frozen v4 assertion and perform no external action.
           supabase migration up --local --debug
+          docker exec -i "$database_container" \
+            psql --username postgres --dbname postgres <<'SQL'
+          do $assert_production_shaped_reconciliation$
+          begin
+            if (
+              select count(*)
+              from public.veroxa_readiness_dimensions
+              where restaurant_id =
+                '6386d7e3-7966-4498-a13e-8736590bd505'
+                and dimension_key = 'business_truth'
+            ) <> 1
+               or exists (
+                 select 1
+                 from public.veroxa_readiness_dimensions
+                 where dimension_key = 'business_truth_and_onboarding'
+               )
+               or not exists (
+                 select 1
+                 from pg_catalog.pg_trigger trigger_record
+                 where trigger_record.tgrelid =
+                   'public.veroxa_readiness_dimensions'::regclass
+                   and trigger_record.tgname =
+                     'veroxa_readiness_dimensions_actor_guard'
+                   and not trigger_record.tgisinternal
+               )
+               or not exists (
+                 select 1
+                 from public.veroxa_momo_evidence_authorities authority
+                 where authority.restaurant_id =
+                   '6386d7e3-7966-4498-a13e-8736590bd505'
+                   and authority.user_id =
+                     '10000000-0000-4000-8000-000000000161'
+                   and authority.evidence_class = 'real_owner'
+                   and authority.active
+                   and authority.retired_at is null
+               ) then
+              raise exception 'ci_production_shaped_readiness_reconciliation_failed';
+            end if;
+          end
+          $assert_production_shaped_reconciliation$;
+          SQL
           expected_versions_with_followup="$(
             printf '%s\n%s\n%s\n%s\n%s\n' \
               "$expected_versions" "$legacy_lock_version" "$media_followup_version" \
@@ -219,6 +380,45 @@ jobs:
             = "$legacy_lock_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | wc -l)" \
             -eq "$((candidate_migration_count + 4))"
+
+          # Leave the database clean for the rollback-only pgTAP fixtures. The
+          # production-shaped row contained no retired checklist records, so
+          # the private retirement archives remain empty and immutable here.
+          docker exec -i "$database_container" \
+            psql --username postgres --dbname postgres <<'SQL'
+          truncate table public.veroxa_restaurants cascade;
+          delete from auth.users
+          where id in (
+            '10000000-0000-4000-8000-000000000160'::uuid,
+            '10000000-0000-4000-8000-000000000161'::uuid
+          );
+          do $assert_clean_followup_fixture$
+          begin
+            if exists (select 1 from public.veroxa_restaurants)
+               or exists (select 1 from public.veroxa_user_profiles)
+               or exists (select 1 from public.veroxa_restaurant_members)
+               or exists (
+                 select 1
+                 from veroxa_private.operational_restaurant_scope
+               )
+               or exists (
+                 select 1
+                 from veroxa_private.auth_identity_allowlist
+               )
+               or exists (select 1 from public.veroxa_readiness_dimensions)
+               or exists (
+                 select 1
+                 from auth.users auth_user
+                 where auth_user.id in (
+                   '10000000-0000-4000-8000-000000000160'::uuid,
+                   '10000000-0000-4000-8000-000000000161'::uuid
+                 )
+               ) then
+              raise exception 'ci_production_shaped_readiness_fixture_cleanup_failed';
+            end if;
+          end
+          $assert_clean_followup_fixture$;
+          SQL
           git diff --exit-code -- supabase/migrations
           '''
           script_path.write_text(script)

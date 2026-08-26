@@ -55,7 +55,16 @@ import {
   assertRetiredRestaurantSetupChecklistCandidate,
   isRetiredRestaurantSetupChecklistCandidate,
 } from "./retired-restaurant-setup-checklist-candidate";
-if (isRetiredRestaurantSetupChecklistCandidate()) {
+import {
+  assertRetiredChecklistReadinessActorReconciliation,
+  isRetiredChecklistReadinessActorReconciliation,
+} from "./retired-checklist-readiness-actor-reconciliation";
+if (isRetiredChecklistReadinessActorReconciliation()) {
+  assertRetiredChecklistReadinessActorReconciliation();
+  console.log(
+    "PASS: Readiness-actor reconciliation changes no Sites application or Edge source and makes no Sites deployment claim.",
+  );
+} else if (isRetiredRestaurantSetupChecklistCandidate()) {
   assertRetiredRestaurantSetupChecklistCandidate();
   console.log(
     "PASS: Restaurant setup-checklist retirement binds the changed Sites source, changes no Edge source, and makes no premature Sites publication claim.",

@@ -54,7 +54,16 @@ import {
   assertRetiredRestaurantSetupChecklistCandidate,
   isRetiredRestaurantSetupChecklistCandidate,
 } from "./retired-restaurant-setup-checklist-candidate";
-if (isRetiredRestaurantSetupChecklistCandidate()) {
+import {
+  assertRetiredChecklistReadinessActorReconciliation,
+  isRetiredChecklistReadinessActorReconciliation,
+} from "./retired-checklist-readiness-actor-reconciliation";
+if (isRetiredChecklistReadinessActorReconciliation()) {
+  assertRetiredChecklistReadinessActorReconciliation();
+  console.log(
+    "PASS: The PR #220 readiness-actor repair preserves immutable RR history and keeps production apply behind a fresh exact-head release gate.",
+  );
+} else if (isRetiredRestaurantSetupChecklistCandidate()) {
   assertRetiredRestaurantSetupChecklistCandidate();
   console.log(
     "PASS: Restaurant setup-checklist retirement preserves immutable RR history and keeps database/Sites production actions behind the release gate.",
