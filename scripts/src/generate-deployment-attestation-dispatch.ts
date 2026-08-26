@@ -11,8 +11,11 @@ import { isRestaurantMediaRequirementsRemovalReconciliation } from "./restaurant
 import { isClientUploadAuthorityRepairCandidate } from "./client-upload-authority-repair-candidate";
 import { isMomoRealOwnerAuthorityCandidate } from "./momo-real-owner-authority-candidate";
 import { isRetiredRestaurantSetupChecklistCandidate } from "./retired-restaurant-setup-checklist-candidate";
+import { isRetiredChecklistReadinessActorReconciliation } from "./retired-checklist-readiness-actor-reconciliation";
 
-if (isRetiredRestaurantSetupChecklistCandidate()) {
+if (isRetiredChecklistReadinessActorReconciliation()) {
+  await import("./generate-retired-checklist-readiness-actor-attestation");
+} else if (isRetiredRestaurantSetupChecklistCandidate()) {
   await import("./generate-retired-restaurant-setup-checklist-attestation");
 } else if (isMomoRealOwnerAuthorityCandidate()) {
   await import("./generate-momo-real-owner-authority-attestation");

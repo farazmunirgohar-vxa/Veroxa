@@ -181,6 +181,33 @@ jobs:
 
           script += r'''
 
+          # The preview fixture arrives after the historical readiness seed, so
+          # explicitly add the production-shaped legacy readiness row. This
+          # exercises the actor/identity trigger that exists on live Momo data
+          # before the checklist-retirement migration reconciles that row.
+          docker exec -i "$database_container" \
+            psql --username postgres --dbname postgres <<'SQL'
+          begin;
+          select set_config(
+            'request.jwt.claims',
+            '{"sub":"10000000-0000-4000-8000-000000000160","role":"authenticated"}',
+            true
+          );
+          insert into public.veroxa_readiness_dimensions (
+            restaurant_id, dimension_key, label
+          ) values (
+            '6386d7e3-7966-4498-a13e-8736590bd505',
+            'business_truth_and_onboarding',
+            'Business truth and onboarding'
+          ) on conflict (restaurant_id, dimension_key) do nothing;
+          commit;
+          SQL
+          test "$(
+            docker exec -i "$database_container" \
+              psql --tuples-only --no-align --username postgres --dbname postgres \
+              --command "select count(*) from public.veroxa_readiness_dimensions where dimension_key = 'business_truth_and_onboarding'"
+          )" -eq 1
+
           test -f "$forward_hold_dir/$legacy_lock_migration"
           test -f "$forward_hold_dir/$media_followup_migration"
           test -f "$forward_hold_dir/$owner_correction_migration"

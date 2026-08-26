@@ -1,5 +1,27 @@
 # Current Milestone — Outcome-Only Team Ready Review
 
+<!-- MOMO_CHECKLIST_READINESS_ACTOR_RECONCILIATION_20260826_BEGIN -->
+## Current release repair
+
+PR #220 is merged, but the checklist retirement is not live. Production's
+populated readiness row exercised the existing readiness actor guard, so the
+database migration failed and rolled back atomically. Production remains on
+Sites v75 and 69 migrations with the checklist unchanged; Momo's verified owner
+account and all 18 owner-confirmed details remain intact.
+
+The corrective candidate keeps the security guard fully enforced. It removes
+the trigger only within migration 70's transaction while the retired readiness
+identity is renamed and evidence is reconciled, recreates the same guard before
+commit, and fails if restoration is not proven. Hosted Supabase verification
+now creates the missing production-shaped legacy row so this exact condition is
+rehearsed before another production attempt.
+
+The order remains database first, verified readback second, Sites publication
+third. Connected platforms remain a publishing-only requirement and cannot
+block media upload or private Veroxa preparation. Copilot remains excluded;
+fresh independent exact-head review is required.
+<!-- MOMO_CHECKLIST_READINESS_ACTOR_RECONCILIATION_20260826_END -->
+
 <!-- MOMO_SETUP_CHECKLIST_RETIREMENT_20260825_BEGIN -->
 ## Current restaurant workflow simplification
 

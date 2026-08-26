@@ -44,6 +44,16 @@ begin
   ) then
     raise exception 'Private checklist confirmation archive hash verification failed';
   end if;
+  if not exists (
+    select 1
+    from pg_catalog.pg_trigger trigger_record
+    where trigger_record.tgrelid =
+      'public.veroxa_readiness_dimensions'::regclass
+      and trigger_record.tgname = 'veroxa_readiness_dimensions_actor_guard'
+      and not trigger_record.tgisinternal
+  ) then
+    raise exception 'Readiness actor guard was not restored after migration reconciliation';
+  end if;
   if to_regclass('public.veroxa_onboarding_steps') is null
      or exists (select 1 from public.veroxa_onboarding_steps)
      or has_table_privilege('anon', 'public.veroxa_onboarding_steps', 'select')
@@ -84,7 +94,7 @@ begin
   end if;
 end;
 $$;
-$catalog$, 'Checklist rows are privately archived while the active grants, writer, and readiness dependency are retired');
+$catalog$, 'Checklist rows are privately archived while readiness and active authority guards remain enforced');
 
 select lives_ok($snapshot$
 do $$
