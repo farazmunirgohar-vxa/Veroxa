@@ -193,6 +193,9 @@ export function assertRetiredChecklistReadinessActorReconciliation(): void {
     "production-shaped legacy readiness row",
     "10000000-0000-4000-8000-000000000160",
     "business_truth_and_onboarding",
+    "ci_production_shaped_readiness_team_actor_missing",
+    "ci_production_shaped_readiness_reconciliation_failed",
+    "ci_production_shaped_readiness_fixture_cleanup_failed",
     "supabase migration up --local --debug",
   ], "Supabase production-shaped rehearsal");
 

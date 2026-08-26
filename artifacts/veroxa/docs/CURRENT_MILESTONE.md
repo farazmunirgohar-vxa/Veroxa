@@ -12,9 +12,11 @@ account and all 18 owner-confirmed details remain intact.
 The corrective candidate keeps the security guard fully enforced. It removes
 the trigger only within migration 70's transaction while the retired readiness
 identity is renamed and evidence is reconciled, recreates the same guard before
-commit, and fails if restoration is not proven. Hosted Supabase verification
-now creates the missing production-shaped legacy row so this exact condition is
-rehearsed before another production attempt.
+commit, and fails if restoration is not proven. PR #221's first hosted database
+run showed that its added row was positioned after the frozen rehearsal's
+intentional tenant cleanup. The workflow now recreates and validates the exact
+Momo Team/owner actor boundary, seeds the missing production-shaped legacy row,
+applies migration 70, and cleans the deterministic fixture afterward.
 
 The order remains database first, verified readback second, Sites publication
 third. Connected platforms remain a publishing-only requirement and cannot

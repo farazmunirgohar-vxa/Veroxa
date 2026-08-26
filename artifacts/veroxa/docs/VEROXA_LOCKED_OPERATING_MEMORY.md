@@ -18,6 +18,12 @@
 - Clean-chain CI must seed a production-shaped
   `business_truth_and_onboarding` row under the verified fixture Team identity
   before migration 70. Empty-schema success is insufficient release evidence.
+- PR #221's first hosted Supabase run failed before migration 70 because the
+  added row followed the frozen rehearsal's intentional tenant cleanup. The
+  durable rehearsal must recreate and validate the exact fixture Team/owner
+  boundary before inserting that row, then remove only the deterministic
+  fixture after migration 70. Never weaken the actor trigger to make a fixture
+  pass.
 - Database apply/readback remains before Sites publication. Connected platforms
   remain publishing-only and never gate media intake or private preparation.
 - Copilot remains excluded until Faraz says its quota is refurbished. Every

@@ -18,9 +18,13 @@
 - **Repair:** migration 70 now drops the readiness actor/identity trigger only
   inside the migration transaction while the legacy key and evidence are
   reconciled, then recreates and verifies the guard before commit.
-- **Regression coverage:** Supabase Verify now seeds the exact production-shaped
-  legacy readiness row before migration 70. pgTAP also requires the actor guard
-  to exist after the migration.
+- **Regression coverage:** PR #221's first hosted database run proved the legacy
+  row had been injected after the frozen rehearsal had intentionally removed
+  its tenant, so the fixture—not migration 70—failed at the Team-actor guard.
+  Supabase Verify now recreates and validates the exact Momo Team/owner actor
+  boundary before seeding the production-shaped row, applies migration 70, and
+  removes the deterministic fixture afterward. pgTAP also requires the actor
+  guard to exist after the migration.
 - **Release state:** corrective source candidate
   `fix/retired-checklist-readiness-actor-20260826` is rooted at merged PR #220.
   Fresh hosted gates, alternate independent exact-head review, merge, database
