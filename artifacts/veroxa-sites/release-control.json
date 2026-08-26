@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "releaseId": "release-controller-v1-20260826",
+  "contractPath": "artifacts/veroxa/docs/release/CURRENT_RELEASE.json",
+  "mutableStateAuthority": "https://github.com/farazmunirgohar-vxa/Veroxa/issues/222",
+  "runtimeAuthority": false,
+  "externalActionsAuthorized": false
+}

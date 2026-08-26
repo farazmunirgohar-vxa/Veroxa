@@ -1,0 +1,181 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://veroxasystems.com/schemas/release-contract-v1.json",
+  "title": "Veroxa Release Contract v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "recordKind",
+    "releaseId",
+    "createdAt",
+    "mutableStateAuthority",
+    "outcome",
+    "requiredGates",
+    "acceptanceCriteria",
+    "connectedSystems",
+    "review",
+    "authorityContract",
+    "externalActionLocks",
+    "evidencePolicy"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "recordKind": { "const": "veroxa_release_contract" },
+    "releaseId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{2,80}$"
+    },
+    "createdAt": { "type": "string", "format": "date-time" },
+    "mutableStateAuthority": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "repository", "issueNumber", "url"],
+      "properties": {
+        "kind": { "const": "github_issue" },
+        "repository": { "type": "string", "minLength": 3 },
+        "issueNumber": { "type": "integer", "minimum": 1 },
+        "url": { "type": "string", "format": "uri" }
+      }
+    },
+    "outcome": { "type": "string", "minLength": 20 },
+    "requiredGates": {
+      "type": "array",
+      "prefixItems": [
+        { "const": "planned" },
+        { "const": "built" },
+        { "const": "reviewed" },
+        { "const": "merged" },
+        { "const": "database_applied" },
+        { "const": "site_deployed" },
+        { "const": "live_verified" },
+        { "const": "closed" }
+      ],
+      "items": false,
+      "minItems": 8,
+      "maxItems": 8
+    },
+    "acceptanceCriteria": {
+      "type": "array",
+      "minItems": 3,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 10 }
+    },
+    "connectedSystems": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["github", "supabase", "sites"],
+      "properties": {
+        "github": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["repository", "branch"],
+          "properties": {
+            "repository": { "type": "string", "minLength": 3 },
+            "branch": { "const": "main" }
+          }
+        },
+        "supabase": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["projectId", "plan"],
+          "properties": {
+            "projectId": { "type": "string", "minLength": 10 },
+            "plan": { "const": "pro" }
+          }
+        },
+        "sites": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["projectId", "liveUrl"],
+          "properties": {
+            "projectId": { "type": "string", "minLength": 10 },
+            "liveUrl": { "type": "string", "format": "uri" }
+          }
+        }
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "required",
+        "route",
+        "copilotQuotaAvailable",
+        "exactHeadRequired",
+        "materialFixRequiresFreshReview"
+      ],
+      "properties": {
+        "required": { "const": true },
+        "route": { "enum": ["independent_agent", "copilot"] },
+        "copilotQuotaAvailable": { "type": "boolean" },
+        "exactHeadRequired": { "const": true },
+        "materialFixRequiresFreshReview": { "const": true }
+      }
+    },
+    "authorityContract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "momoOwnerAccount",
+        "momoOwnerEvidenceClass",
+        "clientCanConfirmRestaurantTruth",
+        "teamCanConfirmRestaurantTruth",
+        "adminUiAuthorized",
+        "mediaUploadDependsOnConnectedPlatforms"
+      ],
+      "properties": {
+        "momoOwnerAccount": { "type": "string", "format": "email" },
+        "momoOwnerEvidenceClass": { "const": "real_owner" },
+        "clientCanConfirmRestaurantTruth": { "const": true },
+        "teamCanConfirmRestaurantTruth": { "const": false },
+        "adminUiAuthorized": { "const": false },
+        "mediaUploadDependsOnConnectedPlatforms": { "const": false }
+      }
+    },
+    "externalActionLocks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "providerConnections",
+        "providerWrites",
+        "externalScheduling",
+        "posting",
+        "publishing",
+        "messaging",
+        "reviewReplies",
+        "websiteWrites",
+        "advertising"
+      ],
+      "properties": {
+        "providerConnections": { "const": false },
+        "providerWrites": { "const": false },
+        "externalScheduling": { "const": false },
+        "posting": { "const": false },
+        "publishing": { "const": false },
+        "messaging": { "const": false },
+        "reviewReplies": { "const": false },
+        "websiteWrites": { "const": false },
+        "advertising": { "const": false }
+      }
+    },
+    "evidencePolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "connectedReadbackOutranksRepositorySnapshots",
+        "sourceIntentIsNotProductionEvidence",
+        "failedAttemptsRemainInLedger",
+        "unchangedPlatformsRequireReadback",
+        "secretsAndPrivatePayloadsForbidden"
+      ],
+      "properties": {
+        "connectedReadbackOutranksRepositorySnapshots": { "const": true },
+        "sourceIntentIsNotProductionEvidence": { "const": true },
+        "failedAttemptsRemainInLedger": { "const": true },
+        "unchangedPlatformsRequireReadback": { "const": true },
+        "secretsAndPrivatePayloadsForbidden": { "const": true }
+      }
+    }
+  }
+}

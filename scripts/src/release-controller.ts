@@ -1,0 +1,384 @@
+export const releaseStages = [
+  "planned",
+  "built",
+  "reviewed",
+  "merged",
+  "database_applied",
+  "site_deployed",
+  "live_verified",
+  "closed",
+] as const;
+
+export const releaseStatuses = [
+  "WORKING",
+  "BLOCKED",
+  "LIVE_VERIFIED",
+  "CLOSED",
+] as const;
+
+export type ReleaseStage = (typeof releaseStages)[number];
+export type ReleaseStatus = (typeof releaseStatuses)[number];
+
+export interface ReleaseContract {
+  schemaVersion: 1;
+  recordKind: "veroxa_release_contract";
+  releaseId: string;
+  createdAt: string;
+  mutableStateAuthority: {
+    kind: "github_issue";
+    repository: string;
+    issueNumber: number;
+    url: string;
+  };
+  outcome: string;
+  requiredGates: ReleaseStage[];
+  acceptanceCriteria: string[];
+  connectedSystems: {
+    github: { repository: string; branch: string };
+    supabase: { projectId: string; plan: string };
+    sites: { projectId: string; liveUrl: string };
+  };
+  review: {
+    required: boolean;
+    route: string;
+    copilotQuotaAvailable: boolean;
+    exactHeadRequired: boolean;
+    materialFixRequiresFreshReview: boolean;
+  };
+  authorityContract: {
+    momoOwnerAccount: string;
+    momoOwnerEvidenceClass: string;
+    clientCanConfirmRestaurantTruth: boolean;
+    teamCanConfirmRestaurantTruth: boolean;
+    adminUiAuthorized: boolean;
+    mediaUploadDependsOnConnectedPlatforms: boolean;
+  };
+  externalActionLocks: Record<string, boolean>;
+  evidencePolicy: Record<string, boolean>;
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const objectAt = (
+  value: unknown,
+  path: string,
+  failures: string[],
+): Record<string, unknown> => {
+  if (!isObject(value)) {
+    failures.push(`${path} must be an object.`);
+    return {};
+  }
+  return value;
+};
+
+const stringAt = (
+  value: unknown,
+  path: string,
+  failures: string[],
+  minLength = 1,
+): string => {
+  if (typeof value !== "string" || value.trim().length < minLength) {
+    failures.push(`${path} must be a string of at least ${minLength} characters.`);
+    return "";
+  }
+  return value;
+};
+
+const booleanAt = (
+  value: unknown,
+  path: string,
+  failures: string[],
+): boolean => {
+  if (typeof value !== "boolean") {
+    failures.push(`${path} must be a boolean.`);
+    return false;
+  }
+  return value;
+};
+
+const expectExactKeys = (
+  object: Record<string, unknown>,
+  expected: readonly string[],
+  path: string,
+  failures: string[],
+): void => {
+  const expectedSet = new Set(expected);
+  for (const key of Object.keys(object)) {
+    if (!expectedSet.has(key)) failures.push(`${path}.${key} is not supported.`);
+  }
+  for (const key of expected) {
+    if (!(key in object)) failures.push(`${path}.${key} is required.`);
+  }
+};
+
+export const isReleaseStage = (value: unknown): value is ReleaseStage =>
+  typeof value === "string" &&
+  (releaseStages as readonly string[]).includes(value);
+
+export const isReleaseStatus = (value: unknown): value is ReleaseStatus =>
+  typeof value === "string" &&
+  (releaseStatuses as readonly string[]).includes(value);
+
+export function parseReleaseContract(value: unknown): ReleaseContract {
+  const failures: string[] = [];
+  const root = objectAt(value, "release", failures);
+  const topLevelKeys = [
+    "schemaVersion",
+    "recordKind",
+    "releaseId",
+    "createdAt",
+    "mutableStateAuthority",
+    "outcome",
+    "requiredGates",
+    "acceptanceCriteria",
+    "connectedSystems",
+    "review",
+    "authorityContract",
+    "externalActionLocks",
+    "evidencePolicy",
+  ] as const;
+  expectExactKeys(root, topLevelKeys, "release", failures);
+
+  if (root.schemaVersion !== 1) failures.push("release.schemaVersion must be 1.");
+  if (root.recordKind !== "veroxa_release_contract") {
+    failures.push("release.recordKind must be veroxa_release_contract.");
+  }
+
+  const releaseId = stringAt(root.releaseId, "release.releaseId", failures, 3);
+  if (!/^[a-z0-9][a-z0-9-]{2,80}$/.test(releaseId)) {
+    failures.push("release.releaseId must be a lowercase kebab-case identifier.");
+  }
+  const createdAt = stringAt(root.createdAt, "release.createdAt", failures);
+  if (Number.isNaN(Date.parse(createdAt))) {
+    failures.push("release.createdAt must be an ISO-8601 timestamp.");
+  }
+  stringAt(root.outcome, "release.outcome", failures, 20);
+
+  const authority = objectAt(
+    root.mutableStateAuthority,
+    "release.mutableStateAuthority",
+    failures,
+  );
+  expectExactKeys(
+    authority,
+    ["kind", "repository", "issueNumber", "url"],
+    "release.mutableStateAuthority",
+    failures,
+  );
+  if (authority.kind !== "github_issue") {
+    failures.push("release.mutableStateAuthority.kind must be github_issue.");
+  }
+  const repository = stringAt(
+    authority.repository,
+    "release.mutableStateAuthority.repository",
+    failures,
+    3,
+  );
+  if (repository !== "farazmunirgohar-vxa/Veroxa") {
+    failures.push("release ledger must remain in the canonical Veroxa repository.");
+  }
+  if (
+    typeof authority.issueNumber !== "number" ||
+    !Number.isInteger(authority.issueNumber) ||
+    authority.issueNumber < 1
+  ) {
+    failures.push("release.mutableStateAuthority.issueNumber must be positive.");
+  }
+  const issueUrl = stringAt(
+    authority.url,
+    "release.mutableStateAuthority.url",
+    failures,
+  );
+  const expectedIssueUrl = `https://github.com/${repository}/issues/${String(authority.issueNumber)}`;
+  if (issueUrl !== expectedIssueUrl) {
+    failures.push("release.mutableStateAuthority.url must match its repository and issue number.");
+  }
+
+  if (!Array.isArray(root.requiredGates)) {
+    failures.push("release.requiredGates must be an array.");
+  } else if (
+    root.requiredGates.length !== releaseStages.length ||
+    root.requiredGates.some((gate, index) => gate !== releaseStages[index])
+  ) {
+    failures.push("release.requiredGates must contain the complete ordered v1 gate sequence.");
+  }
+
+  if (
+    !Array.isArray(root.acceptanceCriteria) ||
+    root.acceptanceCriteria.length < 3 ||
+    root.acceptanceCriteria.some(
+      (criterion) => typeof criterion !== "string" || criterion.trim().length < 10,
+    )
+  ) {
+    failures.push("release.acceptanceCriteria must contain at least three measurable strings.");
+  } else if (new Set(root.acceptanceCriteria).size !== root.acceptanceCriteria.length) {
+    failures.push("release.acceptanceCriteria must not contain duplicates.");
+  }
+
+  const systems = objectAt(root.connectedSystems, "release.connectedSystems", failures);
+  expectExactKeys(
+    systems,
+    ["github", "supabase", "sites"],
+    "release.connectedSystems",
+    failures,
+  );
+  const github = objectAt(systems.github, "release.connectedSystems.github", failures);
+  const supabase = objectAt(
+    systems.supabase,
+    "release.connectedSystems.supabase",
+    failures,
+  );
+  const sites = objectAt(systems.sites, "release.connectedSystems.sites", failures);
+  expectExactKeys(github, ["repository", "branch"], "release.connectedSystems.github", failures);
+  expectExactKeys(supabase, ["projectId", "plan"], "release.connectedSystems.supabase", failures);
+  expectExactKeys(sites, ["projectId", "liveUrl"], "release.connectedSystems.sites", failures);
+  if (github.repository !== repository || github.branch !== "main") {
+    failures.push("release GitHub system must match the ledger repository and main branch.");
+  }
+  stringAt(supabase.projectId, "release.connectedSystems.supabase.projectId", failures, 10);
+  if (supabase.projectId !== "mwqkhsvdezeykdpqhqec") {
+    failures.push("release Supabase projectId drifted from connected production.");
+  }
+  if (supabase.plan !== "pro") failures.push("release Supabase plan must remain pro.");
+  const liveUrl = stringAt(sites.liveUrl, "release.connectedSystems.sites.liveUrl", failures);
+  if (!liveUrl.startsWith("https://")) {
+    failures.push("release Sites liveUrl must use HTTPS.");
+  }
+  stringAt(sites.projectId, "release.connectedSystems.sites.projectId", failures, 10);
+  if (
+    sites.projectId !== "appgprj_6a53d07c7c28819182801cf35dfd30de" ||
+    liveUrl !== "https://veroxasystems.com"
+  ) {
+    failures.push("release Sites project or live URL drifted from connected production.");
+  }
+
+  const review = objectAt(root.review, "release.review", failures);
+  expectExactKeys(
+    review,
+    [
+      "required",
+      "route",
+      "copilotQuotaAvailable",
+      "exactHeadRequired",
+      "materialFixRequiresFreshReview",
+    ],
+    "release.review",
+    failures,
+  );
+  const copilotQuotaAvailable = booleanAt(
+    review.copilotQuotaAvailable,
+    "release.review.copilotQuotaAvailable",
+    failures,
+  );
+  if (
+    booleanAt(review.required, "release.review.required", failures) !== true ||
+    (review.route !== "independent_agent" && review.route !== "copilot") ||
+    booleanAt(review.exactHeadRequired, "release.review.exactHeadRequired", failures) !== true ||
+    booleanAt(
+      review.materialFixRequiresFreshReview,
+      "release.review.materialFixRequiresFreshReview",
+      failures,
+    ) !== true
+  ) {
+    failures.push("release.review must preserve an approved exact-head review route.");
+  }
+  if (
+    (copilotQuotaAvailable === false && review.route !== "independent_agent") ||
+    (copilotQuotaAvailable === true && review.route !== "copilot")
+  ) {
+    failures.push("release.review route must match the recorded Copilot quota state.");
+  }
+
+  const roles = objectAt(root.authorityContract, "release.authorityContract", failures);
+  expectExactKeys(
+    roles,
+    [
+      "momoOwnerAccount",
+      "momoOwnerEvidenceClass",
+      "clientCanConfirmRestaurantTruth",
+      "teamCanConfirmRestaurantTruth",
+      "adminUiAuthorized",
+      "mediaUploadDependsOnConnectedPlatforms",
+    ],
+    "release.authorityContract",
+    failures,
+  );
+  if (
+    roles.momoOwnerAccount !== "faraz.munir.gohar@icloud.com" ||
+    roles.momoOwnerEvidenceClass !== "real_owner" ||
+    roles.clientCanConfirmRestaurantTruth !== true ||
+    roles.teamCanConfirmRestaurantTruth !== false ||
+    roles.adminUiAuthorized !== false ||
+    roles.mediaUploadDependsOnConnectedPlatforms !== false
+  ) {
+    failures.push("release.authorityContract weakens or misstates the active role boundary.");
+  }
+
+  const locks = objectAt(root.externalActionLocks, "release.externalActionLocks", failures);
+  expectExactKeys(
+    locks,
+    [
+      "providerConnections",
+      "providerWrites",
+      "externalScheduling",
+      "posting",
+      "publishing",
+      "messaging",
+      "reviewReplies",
+      "websiteWrites",
+      "advertising",
+    ],
+    "release.externalActionLocks",
+    failures,
+  );
+  for (const [name, allowed] of Object.entries(locks)) {
+    if (allowed !== false) failures.push(`release.externalActionLocks.${name} must remain false.`);
+  }
+
+  const evidence = objectAt(root.evidencePolicy, "release.evidencePolicy", failures);
+  expectExactKeys(
+    evidence,
+    [
+      "connectedReadbackOutranksRepositorySnapshots",
+      "sourceIntentIsNotProductionEvidence",
+      "failedAttemptsRemainInLedger",
+      "unchangedPlatformsRequireReadback",
+      "secretsAndPrivatePayloadsForbidden",
+    ],
+    "release.evidencePolicy",
+    failures,
+  );
+  for (const [name, enabled] of Object.entries(evidence)) {
+    if (enabled !== true) failures.push(`release.evidencePolicy.${name} must remain true.`);
+  }
+
+  if (failures.length > 0) {
+    throw new Error(`Invalid release contract:\n- ${failures.join("\n- ")}`);
+  }
+  return value as ReleaseContract;
+}
+
+export function validateReleaseTransition(
+  from: ReleaseStage,
+  to: ReleaseStage,
+  status: ReleaseStatus,
+): void {
+  const fromIndex = releaseStages.indexOf(from);
+  const toIndex = releaseStages.indexOf(to);
+  if (toIndex < fromIndex || toIndex > fromIndex + 1) {
+    throw new Error(`Invalid release transition: ${from} -> ${to}.`);
+  }
+  if (to === "live_verified" && status !== "LIVE_VERIFIED") {
+    throw new Error("The live_verified gate requires LIVE_VERIFIED status.");
+  }
+  if (to === "closed" && status !== "CLOSED") {
+    throw new Error("The closed gate requires CLOSED status.");
+  }
+  if (
+    toIndex < releaseStages.indexOf("live_verified") &&
+    (status === "LIVE_VERIFIED" || status === "CLOSED")
+  ) {
+    throw new Error(`${status} cannot be used before the live_verified gate.`);
+  }
+}

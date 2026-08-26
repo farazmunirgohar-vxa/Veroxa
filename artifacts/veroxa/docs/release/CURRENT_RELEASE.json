@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 1,
+  "recordKind": "veroxa_release_contract",
+  "releaseId": "release-controller-v1-20260826",
+  "createdAt": "2026-08-26T01:58:47Z",
+  "mutableStateAuthority": {
+    "kind": "github_issue",
+    "repository": "farazmunirgohar-vxa/Veroxa",
+    "issueNumber": 222,
+    "url": "https://github.com/farazmunirgohar-vxa/Veroxa/issues/222"
+  },
+  "outcome": "Make each Veroxa production task advance through one durable, evidence-backed release ledger without refresh-driven reconstruction.",
+  "requiredGates": [
+    "planned",
+    "built",
+    "reviewed",
+    "merged",
+    "database_applied",
+    "site_deployed",
+    "live_verified",
+    "closed"
+  ],
+  "acceptanceCriteria": [
+    "One immutable release contract points to one mutable GitHub issue ledger.",
+    "Gate transitions are ordered and each completed gate has evidence.",
+    "CI, Sites Verify, Supabase Verify, and Veroxa Verify pass on the unchanged candidate head.",
+    "An independent exact-head reviewer reports no remaining critical, high, or actionable issue.",
+    "GitHub main, production Supabase, and the live Sites source are reconciled before closeout.",
+    "Client, Team, and Admin authority remain distinct and tested in their proper layers.",
+    "Momo's verified owner and all owner-confirmed restaurant truth remain intact.",
+    "Connected platforms do not gate media intake or private Veroxa preparation.",
+    "Provider writes, replies, website writes, scheduling, publishing, and other external actions remain locked."
+  ],
+  "connectedSystems": {
+    "github": {
+      "repository": "farazmunirgohar-vxa/Veroxa",
+      "branch": "main"
+    },
+    "supabase": {
+      "projectId": "mwqkhsvdezeykdpqhqec",
+      "plan": "pro"
+    },
+    "sites": {
+      "projectId": "appgprj_6a53d07c7c28819182801cf35dfd30de",
+      "liveUrl": "https://veroxasystems.com"
+    }
+  },
+  "review": {
+    "required": true,
+    "route": "independent_agent",
+    "copilotQuotaAvailable": false,
+    "exactHeadRequired": true,
+    "materialFixRequiresFreshReview": true
+  },
+  "authorityContract": {
+    "momoOwnerAccount": "faraz.munir.gohar@icloud.com",
+    "momoOwnerEvidenceClass": "real_owner",
+    "clientCanConfirmRestaurantTruth": true,
+    "teamCanConfirmRestaurantTruth": false,
+    "adminUiAuthorized": false,
+    "mediaUploadDependsOnConnectedPlatforms": false
+  },
+  "externalActionLocks": {
+    "providerConnections": false,
+    "providerWrites": false,
+    "externalScheduling": false,
+    "posting": false,
+    "publishing": false,
+    "messaging": false,
+    "reviewReplies": false,
+    "websiteWrites": false,
+    "advertising": false
+  },
+  "evidencePolicy": {
+    "connectedReadbackOutranksRepositorySnapshots": true,
+    "sourceIntentIsNotProductionEvidence": true,
+    "failedAttemptsRemainInLedger": true,
+    "unchangedPlatformsRequireReadback": true,
+    "secretsAndPrivatePayloadsForbidden": true
+  }
+}

@@ -1,5 +1,13 @@
 <!-- GUARDED_INTERNAL_AI_ROLLOUT_AUTHORITY -->
 
+# Historical Operating Memory
+
+This file is an append-only decision archive, not current release state. Root
+`AGENTS.md`, `release/CURRENT_RELEASE.json`, GitHub issue #222, and exact
+connected-platform readback govern current work. Statements below describe the
+evidence available when they were written and must not be promoted over newer
+authority.
+
 <!-- MOMO_CHECKLIST_READINESS_ACTOR_RECONCILIATION_20260826_BEGIN -->
 ## 2026-08-26 — production rollout must exercise the readiness actor guard
 

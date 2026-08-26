@@ -25,9 +25,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          # The release-manifest guard verifies the exact candidate diff
-          # against its recorded main baseline; a depth-1 PR merge checkout
-          # does not contain that baseline and must fail closed.
+          # Exact-commit attestations include the complete checked-out tree.
           fetch-depth: 0
 
       - name: Setup Node.js
@@ -47,7 +45,7 @@ jobs:
       - name: Verify repository boundary and release policy
         run: |
           pnpm --filter @workspace/scripts run check-retired-source-removed
-          pnpm --filter @workspace/scripts run check-deployment-manifest
+          pnpm --filter @workspace/scripts run check-current-release
           pnpm --filter @workspace/scripts run check-release-workflow-policy
 
       - name: Generate exact-commit deployment attestation

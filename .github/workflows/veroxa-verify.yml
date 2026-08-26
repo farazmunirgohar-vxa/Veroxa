@@ -25,9 +25,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          # The release-manifest guard verifies the exact candidate diff
-          # against its recorded main baseline; a depth-1 PR merge checkout
-          # does not contain that baseline and must fail closed.
+          # The release controller and exact-head checks use full repository history.
           fetch-depth: 0
 
       - name: Setup Node.js
@@ -48,4 +46,6 @@ jobs:
         run: pnpm run typecheck
 
       - name: Veroxa verify
-        run: pnpm run verify:veroxa
+        run: |
+          pnpm --filter @workspace/scripts run check-current-release
+          pnpm run verify:veroxa
