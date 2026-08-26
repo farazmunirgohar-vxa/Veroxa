@@ -29,6 +29,9 @@ export interface ReleaseContract {
     repository: string;
     issueNumber: number;
     url: string;
+    eventMarker: "veroxa-release-transition:v1";
+    genesisCommentId: number;
+    genesisEventSha256: string;
   };
   outcome: string;
   requiredGates: ReleaseStage[];
@@ -79,7 +82,9 @@ const stringAt = (
   minLength = 1,
 ): string => {
   if (typeof value !== "string" || value.trim().length < minLength) {
-    failures.push(`${path} must be a string of at least ${minLength} characters.`);
+    failures.push(
+      `${path} must be a string of at least ${minLength} characters.`,
+    );
     return "";
   }
   return value;
@@ -105,7 +110,8 @@ const expectExactKeys = (
 ): void => {
   const expectedSet = new Set(expected);
   for (const key of Object.keys(object)) {
-    if (!expectedSet.has(key)) failures.push(`${path}.${key} is not supported.`);
+    if (!expectedSet.has(key))
+      failures.push(`${path}.${key} is not supported.`);
   }
   for (const key of expected) {
     if (!(key in object)) failures.push(`${path}.${key} is required.`);
@@ -140,14 +146,17 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
   ] as const;
   expectExactKeys(root, topLevelKeys, "release", failures);
 
-  if (root.schemaVersion !== 1) failures.push("release.schemaVersion must be 1.");
+  if (root.schemaVersion !== 1)
+    failures.push("release.schemaVersion must be 1.");
   if (root.recordKind !== "veroxa_release_contract") {
     failures.push("release.recordKind must be veroxa_release_contract.");
   }
 
   const releaseId = stringAt(root.releaseId, "release.releaseId", failures, 3);
   if (!/^[a-z0-9][a-z0-9-]{2,80}$/.test(releaseId)) {
-    failures.push("release.releaseId must be a lowercase kebab-case identifier.");
+    failures.push(
+      "release.releaseId must be a lowercase kebab-case identifier.",
+    );
   }
   const createdAt = stringAt(root.createdAt, "release.createdAt", failures);
   if (Number.isNaN(Date.parse(createdAt))) {
@@ -162,7 +171,15 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
   );
   expectExactKeys(
     authority,
-    ["kind", "repository", "issueNumber", "url"],
+    [
+      "kind",
+      "repository",
+      "issueNumber",
+      "url",
+      "eventMarker",
+      "genesisCommentId",
+      "genesisEventSha256",
+    ],
     "release.mutableStateAuthority",
     failures,
   );
@@ -176,14 +193,18 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
     3,
   );
   if (repository !== "farazmunirgohar-vxa/Veroxa") {
-    failures.push("release ledger must remain in the canonical Veroxa repository.");
+    failures.push(
+      "release ledger must remain in the canonical Veroxa repository.",
+    );
   }
   if (
     typeof authority.issueNumber !== "number" ||
     !Number.isInteger(authority.issueNumber) ||
     authority.issueNumber < 1
   ) {
-    failures.push("release.mutableStateAuthority.issueNumber must be positive.");
+    failures.push(
+      "release.mutableStateAuthority.issueNumber must be positive.",
+    );
   }
   const issueUrl = stringAt(
     authority.url,
@@ -192,7 +213,31 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
   );
   const expectedIssueUrl = `https://github.com/${repository}/issues/${String(authority.issueNumber)}`;
   if (issueUrl !== expectedIssueUrl) {
-    failures.push("release.mutableStateAuthority.url must match its repository and issue number.");
+    failures.push(
+      "release.mutableStateAuthority.url must match its repository and issue number.",
+    );
+  }
+  if (authority.eventMarker !== "veroxa-release-transition:v1") {
+    failures.push(
+      "release.mutableStateAuthority.eventMarker must be veroxa-release-transition:v1.",
+    );
+  }
+  if (
+    typeof authority.genesisCommentId !== "number" ||
+    !Number.isInteger(authority.genesisCommentId) ||
+    authority.genesisCommentId < 1
+  ) {
+    failures.push(
+      "release.mutableStateAuthority.genesisCommentId must be positive.",
+    );
+  }
+  if (
+    typeof authority.genesisEventSha256 !== "string" ||
+    !/^[a-f0-9]{64}$/.test(authority.genesisEventSha256)
+  ) {
+    failures.push(
+      "release.mutableStateAuthority.genesisEventSha256 must be a lowercase SHA-256 digest.",
+    );
   }
 
   if (!Array.isArray(root.requiredGates)) {
@@ -201,56 +246,111 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
     root.requiredGates.length !== releaseStages.length ||
     root.requiredGates.some((gate, index) => gate !== releaseStages[index])
   ) {
-    failures.push("release.requiredGates must contain the complete ordered v1 gate sequence.");
+    failures.push(
+      "release.requiredGates must contain the complete ordered v1 gate sequence.",
+    );
   }
 
   if (
     !Array.isArray(root.acceptanceCriteria) ||
     root.acceptanceCriteria.length < 3 ||
     root.acceptanceCriteria.some(
-      (criterion) => typeof criterion !== "string" || criterion.trim().length < 10,
+      (criterion) =>
+        typeof criterion !== "string" || criterion.trim().length < 10,
     )
   ) {
-    failures.push("release.acceptanceCriteria must contain at least three measurable strings.");
-  } else if (new Set(root.acceptanceCriteria).size !== root.acceptanceCriteria.length) {
+    failures.push(
+      "release.acceptanceCriteria must contain at least three measurable strings.",
+    );
+  } else if (
+    new Set(root.acceptanceCriteria).size !== root.acceptanceCriteria.length
+  ) {
     failures.push("release.acceptanceCriteria must not contain duplicates.");
   }
 
-  const systems = objectAt(root.connectedSystems, "release.connectedSystems", failures);
+  const systems = objectAt(
+    root.connectedSystems,
+    "release.connectedSystems",
+    failures,
+  );
   expectExactKeys(
     systems,
     ["github", "supabase", "sites"],
     "release.connectedSystems",
     failures,
   );
-  const github = objectAt(systems.github, "release.connectedSystems.github", failures);
+  const github = objectAt(
+    systems.github,
+    "release.connectedSystems.github",
+    failures,
+  );
   const supabase = objectAt(
     systems.supabase,
     "release.connectedSystems.supabase",
     failures,
   );
-  const sites = objectAt(systems.sites, "release.connectedSystems.sites", failures);
-  expectExactKeys(github, ["repository", "branch"], "release.connectedSystems.github", failures);
-  expectExactKeys(supabase, ["projectId", "plan"], "release.connectedSystems.supabase", failures);
-  expectExactKeys(sites, ["projectId", "liveUrl"], "release.connectedSystems.sites", failures);
+  const sites = objectAt(
+    systems.sites,
+    "release.connectedSystems.sites",
+    failures,
+  );
+  expectExactKeys(
+    github,
+    ["repository", "branch"],
+    "release.connectedSystems.github",
+    failures,
+  );
+  expectExactKeys(
+    supabase,
+    ["projectId", "plan"],
+    "release.connectedSystems.supabase",
+    failures,
+  );
+  expectExactKeys(
+    sites,
+    ["projectId", "liveUrl"],
+    "release.connectedSystems.sites",
+    failures,
+  );
   if (github.repository !== repository || github.branch !== "main") {
-    failures.push("release GitHub system must match the ledger repository and main branch.");
+    failures.push(
+      "release GitHub system must match the ledger repository and main branch.",
+    );
   }
-  stringAt(supabase.projectId, "release.connectedSystems.supabase.projectId", failures, 10);
+  stringAt(
+    supabase.projectId,
+    "release.connectedSystems.supabase.projectId",
+    failures,
+    10,
+  );
   if (supabase.projectId !== "mwqkhsvdezeykdpqhqec") {
-    failures.push("release Supabase projectId drifted from connected production.");
+    failures.push(
+      "release Supabase projectId drifted from connected production.",
+    );
   }
-  if (supabase.plan !== "pro") failures.push("release Supabase plan must remain pro.");
-  const liveUrl = stringAt(sites.liveUrl, "release.connectedSystems.sites.liveUrl", failures);
+  if (supabase.plan !== "pro")
+    failures.push("release Supabase plan must remain pro.");
+  const liveUrl = stringAt(
+    sites.liveUrl,
+    "release.connectedSystems.sites.liveUrl",
+    failures,
+  );
   if (!liveUrl.startsWith("https://")) {
     failures.push("release Sites liveUrl must use HTTPS.");
   }
-  stringAt(sites.projectId, "release.connectedSystems.sites.projectId", failures, 10);
+  stringAt(
+    sites.projectId,
+    "release.connectedSystems.sites.projectId",
+    failures,
+    10,
+  );
   if (
     sites.projectId !== "appgprj_6a53d07c7c28819182801cf35dfd30de" ||
     liveUrl !== "https://veroxasystems.com"
   ) {
-    failures.push("release Sites project or live URL drifted from connected production.");
+    failures.push(
+      "release Sites project or live URL drifted from connected production.",
+    );
   }
 
   const review = objectAt(root.review, "release.review", failures);
@@ -274,23 +374,35 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
   if (
     booleanAt(review.required, "release.review.required", failures) !== true ||
     (review.route !== "independent_agent" && review.route !== "copilot") ||
-    booleanAt(review.exactHeadRequired, "release.review.exactHeadRequired", failures) !== true ||
+    booleanAt(
+      review.exactHeadRequired,
+      "release.review.exactHeadRequired",
+      failures,
+    ) !== true ||
     booleanAt(
       review.materialFixRequiresFreshReview,
       "release.review.materialFixRequiresFreshReview",
       failures,
     ) !== true
   ) {
-    failures.push("release.review must preserve an approved exact-head review route.");
+    failures.push(
+      "release.review must preserve an approved exact-head review route.",
+    );
   }
   if (
     (copilotQuotaAvailable === false && review.route !== "independent_agent") ||
     (copilotQuotaAvailable === true && review.route !== "copilot")
   ) {
-    failures.push("release.review route must match the recorded Copilot quota state.");
+    failures.push(
+      "release.review route must match the recorded Copilot quota state.",
+    );
   }
 
-  const roles = objectAt(root.authorityContract, "release.authorityContract", failures);
+  const roles = objectAt(
+    root.authorityContract,
+    "release.authorityContract",
+    failures,
+  );
   expectExactKeys(
     roles,
     [
@@ -312,10 +424,16 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
     roles.adminUiAuthorized !== false ||
     roles.mediaUploadDependsOnConnectedPlatforms !== false
   ) {
-    failures.push("release.authorityContract weakens or misstates the active role boundary.");
+    failures.push(
+      "release.authorityContract weakens or misstates the active role boundary.",
+    );
   }
 
-  const locks = objectAt(root.externalActionLocks, "release.externalActionLocks", failures);
+  const locks = objectAt(
+    root.externalActionLocks,
+    "release.externalActionLocks",
+    failures,
+  );
   expectExactKeys(
     locks,
     [
@@ -333,10 +451,15 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
     failures,
   );
   for (const [name, allowed] of Object.entries(locks)) {
-    if (allowed !== false) failures.push(`release.externalActionLocks.${name} must remain false.`);
+    if (allowed !== false)
+      failures.push(`release.externalActionLocks.${name} must remain false.`);
   }
 
-  const evidence = objectAt(root.evidencePolicy, "release.evidencePolicy", failures);
+  const evidence = objectAt(
+    root.evidencePolicy,
+    "release.evidencePolicy",
+    failures,
+  );
   expectExactKeys(
     evidence,
     [
@@ -350,7 +473,8 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
     failures,
   );
   for (const [name, enabled] of Object.entries(evidence)) {
-    if (enabled !== true) failures.push(`release.evidencePolicy.${name} must remain true.`);
+    if (enabled !== true)
+      failures.push(`release.evidencePolicy.${name} must remain true.`);
   }
 
   if (failures.length > 0) {
@@ -360,14 +484,28 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
 }
 
 export function validateReleaseTransition(
-  from: ReleaseStage,
-  to: ReleaseStage,
-  status: ReleaseStatus,
+  from: unknown,
+  to: unknown,
+  status: unknown,
 ): void {
+  if (!isReleaseStage(from)) {
+    throw new Error(`Invalid release stage: ${String(from)}.`);
+  }
+  if (!isReleaseStage(to)) {
+    throw new Error(`Invalid release stage: ${String(to)}.`);
+  }
+  if (!isReleaseStatus(status)) {
+    throw new Error(`Invalid release status: ${String(status)}.`);
+  }
   const fromIndex = releaseStages.indexOf(from);
   const toIndex = releaseStages.indexOf(to);
   if (toIndex < fromIndex || toIndex > fromIndex + 1) {
     throw new Error(`Invalid release transition: ${from} -> ${to}.`);
+  }
+  if (status === "BLOCKED" && to !== from) {
+    throw new Error(
+      "BLOCKED status must record a failure at the current gate.",
+    );
   }
   if (to === "live_verified" && status !== "LIVE_VERIFIED") {
     throw new Error("The live_verified gate requires LIVE_VERIFIED status.");

@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: read
+  issues: read
 
 concurrency:
   group: veroxa-verify-${{ github.workflow }}-${{ github.ref }}
@@ -46,6 +47,9 @@ jobs:
         run: pnpm run typecheck
 
       - name: Veroxa verify
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           pnpm --filter @workspace/scripts run check-current-release
+          pnpm --filter @workspace/scripts run check-release-ledger
           pnpm run verify:veroxa

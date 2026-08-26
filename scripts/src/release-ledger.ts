@@ -1,0 +1,550 @@
+import { createHash } from "node:crypto";
+import {
+  isReleaseStage,
+  isReleaseStatus,
+  releaseStages,
+  type ReleaseContract,
+  type ReleaseStage,
+  type ReleaseStatus,
+  validateReleaseTransition,
+} from "./release-controller";
+
+export const releaseEventMarker = "veroxa-release-transition:v1" as const;
+export const releaseLedgerMarker = "veroxa-release-ledger:v1" as const;
+
+export interface ReleaseEvidence {
+  kind: string;
+  url: string;
+  description: string;
+  digest: string | null;
+}
+
+export interface ReleaseBlocker {
+  summary: string;
+  nextSafeAction: string;
+}
+
+export interface ReleaseTransitionEvent {
+  schemaVersion: 1;
+  recordKind: "veroxa_release_transition";
+  releaseId: string;
+  sequence: number;
+  from: ReleaseStage | null;
+  to: ReleaseStage;
+  status: ReleaseStatus;
+  candidateHead: string | null;
+  occurredAt: string;
+  previousEventSha256: string | null;
+  evidence: ReleaseEvidence[];
+  blocker: ReleaseBlocker | null;
+}
+
+export interface GithubIssueSnapshot {
+  number: number;
+  url: string;
+  state: "open" | "closed";
+  body: string;
+  authorLogin: string;
+}
+
+export interface GithubIssueCommentSnapshot {
+  id: number;
+  body: string;
+  createdAt: string;
+  updatedAt: string;
+  authorLogin: string;
+}
+
+export interface ValidatedReleaseLedger {
+  currentGate: ReleaseStage;
+  status: ReleaseStatus;
+  candidateHead: string | null;
+  eventCount: number;
+  lastEventSha256: string;
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const exactKeys = (
+  object: Record<string, unknown>,
+  expected: readonly string[],
+  path: string,
+): void => {
+  const expectedSet = new Set(expected);
+  for (const key of Object.keys(object)) {
+    if (!expectedSet.has(key))
+      throw new Error(`${path}.${key} is not supported.`);
+  }
+  for (const key of expected) {
+    if (!(key in object)) throw new Error(`${path}.${key} is required.`);
+  }
+};
+
+const requiredString = (
+  value: unknown,
+  path: string,
+  minLength = 1,
+): string => {
+  if (typeof value !== "string" || value.trim().length < minLength) {
+    throw new Error(
+      `${path} must be a string of at least ${minLength} characters.`,
+    );
+  }
+  return value;
+};
+
+const sha256Pattern = /^[a-f0-9]{64}$/;
+const commitPattern = /^[a-f0-9]{40}$/;
+
+const stableJsonValue = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(stableJsonValue);
+  if (!isObject(value)) return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, stableJsonValue(value[key])]),
+  );
+};
+
+export const stableJson = (value: unknown): string =>
+  JSON.stringify(stableJsonValue(value));
+
+export const releaseEventSha256 = (event: ReleaseTransitionEvent): string =>
+  createHash("sha256").update(stableJson(event)).digest("hex");
+
+const requiredEvidence: Record<ReleaseStage, readonly string[]> = {
+  planned: ["release_contract", "connected_baseline"],
+  built: ["candidate_head", "build_validation"],
+  reviewed: ["independent_review", "hosted_workflows"],
+  merged: ["merge_commit"],
+  database_applied: ["supabase_readback"],
+  site_deployed: ["sites_deployment"],
+  live_verified: ["live_readback", "role_lock_verification"],
+  closed: ["closeout_summary"],
+};
+
+export function parseReleaseEvent(value: unknown): ReleaseTransitionEvent {
+  if (!isObject(value)) throw new Error("release event must be an object.");
+  exactKeys(
+    value,
+    [
+      "schemaVersion",
+      "recordKind",
+      "releaseId",
+      "sequence",
+      "from",
+      "to",
+      "status",
+      "candidateHead",
+      "occurredAt",
+      "previousEventSha256",
+      "evidence",
+      "blocker",
+    ],
+    "releaseEvent",
+  );
+  if (value.schemaVersion !== 1)
+    throw new Error("releaseEvent.schemaVersion must be 1.");
+  if (value.recordKind !== "veroxa_release_transition") {
+    throw new Error(
+      "releaseEvent.recordKind must be veroxa_release_transition.",
+    );
+  }
+  const releaseId = requiredString(
+    value.releaseId,
+    "releaseEvent.releaseId",
+    3,
+  );
+  if (!/^[a-z0-9][a-z0-9-]{2,80}$/.test(releaseId)) {
+    throw new Error("releaseEvent.releaseId must be lowercase kebab-case.");
+  }
+  if (
+    typeof value.sequence !== "number" ||
+    !Number.isInteger(value.sequence) ||
+    value.sequence < 0
+  ) {
+    throw new Error("releaseEvent.sequence must be a non-negative integer.");
+  }
+  if (value.from !== null && !isReleaseStage(value.from)) {
+    throw new Error("releaseEvent.from must be null or a valid release stage.");
+  }
+  if (!isReleaseStage(value.to))
+    throw new Error("releaseEvent.to is not a valid release stage.");
+  if (!isReleaseStatus(value.status)) {
+    throw new Error("releaseEvent.status is not a valid release status.");
+  }
+  if (value.candidateHead !== null) {
+    if (
+      typeof value.candidateHead !== "string" ||
+      !commitPattern.test(value.candidateHead)
+    ) {
+      throw new Error(
+        "releaseEvent.candidateHead must be null or a lowercase 40-character commit.",
+      );
+    }
+  }
+  const occurredAt = requiredString(
+    value.occurredAt,
+    "releaseEvent.occurredAt",
+  );
+  if (Number.isNaN(Date.parse(occurredAt))) {
+    throw new Error("releaseEvent.occurredAt must be an ISO-8601 timestamp.");
+  }
+  if (value.previousEventSha256 !== null) {
+    if (
+      typeof value.previousEventSha256 !== "string" ||
+      !sha256Pattern.test(value.previousEventSha256)
+    ) {
+      throw new Error(
+        "releaseEvent.previousEventSha256 must be null or a lowercase SHA-256 digest.",
+      );
+    }
+  }
+  if (!Array.isArray(value.evidence) || value.evidence.length === 0) {
+    throw new Error(
+      "releaseEvent.evidence must contain at least one evidence item.",
+    );
+  }
+  const evidence: ReleaseEvidence[] = value.evidence.map((item, index) => {
+    if (!isObject(item))
+      throw new Error(`releaseEvent.evidence[${index}] must be an object.`);
+    exactKeys(
+      item,
+      ["kind", "url", "description", "digest"],
+      `releaseEvent.evidence[${index}]`,
+    );
+    const kind = requiredString(
+      item.kind,
+      `releaseEvent.evidence[${index}].kind`,
+      3,
+    );
+    const url = requiredString(
+      item.url,
+      `releaseEvent.evidence[${index}].url`,
+      10,
+    );
+    if (!url.startsWith("https://")) {
+      throw new Error(`releaseEvent.evidence[${index}].url must use HTTPS.`);
+    }
+    const description = requiredString(
+      item.description,
+      `releaseEvent.evidence[${index}].description`,
+      10,
+    );
+    if (item.digest !== null) {
+      if (typeof item.digest !== "string" || !sha256Pattern.test(item.digest)) {
+        throw new Error(
+          `releaseEvent.evidence[${index}].digest must be null or a lowercase SHA-256 digest.`,
+        );
+      }
+    }
+    return { kind, url, description, digest: item.digest as string | null };
+  });
+  if (new Set(evidence.map((item) => item.kind)).size !== evidence.length) {
+    throw new Error(
+      "releaseEvent.evidence kinds must be unique within an event.",
+    );
+  }
+
+  let blocker: ReleaseBlocker | null = null;
+  if (value.blocker !== null) {
+    if (!isObject(value.blocker))
+      throw new Error("releaseEvent.blocker must be null or an object.");
+    exactKeys(
+      value.blocker,
+      ["summary", "nextSafeAction"],
+      "releaseEvent.blocker",
+    );
+    blocker = {
+      summary: requiredString(
+        value.blocker.summary,
+        "releaseEvent.blocker.summary",
+        10,
+      ),
+      nextSafeAction: requiredString(
+        value.blocker.nextSafeAction,
+        "releaseEvent.blocker.nextSafeAction",
+        10,
+      ),
+    };
+  }
+  if ((value.status === "BLOCKED") !== (blocker !== null)) {
+    throw new Error(
+      "BLOCKED events require a blocker, and other statuses forbid one.",
+    );
+  }
+
+  return {
+    schemaVersion: 1,
+    recordKind: "veroxa_release_transition",
+    releaseId,
+    sequence: value.sequence,
+    from: value.from as ReleaseStage | null,
+    to: value.to,
+    status: value.status,
+    candidateHead: value.candidateHead as string | null,
+    occurredAt,
+    previousEventSha256: value.previousEventSha256 as string | null,
+    evidence,
+    blocker,
+  };
+}
+
+export function formatReleaseEventComment(
+  event: ReleaseTransitionEvent,
+): string {
+  const parsed = parseReleaseEvent(event);
+  return `<!-- ${releaseEventMarker}\n${JSON.stringify(parsed, null, 2)}\n-->`;
+}
+
+export function parseReleaseEventComment(body: string): ReleaseTransitionEvent {
+  const match = body.match(
+    /^<!-- veroxa-release-transition:v1\s*\n([\s\S]*?)\n-->\s*$/,
+  );
+  if (!match?.[1]) {
+    throw new Error(
+      "transition comment must contain only one v1 structured event block.",
+    );
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(match[1]);
+  } catch {
+    throw new Error("transition comment contains malformed JSON.");
+  }
+  return parseReleaseEvent(parsed);
+}
+
+const evidenceKinds = (event: ReleaseTransitionEvent): Set<string> =>
+  new Set(event.evidence.map((item) => item.kind));
+
+const requireEvidenceKinds = (
+  event: ReleaseTransitionEvent,
+  kinds: readonly string[],
+): void => {
+  const present = evidenceKinds(event);
+  for (const kind of kinds) {
+    if (!present.has(kind)) {
+      throw new Error(
+        `release event ${event.sequence} is missing ${kind} evidence.`,
+      );
+    }
+  }
+};
+
+export function validateReleaseLedger(
+  contract: ReleaseContract,
+  issue: GithubIssueSnapshot,
+  comments: readonly GithubIssueCommentSnapshot[],
+  expectedCandidateHead: string | null = null,
+): ValidatedReleaseLedger {
+  const authority = contract.mutableStateAuthority;
+  if (authority.eventMarker !== releaseEventMarker) {
+    throw new Error(
+      "release contract event marker does not match the v1 ledger parser.",
+    );
+  }
+  if (issue.number !== authority.issueNumber || issue.url !== authority.url) {
+    throw new Error(
+      "GitHub issue identity does not match the release contract.",
+    );
+  }
+  const expectedOwner = authority.repository.split("/")[0];
+  if (issue.authorLogin !== expectedOwner) {
+    throw new Error(
+      "release ledger issue must be owned by the canonical repository owner.",
+    );
+  }
+  if (!issue.body.includes(`<!-- ${releaseLedgerMarker} -->`)) {
+    throw new Error(
+      "release ledger issue body is missing its immutable protocol marker.",
+    );
+  }
+  if (!issue.body.includes(`Release ID: \`${contract.releaseId}\``)) {
+    throw new Error(
+      "release ledger issue body does not match the contract release ID.",
+    );
+  }
+  if (
+    /^\s*(?:[-*]\s*)?(?:Status|Release status|Current gate|Next gate|Blocker)\s*:/im.test(
+      issue.body,
+    )
+  ) {
+    throw new Error(
+      "release ledger issue body must not duplicate mutable event state.",
+    );
+  }
+
+  const eventComments = comments
+    .filter((comment) => comment.body.includes(releaseEventMarker))
+    .slice()
+    .sort((left, right) => left.id - right.id);
+  if (eventComments.length === 0)
+    throw new Error("release ledger has no transition events.");
+
+  let previousEvent: ReleaseTransitionEvent | null = null;
+  let previousHash: string | null = null;
+  let previousCreatedAt = 0;
+  let currentCandidate: string | null = null;
+  for (let index = 0; index < eventComments.length; index += 1) {
+    const comment = eventComments[index];
+    if (!comment) throw new Error("release ledger event indexing failed.");
+    if (comment.authorLogin !== expectedOwner) {
+      throw new Error(
+        `release event comment ${comment.id} has an unauthorized author.`,
+      );
+    }
+    if (comment.createdAt !== comment.updatedAt) {
+      throw new Error(
+        `release event comment ${comment.id} was rewritten after creation.`,
+      );
+    }
+    const createdAt = Date.parse(comment.createdAt);
+    if (Number.isNaN(createdAt) || createdAt < previousCreatedAt) {
+      throw new Error(
+        `release event comment ${comment.id} has an invalid timestamp order.`,
+      );
+    }
+    const event = parseReleaseEventComment(comment.body);
+    if (event.releaseId !== contract.releaseId) {
+      throw new Error(
+        `release event ${event.sequence} belongs to the wrong release.`,
+      );
+    }
+    if (event.sequence !== index) {
+      throw new Error(
+        `release event sequence fork or gap at comment ${comment.id}.`,
+      );
+    }
+    const occurredAt = Date.parse(event.occurredAt);
+    if (Math.abs(occurredAt - createdAt) > 5 * 60 * 1000) {
+      throw new Error(
+        `release event ${event.sequence} timestamp is not bound to its comment.`,
+      );
+    }
+    if (index === 0) {
+      if (
+        comment.id !== authority.genesisCommentId ||
+        event.from !== null ||
+        event.to !== "planned" ||
+        event.previousEventSha256 !== null
+      ) {
+        throw new Error(
+          "release ledger genesis does not match its immutable contract anchor.",
+        );
+      }
+      const genesisHash = releaseEventSha256(event);
+      if (genesisHash !== authority.genesisEventSha256) {
+        throw new Error(
+          "release ledger genesis hash does not match its immutable contract anchor.",
+        );
+      }
+    } else {
+      if (!previousEvent || !previousHash)
+        throw new Error("release ledger chain state is missing.");
+      if (event.from !== previousEvent.to) {
+        throw new Error(
+          `release event ${event.sequence} does not continue the prior gate.`,
+        );
+      }
+      if (event.previousEventSha256 !== previousHash) {
+        throw new Error(
+          `release event ${event.sequence} forks or breaks the hash chain.`,
+        );
+      }
+      validateReleaseTransition(event.from, event.to, event.status);
+      if (event.from === event.to) {
+        const isBlockedRecord = event.status === "BLOCKED";
+        const isRecovery =
+          event.status === "WORKING" && previousEvent.status === "BLOCKED";
+        if (!isBlockedRecord && !isRecovery) {
+          throw new Error(
+            `release event ${event.sequence} is an unsupported same-gate rewrite.`,
+          );
+        }
+      }
+    }
+
+    if (event.sequence === 0) {
+      if (event.status !== "WORKING")
+        throw new Error("release genesis must start WORKING.");
+      requireEvidenceKinds(event, requiredEvidence.planned);
+    } else if (event.status === "BLOCKED") {
+      requireEvidenceKinds(event, ["failure_record"]);
+    } else if (event.from === event.to) {
+      requireEvidenceKinds(
+        event,
+        event.to === "planned"
+          ? ["recovery_validation"]
+          : ["candidate_head", "fix_validation"],
+      );
+    } else {
+      requireEvidenceKinds(event, requiredEvidence[event.to]);
+    }
+
+    if (event.to === "planned") {
+      if (event.candidateHead !== null) {
+        throw new Error("planned events must not claim a candidate head.");
+      }
+    } else if (event.candidateHead === null) {
+      throw new Error(
+        `release event ${event.sequence} must bind an exact candidate head.`,
+      );
+    }
+    if (
+      currentCandidate &&
+      event.candidateHead &&
+      event.candidateHead !== currentCandidate
+    ) {
+      const allowedReplacement =
+        event.from === "built" &&
+        event.to === "built" &&
+        event.status === "WORKING" &&
+        previousEvent?.status === "BLOCKED";
+      if (!allowedReplacement) {
+        throw new Error(
+          `release event ${event.sequence} changed the candidate outside blocked recovery.`,
+        );
+      }
+    }
+    if (event.candidateHead) currentCandidate = event.candidateHead;
+
+    previousEvent = event;
+    previousHash = releaseEventSha256(event);
+    previousCreatedAt = createdAt;
+  }
+
+  if (!previousEvent || !previousHash)
+    throw new Error("release ledger did not derive a current state.");
+  if (expectedCandidateHead !== null) {
+    if (!commitPattern.test(expectedCandidateHead)) {
+      throw new Error("expected candidate head is malformed.");
+    }
+    if (currentCandidate !== expectedCandidateHead) {
+      throw new Error(
+        "live ledger candidate head does not match the pull-request head.",
+      );
+    }
+  }
+  const shouldBeClosed =
+    previousEvent.to === "closed" && previousEvent.status === "CLOSED";
+  if ((issue.state === "closed") !== shouldBeClosed) {
+    throw new Error(
+      "GitHub issue state does not match the terminal ledger event.",
+    );
+  }
+
+  return {
+    currentGate: previousEvent.to,
+    status: previousEvent.status,
+    candidateHead: currentCandidate,
+    eventCount: eventComments.length,
+    lastEventSha256: previousHash,
+  };
+}
+
+export const nextReleaseStage = (stage: ReleaseStage): ReleaseStage | null => {
+  const index = releaseStages.indexOf(stage);
+  return releaseStages[index + 1] ?? null;
+};

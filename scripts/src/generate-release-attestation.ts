@@ -2,50 +2,92 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import {
+  resolveAttestationGitIdentity,
+  type AttestationGitReader,
+} from "./release-attestation-core";
 import { parseReleaseContract } from "./release-controller";
-import { supabaseSourceMirrorFailures } from "./supabase-source-mirror";
 
 const root = resolve(import.meta.dirname, "../..");
 const runGit = (args: string[]): string =>
   execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
-const read = (path: string): Buffer => readFileSync(resolve(root, path));
+const runGitBuffer = (args: string[]): Buffer =>
+  execFileSync("git", args, { cwd: root });
+const gitReader: AttestationGitReader = {
+  revParse: (ref) => runGit(["rev-parse", ref]),
+  commitParents: (ref) =>
+    runGit(["rev-list", "--parents", "-n", "1", ref]).split(/\s+/).slice(1),
+};
 const sha256 = (value: Buffer | string): string =>
   createHash("sha256").update(value).digest("hex");
-const trackedFiles = (prefix: string): string[] => {
-  const output = execFileSync("git", ["ls-files", "-z", "--", prefix], {
-    cwd: root,
-  });
-  return output
-    .toString("utf8")
-    .split("\0")
-    .filter(Boolean)
-    .sort();
+const readAt = (commit: string, path: string): Buffer =>
+  runGitBuffer(["show", `${commit}:${path}`]);
+const trackedFilesAt = (commit: string, prefix: string): string[] => {
+  const output = runGitBuffer([
+    "ls-tree",
+    "-r",
+    "-z",
+    "--name-only",
+    commit,
+    "--",
+    prefix,
+  ]);
+  return output.toString("utf8").split("\0").filter(Boolean).sort();
 };
-const treeDigest = (files: string[]): string => {
+const treeDigestAt = (commit: string, files: string[]): string => {
   const hash = createHash("sha256");
   for (const path of files) {
     hash.update(path);
     hash.update("\0");
-    hash.update(read(path));
+    hash.update(readAt(commit, path));
     hash.update("\0");
   }
   return hash.digest("hex");
 };
 
+const eventPath = process.env.GITHUB_EVENT_PATH;
+const event: unknown = eventPath
+  ? JSON.parse(readFileSync(eventPath, "utf8"))
+  : null;
+const git = resolveAttestationGitIdentity(gitReader, {
+  eventName: process.env.GITHUB_EVENT_NAME || null,
+  event,
+  ref: process.env.GITHUB_REF || null,
+  headRef: process.env.GITHUB_HEAD_REF || null,
+  baseRef: process.env.GITHUB_BASE_REF || null,
+});
+
 const contractPath = "artifacts/veroxa/docs/release/CURRENT_RELEASE.json";
-const contractBytes = read(contractPath);
-const contract = parseReleaseContract(JSON.parse(contractBytes.toString("utf8")));
-const mirrorFailures = supabaseSourceMirrorFailures();
-if (mirrorFailures.length > 0) {
-  throw new Error(`Cannot attest mismatched Supabase mirrors:\n- ${mirrorFailures.join("\n- ")}`);
+const contractBytes = readAt(git.candidateHead, contractPath);
+const contract = parseReleaseContract(
+  JSON.parse(contractBytes.toString("utf8")),
+);
+const sitesFiles = trackedFilesAt(git.candidateHead, "artifacts/veroxa-sites");
+const rootMigrationFiles = trackedFilesAt(
+  git.candidateHead,
+  "supabase/migrations",
+);
+const sitesMigrationFiles = trackedFilesAt(
+  git.candidateHead,
+  "artifacts/veroxa-sites/supabase/migrations",
+);
+const rootMigrationTree = runGit([
+  "rev-parse",
+  `${git.candidateHead}:supabase/migrations`,
+]);
+const sitesMigrationTree = runGit([
+  "rev-parse",
+  `${git.candidateHead}:artifacts/veroxa-sites/supabase/migrations`,
+]);
+if (rootMigrationTree !== sitesMigrationTree) {
+  throw new Error(
+    "Cannot attest a candidate with mismatched Supabase migration trees.",
+  );
 }
 
-const sitesFiles = trackedFiles("artifacts/veroxa-sites");
-const rootMigrationFiles = trackedFiles("supabase/migrations");
-const sitesMigrationFiles = trackedFiles("artifacts/veroxa-sites/supabase/migrations");
 const status = runGit(["status", "--porcelain"]);
 const attestation = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   recordKind: "veroxa_release_attestation",
   generatedAt: new Date().toISOString(),
   release: {
@@ -55,24 +97,37 @@ const attestation = {
     contractSha256: sha256(contractBytes),
   },
   git: {
-    commit: runGit(["rev-parse", "HEAD"]),
-    tree: runGit(["rev-parse", "HEAD^{tree}"]),
-    ref: process.env.GITHUB_REF || null,
-    eventName: process.env.GITHUB_EVENT_NAME || null,
+    candidateHead: git.candidateHead,
+    candidateTree: git.candidateTree,
+    baseCommit: git.baseCommit,
+    baseTree: git.baseTree,
+    checkoutCommit: git.checkoutCommit,
+    checkoutTree: git.checkoutTree,
+    integrationParentsVerified: git.integrationParentsVerified,
+    ref: git.ref,
+    headRef: git.headRef,
+    baseRef: git.baseRef,
+    eventName: git.eventName,
     cleanCheckout: status.length === 0,
   },
   sources: {
     sites: {
       fileCount: sitesFiles.length,
-      sha256: treeDigest(sitesFiles),
+      gitTree: runGit([
+        "rev-parse",
+        `${git.candidateHead}:artifacts/veroxa-sites`,
+      ]),
+      sha256: treeDigestAt(git.candidateHead, sitesFiles),
     },
     rootMigrations: {
       fileCount: rootMigrationFiles.length,
-      sha256: treeDigest(rootMigrationFiles),
+      gitTree: rootMigrationTree,
+      sha256: treeDigestAt(git.candidateHead, rootMigrationFiles),
     },
     sitesMigrations: {
       fileCount: sitesMigrationFiles.length,
-      sha256: treeDigest(sitesMigrationFiles),
+      gitTree: sitesMigrationTree,
+      sha256: treeDigestAt(git.candidateHead, sitesMigrationFiles),
     },
     supabaseMirrorsExact: true,
   },
@@ -85,7 +140,9 @@ const serialized = `${JSON.stringify(attestation, null, 2)}\n`;
 const output = process.env.VEROXA_ATTESTATION_OUTPUT;
 if (output) {
   writeFileSync(output, serialized, { encoding: "utf8", mode: 0o600 });
-  console.log(`PASS: wrote exact-commit release attestation to ${output}.`);
+  console.log(
+    `PASS: wrote candidate ${git.candidateHead} attestation with checkout ${git.checkoutCommit} to ${output}.`,
+  );
 } else {
   process.stdout.write(serialized);
 }

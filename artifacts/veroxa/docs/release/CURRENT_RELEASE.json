@@ -7,7 +7,10 @@
     "kind": "github_issue",
     "repository": "farazmunirgohar-vxa/Veroxa",
     "issueNumber": 222,
-    "url": "https://github.com/farazmunirgohar-vxa/Veroxa/issues/222"
+    "url": "https://github.com/farazmunirgohar-vxa/Veroxa/issues/222",
+    "eventMarker": "veroxa-release-transition:v1",
+    "genesisCommentId": 5419765883,
+    "genesisEventSha256": "e315a47e06d322663112825898f6579901aa0643c0edf0a3a7257d53fdce736a"
   },
   "outcome": "Make each Veroxa production task advance through one durable, evidence-backed release ledger without refresh-driven reconstruction.",
   "requiredGates": [

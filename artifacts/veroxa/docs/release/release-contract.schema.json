@@ -30,12 +30,26 @@
     "mutableStateAuthority": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "repository", "issueNumber", "url"],
+      "required": [
+        "kind",
+        "repository",
+        "issueNumber",
+        "url",
+        "eventMarker",
+        "genesisCommentId",
+        "genesisEventSha256"
+      ],
       "properties": {
         "kind": { "const": "github_issue" },
         "repository": { "type": "string", "minLength": 3 },
         "issueNumber": { "type": "integer", "minimum": 1 },
-        "url": { "type": "string", "format": "uri" }
+        "url": { "type": "string", "format": "uri" },
+        "eventMarker": { "const": "veroxa-release-transition:v1" },
+        "genesisCommentId": { "type": "integer", "minimum": 1 },
+        "genesisEventSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
       }
     },
     "outcome": { "type": "string", "minLength": 20 },

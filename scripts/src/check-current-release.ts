@@ -1,15 +1,25 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { resolveAttestationGitIdentity } from "./release-attestation-core";
 import {
-  isReleaseStage,
-  isReleaseStatus,
   parseReleaseContract,
   releaseStages,
   validateReleaseTransition,
 } from "./release-controller";
+import {
+  formatReleaseEventComment,
+  releaseEventSha256,
+  releaseLedgerMarker,
+  validateReleaseLedger,
+  type GithubIssueCommentSnapshot,
+  type GithubIssueSnapshot,
+  type ReleaseEvidence,
+  type ReleaseTransitionEvent,
+} from "./release-ledger";
 
 const root = resolve(import.meta.dirname, "../..");
-const read = (path: string): string => readFileSync(resolve(root, path), "utf8");
+const read = (path: string): string =>
+  readFileSync(resolve(root, path), "utf8");
 const readJson = (path: string): unknown => JSON.parse(read(path));
 const failures: string[] = [];
 const must = (condition: boolean, message: string): void => {
@@ -31,40 +41,63 @@ const state = readJson("artifacts/veroxa/docs/CURRENT_STATE.json");
 if (!isObject(state)) {
   failures.push("CURRENT_STATE.json must be an object.");
 } else {
-  must(state.schemaVersion === 2, "CURRENT_STATE.json must use compact schemaVersion 2.");
-  must(state.recordKind === "veroxa_current_state", "CURRENT_STATE.json recordKind drifted.");
-  must(state.snapshotOnly === true, "CURRENT_STATE.json must declare that it is snapshot-only.");
+  must(
+    state.schemaVersion === 3,
+    "CURRENT_STATE.json must use compact schemaVersion 3.",
+  );
+  must(
+    state.recordKind === "veroxa_current_state",
+    "CURRENT_STATE.json recordKind drifted.",
+  );
+  must(
+    state.snapshotOnly === true,
+    "CURRENT_STATE.json must declare that it is snapshot-only.",
+  );
   const authority = isObject(state.authority) ? state.authority : {};
-  const active = isObject(state.activeRelease) ? state.activeRelease : {};
+  const releaseReference = isObject(state.releaseReference)
+    ? state.releaseReference
+    : {};
   must(
     authority.connectedReadbackOutranksSnapshot === true,
     "CURRENT_STATE.json must keep connected readback above repository snapshots.",
   );
   if (contract) {
-    must(active.releaseId === contract.releaseId, "CURRENT_STATE releaseId must match CURRENT_RELEASE.");
+    must(
+      releaseReference.releaseId === contract.releaseId,
+      "CURRENT_STATE releaseId must match CURRENT_RELEASE.",
+    );
     must(
       authority.mutableReleaseLedger === contract.mutableStateAuthority.url,
       "CURRENT_STATE ledger URL must match CURRENT_RELEASE.",
     );
+    must(
+      releaseReference.ledger === contract.mutableStateAuthority.url,
+      "CURRENT_STATE release pointer must match CURRENT_RELEASE.",
+    );
   }
-  must(isReleaseStatus(active.status), "CURRENT_STATE status must use the four-state vocabulary.");
-  must(isReleaseStage(active.currentGate), "CURRENT_STATE currentGate is not a v1 release gate.");
-  if (active.currentGate === "closed") {
-    must(active.nextGate === null, "CURRENT_STATE nextGate must be null after closeout.");
-  } else {
-    must(isReleaseStage(active.nextGate), "CURRENT_STATE nextGate is not a v1 release gate.");
-  }
-  if (isReleaseStage(active.currentGate) && isReleaseStage(active.nextGate)) {
-    const currentIndex = releaseStages.indexOf(active.currentGate);
-    const nextIndex = releaseStages.indexOf(active.nextGate);
-    must(nextIndex === currentIndex + 1, "CURRENT_STATE nextGate must immediately follow currentGate.");
-  }
-  if (isReleaseStage(active.currentGate) && isReleaseStatus(active.status)) {
-    try {
-      validateReleaseTransition(active.currentGate, active.currentGate, active.status);
-    } catch (error) {
-      failures.push(`CURRENT_STATE gate/status combination is invalid: ${String(error)}`);
-    }
+  must(
+    releaseReference.mutableStateStoredHere === false,
+    "CURRENT_STATE must explicitly reject mutable release state.",
+  );
+  must(
+    !("activeRelease" in state),
+    "CURRENT_STATE must not contain an activeRelease state copy.",
+  );
+  for (const forbidden of [
+    "status",
+    "currentGate",
+    "nextGate",
+    "blocker",
+    "remainingWork",
+  ]) {
+    must(
+      !(forbidden in state),
+      `CURRENT_STATE must not duplicate mutable ${forbidden} state.`,
+    );
+    must(
+      !(forbidden in releaseReference),
+      `CURRENT_STATE releaseReference must not duplicate mutable ${forbidden} state.`,
+    );
   }
 
   const production = isObject(state.production) ? state.production : {};
@@ -72,16 +105,46 @@ if (!isObject(state)) {
   const sites = isObject(production.sites) ? production.sites : {};
   const momo = isObject(state.momo) ? state.momo : {};
   const locks = isObject(state.runtimeLocks) ? state.runtimeLocks : {};
-  must(supabase.checklistRetirementApplied === true, "Production snapshot must record applied checklist retirement.");
-  must(supabase.readinessActorGuardPresent === true, "Readiness actor guard must remain present.");
-  must(supabase.legacyReadinessDimensionPresent === false, "Retired readiness dimension must stay absent.");
-  must(supabase.activeChecklistRows === 0, "Active checklist rows must remain zero.");
-  must(supabase.activeChecklistConfirmations === 0, "Active checklist confirmations must remain zero.");
-  must(sites.liveUrl === "https://veroxasystems.com", "Sites live URL drifted.");
-  must(momo.ownerEvidenceClass === "real_owner", "Momo owner evidence class drifted.");
-  must(momo.ownerConfirmedTruthFieldCount === momo.currentTruthFieldCount, "Momo truth is not fully owner-confirmed.");
-  must(momo.teamCanConfirmOwnerTruth === false, "Team must not confirm owner truth.");
-  must(momo.mediaUploadDependsOnConnectedPlatforms === false, "Connected platforms must not gate media upload.");
+  must(
+    supabase.checklistRetirementApplied === true,
+    "Production snapshot must record applied checklist retirement.",
+  );
+  must(
+    supabase.readinessActorGuardPresent === true,
+    "Readiness actor guard must remain present.",
+  );
+  must(
+    supabase.legacyReadinessDimensionPresent === false,
+    "Retired readiness dimension must stay absent.",
+  );
+  must(
+    supabase.activeChecklistRows === 0,
+    "Active checklist rows must remain zero.",
+  );
+  must(
+    supabase.activeChecklistConfirmations === 0,
+    "Active checklist confirmations must remain zero.",
+  );
+  must(
+    sites.liveUrl === "https://veroxasystems.com",
+    "Sites live URL drifted.",
+  );
+  must(
+    momo.ownerEvidenceClass === "real_owner",
+    "Momo owner evidence class drifted.",
+  );
+  must(
+    momo.ownerConfirmedTruthFieldCount === momo.currentTruthFieldCount,
+    "Momo truth is not fully owner-confirmed.",
+  );
+  must(
+    momo.teamCanConfirmOwnerTruth === false,
+    "Team must not confirm owner truth.",
+  );
+  must(
+    momo.mediaUploadDependsOnConnectedPlatforms === false,
+    "Connected platforms must not gate media upload.",
+  );
   for (const lock of [
     "providerWrites",
     "reviewReplies",
@@ -89,7 +152,10 @@ if (!isObject(state)) {
     "externalScheduling",
     "externalPublishing",
   ]) {
-    must(locks[lock] === false, `CURRENT_STATE runtime lock ${lock} must remain false.`);
+    must(
+      locks[lock] === false,
+      `CURRENT_STATE runtime lock ${lock} must remain false.`,
+    );
   }
 }
 
@@ -98,14 +164,26 @@ if (contract) {
   if (!isObject(siteControl)) {
     failures.push("Sites release-control.json must be an object.");
   } else {
-    must(siteControl.schemaVersion === 1, "Sites release-control schemaVersion drifted.");
-    must(siteControl.releaseId === contract.releaseId, "Sites releaseId must match CURRENT_RELEASE.");
+    must(
+      siteControl.schemaVersion === 1,
+      "Sites release-control schemaVersion drifted.",
+    );
+    must(
+      siteControl.releaseId === contract.releaseId,
+      "Sites releaseId must match CURRENT_RELEASE.",
+    );
     must(
       siteControl.mutableStateAuthority === contract.mutableStateAuthority.url,
       "Sites ledger URL must match CURRENT_RELEASE.",
     );
-    must(siteControl.runtimeAuthority === false, "Sites provenance must not claim runtime authority.");
-    must(siteControl.externalActionsAuthorized === false, "Sites provenance must not authorize external actions.");
+    must(
+      siteControl.runtimeAuthority === false,
+      "Sites provenance must not claim runtime authority.",
+    );
+    must(
+      siteControl.externalActionsAuthorized === false,
+      "Sites provenance must not authorize external actions.",
+    );
   }
 
   const requiredReferences = [
@@ -134,15 +212,35 @@ const sizeBudgets: Record<string, number> = {
 };
 for (const [path, maxLines] of Object.entries(sizeBudgets)) {
   const lineCount = read(path).split(/\r?\n/).length;
-  must(lineCount <= maxLines, `${path} exceeds its ${maxLines}-line current-authority budget.`);
+  must(
+    lineCount <= maxLines,
+    `${path} exceeds its ${maxLines}-line current-authority budget.`,
+  );
 }
 
 const template = read(".github/ISSUE_TEMPLATE/veroxa-release.md");
 for (const gate of releaseStages) {
-  must(template.includes(gate), `Release issue template is missing gate ${gate}.`);
+  must(
+    template.includes(gate),
+    `Release issue template is missing gate ${gate}.`,
+  );
 }
 for (const status of ["WORKING", "BLOCKED", "LIVE_VERIFIED", "CLOSED"]) {
-  must(template.includes(status), `Release issue template is missing status ${status}.`);
+  must(
+    template.includes(status),
+    `Release issue template is missing status ${status}.`,
+  );
+}
+for (const marker of [
+  releaseLedgerMarker,
+  "veroxa-release-transition:v1",
+  "previousEventSha256",
+  "genesisCommentId",
+]) {
+  must(
+    template.includes(marker),
+    `Release issue template is missing ledger protocol marker ${marker}.`,
+  );
 }
 
 const rootPackage = JSON.parse(read("package.json")) as {
@@ -150,8 +248,14 @@ const rootPackage = JSON.parse(read("package.json")) as {
 };
 const preverify = rootPackage.scripts?.["preverify:veroxa"] ?? "";
 const verify = rootPackage.scripts?.["verify:veroxa"] ?? "";
-must(preverify.includes("check-current-release"), "preverify:veroxa must run check-current-release.");
-must(preverify.includes("check-release-workflow-policy"), "preverify:veroxa must run workflow policy.");
+must(
+  preverify.includes("check-current-release"),
+  "preverify:veroxa must run check-current-release.",
+);
+must(
+  preverify.includes("check-release-workflow-policy"),
+  "preverify:veroxa must run workflow policy.",
+);
 for (const retiredGate of [
   "check-deployment-manifest",
   "check-rr-release-checkpoint",
@@ -160,7 +264,10 @@ for (const retiredGate of [
   "check-supabase-migration-ledger",
   "check-post-pr120-source-truth-operating-lock",
 ]) {
-  must(!preverify.includes(retiredGate) && !verify.includes(retiredGate), `${retiredGate} must not remain an active gate.`);
+  must(
+    !preverify.includes(retiredGate) && !verify.includes(retiredGate),
+    `${retiredGate} must not remain an active gate.`,
+  );
 }
 
 try {
@@ -176,6 +283,13 @@ for (const invalid of [
   ["reviewed", "built", "WORKING"],
   ["merged", "database_applied", "CLOSED"],
   ["site_deployed", "live_verified", "WORKING"],
+  ["built", "reviewed", "BLOCKED"],
+  ["unknown", "planned", "WORKING"],
+  ["planned", "unknown", "WORKING"],
+  ["planned", "planned", "UNKNOWN"],
+  ["", "planned", "WORKING"],
+  ["planned", "", "WORKING"],
+  ["planned", "planned", ""],
 ] as const) {
   let rejected = false;
   try {
@@ -183,7 +297,280 @@ for (const invalid of [
   } catch {
     rejected = true;
   }
-  must(rejected, `Invalid release transition was accepted: ${invalid.join(" -> ")}.`);
+  must(
+    rejected,
+    `Invalid release transition was accepted: ${invalid.join(" -> ")}.`,
+  );
+}
+
+if (contract) {
+  const owner = contract.mutableStateAuthority.repository.split("/")[0] ?? "";
+  const candidate = "a".repeat(40);
+  const evidence = (kind: string, description: string): ReleaseEvidence => ({
+    kind,
+    url: "https://github.com/farazmunirgohar-vxa/Veroxa/issues/222",
+    description,
+    digest: null,
+  });
+  const genesis: ReleaseTransitionEvent = {
+    schemaVersion: 1,
+    recordKind: "veroxa_release_transition",
+    releaseId: contract.releaseId,
+    sequence: 0,
+    from: null,
+    to: "planned",
+    status: "WORKING",
+    candidateHead: null,
+    occurredAt: "2026-08-26T00:00:00Z",
+    previousEventSha256: null,
+    evidence: [
+      evidence("release_contract", "Immutable release contract fixture."),
+      evidence("connected_baseline", "Connected production baseline fixture."),
+    ],
+    blocker: null,
+  };
+  const built: ReleaseTransitionEvent = {
+    schemaVersion: 1,
+    recordKind: "veroxa_release_transition",
+    releaseId: contract.releaseId,
+    sequence: 1,
+    from: "planned",
+    to: "built",
+    status: "WORKING",
+    candidateHead: candidate,
+    occurredAt: "2026-08-26T00:01:00Z",
+    previousEventSha256: releaseEventSha256(genesis),
+    evidence: [
+      evidence("candidate_head", "Exact candidate head fixture."),
+      evidence("build_validation", "Build validation fixture passed."),
+    ],
+    blocker: null,
+  };
+  const reviewed: ReleaseTransitionEvent = {
+    schemaVersion: 1,
+    recordKind: "veroxa_release_transition",
+    releaseId: contract.releaseId,
+    sequence: 2,
+    from: "built",
+    to: "reviewed",
+    status: "WORKING",
+    candidateHead: candidate,
+    occurredAt: "2026-08-26T00:02:00Z",
+    previousEventSha256: releaseEventSha256(built),
+    evidence: [
+      evidence("independent_review", "Independent exact-head review fixture."),
+      evidence("hosted_workflows", "All hosted workflow fixtures passed."),
+    ],
+    blocker: null,
+  };
+  const testContract = {
+    ...contract,
+    mutableStateAuthority: {
+      ...contract.mutableStateAuthority,
+      genesisCommentId: 9000,
+      genesisEventSha256: releaseEventSha256(genesis),
+    },
+  };
+  const issue: GithubIssueSnapshot = {
+    number: testContract.mutableStateAuthority.issueNumber,
+    url: testContract.mutableStateAuthority.url,
+    state: "open",
+    body: `<!-- ${releaseLedgerMarker} -->\nRelease ID: \`${contract.releaseId}\``,
+    authorLogin: owner,
+  };
+  const rawComment = (
+    event: ReleaseTransitionEvent,
+    id: number,
+    timestamp: string,
+  ): GithubIssueCommentSnapshot => ({
+    id,
+    body: `<!-- veroxa-release-transition:v1\n${JSON.stringify(event, null, 2)}\n-->`,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    authorLogin: owner,
+  });
+  const validComments = [
+    rawComment(genesis, 9000, genesis.occurredAt),
+    rawComment(built, 9001, built.occurredAt),
+    rawComment(reviewed, 9002, reviewed.occurredAt),
+  ];
+  try {
+    const state = validateReleaseLedger(
+      testContract,
+      issue,
+      validComments,
+      candidate,
+    );
+    must(
+      state.currentGate === "reviewed" && state.candidateHead === candidate,
+      "Valid structured release ledger derived the wrong state.",
+    );
+  } catch (error) {
+    failures.push(`Valid structured release ledger rejected: ${String(error)}`);
+  }
+  const expectLedgerReject = (
+    name: string,
+    comments: GithubIssueCommentSnapshot[],
+    expectedHead = candidate,
+  ): void => {
+    let rejected = false;
+    try {
+      validateReleaseLedger(testContract, issue, comments, expectedHead);
+    } catch {
+      rejected = true;
+    }
+    must(rejected, `Ledger fixture ${name} was accepted.`);
+  };
+
+  const skipped: ReleaseTransitionEvent = {
+    ...reviewed,
+    sequence: 1,
+    from: "planned",
+    previousEventSha256: releaseEventSha256(genesis),
+    occurredAt: "2026-08-26T00:01:00Z",
+  };
+  expectLedgerReject("skipped gate", [
+    validComments[0]!,
+    rawComment(skipped, 9001, skipped.occurredAt),
+  ]);
+
+  const backward: ReleaseTransitionEvent = {
+    ...built,
+    sequence: 3,
+    from: "reviewed",
+    previousEventSha256: releaseEventSha256(reviewed),
+    occurredAt: "2026-08-26T00:03:00Z",
+  };
+  expectLedgerReject("backward gate", [
+    ...validComments,
+    rawComment(backward, 9003, backward.occurredAt),
+  ]);
+
+  const malformed = { ...validComments[1]! };
+  malformed.body = malformed.body.replace(
+    '"status": "WORKING"',
+    '"status": "UNKNOWN"',
+  );
+  expectLedgerReject("malformed runtime value", [validComments[0]!, malformed]);
+
+  const evidenceFree: ReleaseTransitionEvent = { ...built, evidence: [] };
+  expectLedgerReject("evidence-free gate", [
+    validComments[0]!,
+    rawComment(evidenceFree, 9001, evidenceFree.occurredAt),
+  ]);
+  expectLedgerReject("wrong candidate head", validComments, "b".repeat(40));
+
+  const rewritten = { ...validComments[1]!, updatedAt: "2026-08-26T00:01:01Z" };
+  expectLedgerReject("rewritten event", [validComments[0]!, rewritten]);
+
+  const forked = rawComment(built, 9002, "2026-08-26T00:02:00Z");
+  expectLedgerReject("forked sequence", [
+    validComments[0]!,
+    validComments[1]!,
+    forked,
+  ]);
+
+  const blockedWithoutDetails: ReleaseTransitionEvent = {
+    ...built,
+    sequence: 2,
+    from: "built",
+    to: "built",
+    status: "BLOCKED",
+    occurredAt: "2026-08-26T00:02:00Z",
+    previousEventSha256: releaseEventSha256(built),
+    evidence: [
+      evidence("failure_record", "Failure evidence without blocker fixture."),
+    ],
+    blocker: null,
+  };
+  expectLedgerReject("blocked event without blocker", [
+    validComments[0]!,
+    validComments[1]!,
+    rawComment(blockedWithoutDetails, 9002, blockedWithoutDetails.occurredAt),
+  ]);
+
+  let duplicateIssueStateRejected = false;
+  try {
+    validateReleaseLedger(
+      testContract,
+      { ...issue, body: `${issue.body}\n- Status: WORKING` },
+      validComments,
+      candidate,
+    );
+  } catch {
+    duplicateIssueStateRejected = true;
+  }
+  must(
+    duplicateIssueStateRejected,
+    "Ledger accepted a second mutable status copy in the issue body.",
+  );
+
+  must(
+    formatReleaseEventComment(genesis) === validComments[0]!.body,
+    "Release event formatter drifted from the parser fixture.",
+  );
+}
+
+try {
+  const candidate = "1".repeat(40);
+  const base = "2".repeat(40);
+  const integration = "3".repeat(40);
+  const trees = new Map<string, string>([
+    ["HEAD", integration],
+    ["HEAD^{tree}", "4".repeat(40)],
+    [`${candidate}^{tree}`, "5".repeat(40)],
+    [`${base}^{tree}`, "6".repeat(40)],
+  ]);
+  const identity = resolveAttestationGitIdentity(
+    {
+      revParse: (ref) => trees.get(ref) ?? "",
+      commitParents: () => [base, candidate],
+    },
+    {
+      eventName: "pull_request",
+      event: {
+        pull_request: { head: { sha: candidate }, base: { sha: base } },
+      },
+      ref: "refs/pull/223/merge",
+      headRef: "fix/release-controller-v1-20260826",
+      baseRef: "main",
+    },
+  );
+  must(
+    identity.candidateHead !== identity.checkoutCommit,
+    "PR fixture collapsed candidate and checkout identities.",
+  );
+  must(
+    identity.integrationParentsVerified,
+    "PR fixture did not verify both synthetic merge parents.",
+  );
+
+  let badParentsRejected = false;
+  try {
+    resolveAttestationGitIdentity(
+      {
+        revParse: (ref) => trees.get(ref) ?? "",
+        commitParents: () => [candidate, base],
+      },
+      {
+        eventName: "pull_request",
+        event: {
+          pull_request: { head: { sha: candidate }, base: { sha: base } },
+        },
+        ref: "refs/pull/223/merge",
+        headRef: "fix/release-controller-v1-20260826",
+        baseRef: "main",
+      },
+    );
+  } catch {
+    badParentsRejected = true;
+  }
+  must(
+    badParentsRejected,
+    "Attestation accepted a synthetic merge with swapped parents.",
+  );
+} catch (error) {
+  failures.push(`Attestation identity fixture failed: ${String(error)}`);
 }
 
 if (failures.length > 0) {

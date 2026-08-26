@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "recordKind": "veroxa_current_state",
   "updatedAt": "2026-08-26T02:10:43Z",
   "snapshotOnly": true,
@@ -8,12 +8,10 @@
     "releaseContract": "artifacts/veroxa/docs/release/CURRENT_RELEASE.json",
     "mutableReleaseLedger": "https://github.com/farazmunirgohar-vxa/Veroxa/issues/222"
   },
-  "activeRelease": {
+  "releaseReference": {
     "releaseId": "release-controller-v1-20260826",
-    "status": "WORKING",
-    "currentGate": "built",
-    "nextGate": "reviewed",
-    "blocker": null
+    "ledger": "https://github.com/farazmunirgohar-vxa/Veroxa/issues/222",
+    "mutableStateStoredHere": false
   },
   "production": {
     "github": {
@@ -64,10 +62,5 @@
     "websiteWrites": false,
     "externalScheduling": false,
     "externalPublishing": false
-  },
-  "remainingWork": [
-    "pass hosted checks and independent exact-head review, then merge the controller",
-    "checkpoint the aligned Sites source and capture an exact deployment id",
-    "perform final connected readback and close GitHub issue #222"
-  ]
+  }
 }

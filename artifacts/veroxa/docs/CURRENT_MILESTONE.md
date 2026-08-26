@@ -3,10 +3,12 @@
 The immediate outcome is to make one Veroxa task progress through durable,
 evidence-backed gates without repeated refreshes or reconstructed status.
 
-GitHub issue #222 is the sole mutable ledger. The repository holds one compact
-contract and one dated state snapshot. Historical release manifests, hashes,
-candidate dispatchers, and duplicated status narratives are no longer active
-release gates.
+GitHub issue #222 is the sole mutable ledger. Its append-only, hash-chained
+transition comments are the only source for current gate, status, candidate,
+and blocker state. The repository holds one compact contract and one dated
+production snapshot, never a second mutable release-state copy. Historical
+release manifests, candidate dispatchers, and duplicated status narratives are
+no longer active release gates.
 
 ## Production baseline
 

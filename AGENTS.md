@@ -24,6 +24,11 @@ Every task that can reach production uses exactly one mutable GitHub issue as
 its release ledger. The repository contract points to that issue and must not
 duplicate its changing gate state.
 
+Mutable state exists only as append-only `veroxa-release-transition:v1` issue
+comments. Each event is runtime-validated, hash-chained to its predecessor, and
+the genesis comment ID/hash is pinned in the repository contract. Never edit an
+event comment; record a correction, failure, or recovery as the next event.
+
 The ordered gates are:
 
 `planned -> built -> reviewed -> merged -> database_applied -> site_deployed -> live_verified -> closed`
@@ -38,7 +43,8 @@ Only these user-facing statuses are allowed:
 
 Rules:
 
-- Advance one gate at a time and attach evidence before checking it off.
+- Advance one gate at a time and attach the gate-specific evidence in the new
+  structured event.
 - Do not skip the database or Sites gates when no runtime source changed;
   record an exact unchanged-state readback instead.
 - A failed attempt stays in the issue as evidence. Record the precise failing
