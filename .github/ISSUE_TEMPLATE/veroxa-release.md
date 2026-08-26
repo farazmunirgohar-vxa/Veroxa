@@ -35,9 +35,18 @@ comments. Never copy those mutable fields into this body or `CURRENT_STATE`.
 3. Never edit an event comment. Corrections and failures are new events.
 4. Pin the first comment's `genesisCommentId` and `genesisEventSha256` in the
    release contract.
-5. Advance only:
+5. Lock the issue before CI. Non-owner marker comments are ignored, never
+   interpreted as ledger events.
+6. CI writes the validated event count, final comment ID, and final hash into
+   the candidate attestation. Immediately before merge, rerun CI after the
+   `reviewed` event and compare that tail commitment with the live issue.
+7. Advance only:
    `planned -> built -> reviewed -> merged -> database_applied -> site_deployed -> live_verified -> closed`.
-6. Use only `WORKING`, `BLOCKED`, `LIVE_VERIFIED`, or `CLOSED`.
+   A material defect after review is recorded as `reviewed`/`BLOCKED`, then a
+   replacement candidate resets `reviewed -> built` and requires fresh checks
+   and review. A failed closeout is `live_verified`/`BLOCKED`; recovery requires
+   fresh live and role/lock readback. `closed` is terminal.
+8. Use only `WORKING`, `BLOCKED`, `LIVE_VERIFIED`, or `CLOSED`.
 
 ```text
 <!-- veroxa-release-transition:v1

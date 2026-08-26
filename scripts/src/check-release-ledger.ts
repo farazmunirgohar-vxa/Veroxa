@@ -1,7 +1,9 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseReleaseContract } from "./release-controller";
 import {
+  createReleaseLedgerTailCommitment,
+  parseReleaseLedgerTailCommitment,
   validateReleaseLedger,
   type GithubIssueCommentSnapshot,
   type GithubIssueSnapshot,
@@ -68,10 +70,14 @@ const normalizeIssue = (value: unknown): GithubIssueSnapshot => {
   if (state !== "open" && state !== "closed") {
     throw new Error("GitHub issue state is invalid.");
   }
+  if (typeof value.locked !== "boolean") {
+    throw new Error("GitHub issue locked state is invalid.");
+  }
   return {
     number: requiredNumber(value.number, "issue.number"),
     url: requiredString(value.html_url, "issue.html_url"),
     state,
+    locked: value.locked,
     body: requiredString(value.body, "issue.body"),
     authorLogin: requiredString(user.login, "issue.user.login"),
   };
@@ -126,14 +132,30 @@ for (let page = 1; ; page += 1) {
   if (response.data.length < 100) break;
 }
 
+const expectedTailInput = process.env.VEROXA_EXPECTED_LEDGER_TAIL_INPUT;
+const expectedTail = expectedTailInput
+  ? parseReleaseLedgerTailCommitment(
+      JSON.parse(readFileSync(expectedTailInput, "utf8")),
+    )
+  : null;
 const state = validateReleaseLedger(
   contract,
   issue,
   comments,
   pullRequestCandidate(),
+  expectedTail,
 );
+const tail = createReleaseLedgerTailCommitment(contract, state);
+const checkpointOutput = process.env.VEROXA_LEDGER_CHECKPOINT_OUTPUT;
+if (checkpointOutput) {
+  writeFileSync(checkpointOutput, `${JSON.stringify(tail, null, 2)}\n`, {
+    encoding: "utf8",
+    mode: 0o600,
+  });
+}
 console.log(
   `PASS: live GitHub ledger ${contract.mutableStateAuthority.url} has ${state.eventCount} ` +
     `immutable chained events; current gate=${state.currentGate}, status=${state.status}, ` +
-    `candidate=${state.candidateHead ?? "not-yet-built"}.`,
+    `candidate=${state.candidateHead ?? "not-yet-built"}, tailComment=${state.lastEventCommentId}, ` +
+    `tailSha256=${state.lastEventSha256}, ignoredUntrustedMarkers=${state.ignoredUntrustedMarkerComments}.`,
 );

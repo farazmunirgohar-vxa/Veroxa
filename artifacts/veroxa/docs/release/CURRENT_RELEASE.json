@@ -79,6 +79,7 @@
     "sourceIntentIsNotProductionEvidence": true,
     "failedAttemptsRemainInLedger": true,
     "unchangedPlatformsRequireReadback": true,
-    "secretsAndPrivatePayloadsForbidden": true
+    "secretsAndPrivatePayloadsForbidden": true,
+    "ledgerTailBoundIntoAttestation": true
   }
 }

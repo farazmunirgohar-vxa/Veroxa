@@ -18,6 +18,27 @@ const attestationWorkflowFailures = (source: string): string[] => {
   const localFailures: string[] = [];
   const code = executableYaml(source);
   const stepBlocks = code.split(/(?=^\s*- name:)/m);
+  const ledger = stepBlocks.find((block) =>
+    /^\s*- name:\s*Validate live structured release ledger\s*$/m.test(block),
+  );
+  if (!ledger) {
+    localFailures.push("missing live ledger validation step");
+  } else {
+    if (
+      !/^\s*VEROXA_LEDGER_CHECKPOINT_OUTPUT:\s*\$\{\{ runner\.temp \}\}\/veroxa-release-ledger-tail\.json\s*$/m.test(
+        ledger,
+      )
+    ) {
+      localFailures.push("live ledger tail output path is not pinned");
+    }
+    if (
+      !/^\s*run:\s*pnpm --filter @workspace\/scripts run check-release-ledger\s*$/m.test(
+        ledger,
+      )
+    ) {
+      localFailures.push("live ledger validation step is not executable");
+    }
+  }
   const generate = stepBlocks.find((block) =>
     /^\s*- name:\s*Generate exact-candidate deployment attestation\s*$/m.test(
       block,
@@ -32,6 +53,15 @@ const attestationWorkflowFailures = (source: string): string[] => {
       )
     ) {
       localFailures.push("generation step output path is not pinned");
+    }
+    if (
+      !/^\s*VEROXA_LEDGER_CHECKPOINT_INPUT:\s*\$\{\{ runner\.temp \}\}\/veroxa-release-ledger-tail\.json\s*$/m.test(
+        generate,
+      )
+    ) {
+      localFailures.push(
+        "generation step does not consume the validated ledger tail",
+      );
     }
     if (
       !/^\s*run:\s*pnpm --filter @workspace\/scripts run generate-deployment-attestation\s*$/m.test(
@@ -186,6 +216,11 @@ const markerOnly = ci.replace(
 must(
   attestationWorkflowFailures(markerOnly).length > 0,
   "Attestation policy accepted a generator marker that appeared only in a comment.",
+);
+const unboundTail = ci.replace(/^\s*VEROXA_LEDGER_CHECKPOINT_INPUT:.*$/m, "");
+must(
+  attestationWorkflowFailures(unboundTail).length > 0,
+  "Attestation policy accepted a generator without the validated ledger tail.",
 );
 
 if (failures.length > 0) {

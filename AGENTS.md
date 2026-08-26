@@ -28,6 +28,8 @@ Mutable state exists only as append-only `veroxa-release-transition:v1` issue
 comments. Each event is runtime-validated, hash-chained to its predecessor, and
 the genesis comment ID/hash is pinned in the repository contract. Never edit an
 event comment; record a correction, failure, or recovery as the next event.
+Keep the ledger issue locked. Ignore marker text from non-authoritative authors;
+it is not release state and must not be able to deny CI.
 
 The ordered gates are:
 
@@ -51,6 +53,14 @@ Rules:
   gate, rollback state, and next safe action instead of reconstructing it later.
 - One task has one release issue, one source branch, one pull request, and one
   current blocker. Do not create competing status packets.
+- A material defect after review records a same-gate blocker, then resets
+  `reviewed -> built` with a replacement candidate. It must pass fresh hosted
+  checks and fresh exact-head review. A closeout failure is recorded at
+  `live_verified`, recovered only with new live/role/lock readback. `closed` is
+  terminal; later work starts a new release.
+- CI must bind event count, final comment ID, and final event hash into the
+  candidate attestation. Immediately before merge, rerun CI after the
+  `reviewed` event and compare its tail commitment with the locked live issue.
 - Never store credentials, bypass tokens, customer media, or private payloads
   in the ledger.
 

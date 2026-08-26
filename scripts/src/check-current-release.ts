@@ -7,6 +7,7 @@ import {
   validateReleaseTransition,
 } from "./release-controller";
 import {
+  createReleaseLedgerTailCommitment,
   formatReleaseEventComment,
   releaseEventSha256,
   releaseLedgerMarker,
@@ -274,16 +275,20 @@ try {
   validateReleaseTransition("planned", "built", "WORKING");
   validateReleaseTransition("built", "built", "BLOCKED");
   validateReleaseTransition("site_deployed", "live_verified", "LIVE_VERIFIED");
+  validateReleaseTransition("live_verified", "live_verified", "BLOCKED");
+  validateReleaseTransition("live_verified", "live_verified", "LIVE_VERIFIED");
+  validateReleaseTransition("reviewed", "built", "WORKING");
   validateReleaseTransition("live_verified", "closed", "CLOSED");
 } catch (error) {
   failures.push(`Valid release transition rejected: ${String(error)}`);
 }
 for (const invalid of [
   ["planned", "reviewed", "WORKING"],
-  ["reviewed", "built", "WORKING"],
+  ["reviewed", "built", "BLOCKED"],
   ["merged", "database_applied", "CLOSED"],
   ["site_deployed", "live_verified", "WORKING"],
   ["built", "reviewed", "BLOCKED"],
+  ["closed", "closed", "BLOCKED"],
   ["unknown", "planned", "WORKING"],
   ["planned", "unknown", "WORKING"],
   ["planned", "planned", "UNKNOWN"],
@@ -375,6 +380,7 @@ if (contract) {
     number: testContract.mutableStateAuthority.issueNumber,
     url: testContract.mutableStateAuthority.url,
     state: "open",
+    locked: true,
     body: `<!-- ${releaseLedgerMarker} -->\nRelease ID: \`${contract.releaseId}\``,
     authorLogin: owner,
   };
@@ -394,6 +400,8 @@ if (contract) {
     rawComment(built, 9001, built.occurredAt),
     rawComment(reviewed, 9002, reviewed.occurredAt),
   ];
+  let validTail: ReturnType<typeof createReleaseLedgerTailCommitment> | null =
+    null;
   try {
     const state = validateReleaseLedger(
       testContract,
@@ -405,6 +413,7 @@ if (contract) {
       state.currentGate === "reviewed" && state.candidateHead === candidate,
       "Valid structured release ledger derived the wrong state.",
     );
+    validTail = createReleaseLedgerTailCommitment(testContract, state);
   } catch (error) {
     failures.push(`Valid structured release ledger rejected: ${String(error)}`);
   }
@@ -412,10 +421,20 @@ if (contract) {
     name: string,
     comments: GithubIssueCommentSnapshot[],
     expectedHead = candidate,
+    expectedTail: ReturnType<
+      typeof createReleaseLedgerTailCommitment
+    > | null = null,
+    issueSnapshot = issue,
   ): void => {
     let rejected = false;
     try {
-      validateReleaseLedger(testContract, issue, comments, expectedHead);
+      validateReleaseLedger(
+        testContract,
+        issueSnapshot,
+        comments,
+        expectedHead,
+        expectedTail,
+      );
     } catch {
       rejected = true;
     }
@@ -460,6 +479,48 @@ if (contract) {
   ]);
   expectLedgerReject("wrong candidate head", validComments, "b".repeat(40));
 
+  if (validTail) {
+    expectLedgerReject(
+      "deleted final event against tail commitment",
+      validComments.slice(0, -1),
+      candidate,
+      validTail,
+    );
+  }
+
+  expectLedgerReject("unlocked issue", validComments, candidate, null, {
+    ...issue,
+    locked: false,
+  });
+  const outsiderProse: GithubIssueCommentSnapshot = {
+    id: 8998,
+    body: "outsider mention: veroxa-release-transition:v1",
+    createdAt: "2026-08-25T23:58:00Z",
+    updatedAt: "2026-08-25T23:58:00Z",
+    authorLogin: "untrusted-user",
+  };
+  const outsiderEvent = {
+    ...rawComment(reviewed, 9003, "2026-08-26T00:03:00Z"),
+    authorLogin: "untrusted-user",
+  };
+  try {
+    const state = validateReleaseLedger(
+      testContract,
+      issue,
+      [...validComments, outsiderProse, outsiderEvent],
+      candidate,
+      validTail,
+    );
+    must(
+      state.ignoredUntrustedMarkerComments === 2,
+      "Ledger did not report both ignored outsider marker comments.",
+    );
+  } catch (error) {
+    failures.push(
+      `Outsider marker comments caused denial of service: ${String(error)}`,
+    );
+  }
+
   const rewritten = { ...validComments[1]!, updatedAt: "2026-08-26T00:01:01Z" };
   expectLedgerReject("rewritten event", [validComments[0]!, rewritten]);
 
@@ -488,6 +549,232 @@ if (contract) {
     validComments[1]!,
     rawComment(blockedWithoutDetails, 9002, blockedWithoutDetails.occurredAt),
   ]);
+
+  const builtBlocked: ReleaseTransitionEvent = {
+    ...blockedWithoutDetails,
+    evidence: [evidence("failure_record", "Recorded build failure fixture.")],
+    blocker: {
+      summary: "Build fixture has a review defect.",
+      nextSafeAction: "Repair the fixture and bind the replacement evidence.",
+    },
+  };
+  const builtRecovered: ReleaseTransitionEvent = {
+    ...built,
+    sequence: 3,
+    from: "built",
+    to: "built",
+    status: "WORKING",
+    occurredAt: "2026-08-26T00:03:00Z",
+    previousEventSha256: releaseEventSha256(builtBlocked),
+    evidence: [
+      evidence("candidate_head", "Recovered candidate head fixture."),
+      evidence("fix_validation", "Recovered build validation fixture."),
+    ],
+    blocker: null,
+  };
+  const failureRecoveryComments = [
+    validComments[0]!,
+    validComments[1]!,
+    rawComment(builtBlocked, 9002, builtBlocked.occurredAt),
+    rawComment(builtRecovered, 9003, builtRecovered.occurredAt),
+  ];
+  try {
+    const recovered = validateReleaseLedger(
+      testContract,
+      issue,
+      failureRecoveryComments,
+      candidate,
+    );
+    const recoveryTail = createReleaseLedgerTailCommitment(
+      testContract,
+      recovered,
+    );
+    expectLedgerReject(
+      "deleted failure and recovery suffix against tail commitment",
+      failureRecoveryComments.slice(0, 2),
+      candidate,
+      recoveryTail,
+    );
+  } catch (error) {
+    failures.push(`Failure/recovery tail fixture failed: ${String(error)}`);
+  }
+
+  const reviewBlocked: ReleaseTransitionEvent = {
+    ...reviewed,
+    sequence: 3,
+    from: "reviewed",
+    to: "reviewed",
+    status: "BLOCKED",
+    occurredAt: "2026-08-26T00:03:00Z",
+    previousEventSha256: releaseEventSha256(reviewed),
+    evidence: [
+      evidence("failure_record", "Post-review material defect fixture."),
+    ],
+    blocker: {
+      summary: "Reviewed candidate requires a material fix.",
+      nextSafeAction:
+        "Reset to built with a replacement candidate and review it again.",
+    },
+  };
+  const replacementCandidate = "c".repeat(40);
+  const reviewReset: ReleaseTransitionEvent = {
+    ...built,
+    sequence: 4,
+    from: "reviewed",
+    to: "built",
+    status: "WORKING",
+    candidateHead: replacementCandidate,
+    occurredAt: "2026-08-26T00:04:00Z",
+    previousEventSha256: releaseEventSha256(reviewBlocked),
+    evidence: [
+      evidence("candidate_head", "Replacement post-review candidate fixture."),
+      evidence("fix_validation", "Material fix validation fixture passed."),
+      evidence(
+        "review_reset",
+        "Prior review invalidated; fresh review required.",
+      ),
+    ],
+    blocker: null,
+  };
+  const reviewResetComments = [
+    ...validComments,
+    rawComment(reviewBlocked, 9003, reviewBlocked.occurredAt),
+    rawComment(reviewReset, 9004, reviewReset.occurredAt),
+  ];
+  try {
+    const resetState = validateReleaseLedger(
+      testContract,
+      issue,
+      reviewResetComments,
+      replacementCandidate,
+    );
+    must(
+      resetState.currentGate === "built" &&
+        resetState.candidateHead === replacementCandidate,
+      "Post-review material fix did not reset the release to built.",
+    );
+  } catch (error) {
+    failures.push(`Post-review reset fixture failed: ${String(error)}`);
+  }
+  expectLedgerReject(
+    "review reset without preceding blocker",
+    [
+      ...validComments,
+      rawComment(
+        {
+          ...reviewReset,
+          sequence: 3,
+          occurredAt: "2026-08-26T00:03:00Z",
+          previousEventSha256: releaseEventSha256(reviewed),
+        },
+        9003,
+        "2026-08-26T00:03:00Z",
+      ),
+    ],
+    replacementCandidate,
+  );
+  expectLedgerReject("review reset without replacement head", [
+    ...validComments,
+    rawComment(reviewBlocked, 9003, reviewBlocked.occurredAt),
+    rawComment(
+      { ...reviewReset, candidateHead: candidate },
+      9004,
+      reviewReset.occurredAt,
+    ),
+  ]);
+
+  const merged: ReleaseTransitionEvent = {
+    ...reviewed,
+    sequence: 3,
+    from: "reviewed",
+    to: "merged",
+    occurredAt: "2026-08-26T00:03:00Z",
+    previousEventSha256: releaseEventSha256(reviewed),
+    evidence: [evidence("merge_commit", "Exact merge commit fixture.")],
+  };
+  const databaseApplied: ReleaseTransitionEvent = {
+    ...merged,
+    sequence: 4,
+    from: "merged",
+    to: "database_applied",
+    occurredAt: "2026-08-26T00:04:00Z",
+    previousEventSha256: releaseEventSha256(merged),
+    evidence: [
+      evidence("supabase_readback", "Production database readback fixture."),
+    ],
+  };
+  const siteDeployed: ReleaseTransitionEvent = {
+    ...databaseApplied,
+    sequence: 5,
+    from: "database_applied",
+    to: "site_deployed",
+    occurredAt: "2026-08-26T00:05:00Z",
+    previousEventSha256: releaseEventSha256(databaseApplied),
+    evidence: [evidence("sites_deployment", "Exact Sites deployment fixture.")],
+  };
+  const liveVerified: ReleaseTransitionEvent = {
+    ...siteDeployed,
+    sequence: 6,
+    from: "site_deployed",
+    to: "live_verified",
+    status: "LIVE_VERIFIED",
+    occurredAt: "2026-08-26T00:06:00Z",
+    previousEventSha256: releaseEventSha256(siteDeployed),
+    evidence: [
+      evidence("live_readback", "Exact live readback fixture."),
+      evidence(
+        "role_lock_verification",
+        "Role and runtime lock verification fixture.",
+      ),
+    ],
+  };
+  const closeoutBlocked: ReleaseTransitionEvent = {
+    ...liveVerified,
+    sequence: 7,
+    from: "live_verified",
+    to: "live_verified",
+    status: "BLOCKED",
+    occurredAt: "2026-08-26T00:07:00Z",
+    previousEventSha256: releaseEventSha256(liveVerified),
+    evidence: [
+      evidence("failure_record", "Closeout readback failure fixture."),
+    ],
+    blocker: {
+      summary: "Final closeout readback temporarily disagrees.",
+      nextSafeAction: "Reconcile production and repeat the full live readback.",
+    },
+  };
+  const closeoutRecovered: ReleaseTransitionEvent = {
+    ...liveVerified,
+    sequence: 8,
+    from: "live_verified",
+    to: "live_verified",
+    occurredAt: "2026-08-26T00:08:00Z",
+    previousEventSha256: releaseEventSha256(closeoutBlocked),
+  };
+  try {
+    const closeoutState = validateReleaseLedger(
+      testContract,
+      issue,
+      [
+        ...validComments,
+        rawComment(merged, 9003, merged.occurredAt),
+        rawComment(databaseApplied, 9004, databaseApplied.occurredAt),
+        rawComment(siteDeployed, 9005, siteDeployed.occurredAt),
+        rawComment(liveVerified, 9006, liveVerified.occurredAt),
+        rawComment(closeoutBlocked, 9007, closeoutBlocked.occurredAt),
+        rawComment(closeoutRecovered, 9008, closeoutRecovered.occurredAt),
+      ],
+      candidate,
+    );
+    must(
+      closeoutState.currentGate === "live_verified" &&
+        closeoutState.status === "LIVE_VERIFIED",
+      "Live closeout blocker/recovery did not restore LIVE_VERIFIED.",
+    );
+  } catch (error) {
+    failures.push(`Live closeout recovery fixture failed: ${String(error)}`);
+  }
 
   let duplicateIssueStateRejected = false;
   try {

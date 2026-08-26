@@ -181,14 +181,16 @@
         "sourceIntentIsNotProductionEvidence",
         "failedAttemptsRemainInLedger",
         "unchangedPlatformsRequireReadback",
-        "secretsAndPrivatePayloadsForbidden"
+        "secretsAndPrivatePayloadsForbidden",
+        "ledgerTailBoundIntoAttestation"
       ],
       "properties": {
         "connectedReadbackOutranksRepositorySnapshots": { "const": true },
         "sourceIntentIsNotProductionEvidence": { "const": true },
         "failedAttemptsRemainInLedger": { "const": true },
         "unchangedPlatformsRequireReadback": { "const": true },
-        "secretsAndPrivatePayloadsForbidden": { "const": true }
+        "secretsAndPrivatePayloadsForbidden": { "const": true },
+        "ledgerTailBoundIntoAttestation": { "const": true }
       }
     }
   }

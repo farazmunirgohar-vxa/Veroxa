@@ -52,11 +52,13 @@ jobs:
       - name: Validate live structured release ledger
         env:
           GH_TOKEN: ${{ github.token }}
+          VEROXA_LEDGER_CHECKPOINT_OUTPUT: ${{ runner.temp }}/veroxa-release-ledger-tail.json
         run: pnpm --filter @workspace/scripts run check-release-ledger
 
       - name: Generate exact-candidate deployment attestation
         env:
           VEROXA_ATTESTATION_OUTPUT: ${{ runner.temp }}/veroxa-deployment-attestation.json
+          VEROXA_LEDGER_CHECKPOINT_INPUT: ${{ runner.temp }}/veroxa-release-ledger-tail.json
         run: pnpm --filter @workspace/scripts run generate-deployment-attestation
 
       - name: Upload exact-candidate deployment attestation

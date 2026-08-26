@@ -468,6 +468,7 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
       "failedAttemptsRemainInLedger",
       "unchangedPlatformsRequireReadback",
       "secretsAndPrivatePayloadsForbidden",
+      "ledgerTailBoundIntoAttestation",
     ],
     "release.evidencePolicy",
     failures,
@@ -499,7 +500,9 @@ export function validateReleaseTransition(
   }
   const fromIndex = releaseStages.indexOf(from);
   const toIndex = releaseStages.indexOf(to);
-  if (toIndex < fromIndex || toIndex > fromIndex + 1) {
+  const isReviewedReset =
+    from === "reviewed" && to === "built" && status === "WORKING";
+  if (!isReviewedReset && (toIndex < fromIndex || toIndex > fromIndex + 1)) {
     throw new Error(`Invalid release transition: ${from} -> ${to}.`);
   }
   if (status === "BLOCKED" && to !== from) {
@@ -507,8 +510,17 @@ export function validateReleaseTransition(
       "BLOCKED status must record a failure at the current gate.",
     );
   }
-  if (to === "live_verified" && status !== "LIVE_VERIFIED") {
-    throw new Error("The live_verified gate requires LIVE_VERIFIED status.");
+  if (
+    to === "live_verified" &&
+    !(
+      (from === "live_verified" &&
+        (status === "BLOCKED" || status === "LIVE_VERIFIED")) ||
+      (from !== "live_verified" && status === "LIVE_VERIFIED")
+    )
+  ) {
+    throw new Error(
+      "The live_verified gate requires LIVE_VERIFIED status except for a same-gate blocker.",
+    );
   }
   if (to === "closed" && status !== "CLOSED") {
     throw new Error("The closed gate requires CLOSED status.");

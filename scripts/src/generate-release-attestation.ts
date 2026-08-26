@@ -7,6 +7,7 @@ import {
   type AttestationGitReader,
 } from "./release-attestation-core";
 import { parseReleaseContract } from "./release-controller";
+import { parseReleaseLedgerTailCommitment } from "./release-ledger";
 
 const root = resolve(import.meta.dirname, "../..");
 const runGit = (args: string[]): string =>
@@ -62,6 +63,36 @@ const contractBytes = readAt(git.candidateHead, contractPath);
 const contract = parseReleaseContract(
   JSON.parse(contractBytes.toString("utf8")),
 );
+const ledgerCheckpointInput = process.env.VEROXA_LEDGER_CHECKPOINT_INPUT;
+if (!ledgerCheckpointInput) {
+  throw new Error(
+    "VEROXA_LEDGER_CHECKPOINT_INPUT is required; validate the live ledger before attesting.",
+  );
+}
+const ledgerTail = parseReleaseLedgerTailCommitment(
+  JSON.parse(readFileSync(ledgerCheckpointInput, "utf8")),
+);
+if (
+  ledgerTail.releaseId !== contract.releaseId ||
+  ledgerTail.issueNumber !== contract.mutableStateAuthority.issueNumber
+) {
+  throw new Error(
+    "Validated ledger tail does not belong to the candidate release contract.",
+  );
+}
+if (!ledgerTail.candidateHead || ledgerTail.status === "BLOCKED") {
+  throw new Error(
+    "Deployment attestation requires a non-blocked ledger with an exact candidate head.",
+  );
+}
+if (
+  git.eventName === "pull_request" &&
+  ledgerTail.candidateHead !== git.candidateHead
+) {
+  throw new Error(
+    "Validated ledger tail candidate does not match the pull-request head.",
+  );
+}
 const sitesFiles = trackedFilesAt(git.candidateHead, "artifacts/veroxa-sites");
 const rootMigrationFiles = trackedFilesAt(
   git.candidateHead,
@@ -95,6 +126,7 @@ const attestation = {
     ledger: contract.mutableStateAuthority.url,
     contractPath,
     contractSha256: sha256(contractBytes),
+    ledgerTail,
   },
   git: {
     candidateHead: git.candidateHead,

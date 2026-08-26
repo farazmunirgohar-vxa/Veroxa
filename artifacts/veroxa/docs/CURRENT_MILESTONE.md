@@ -10,6 +10,10 @@ production snapshot, never a second mutable release-state copy. Historical
 release manifests, candidate dispatchers, and duplicated status narratives are
 no longer active release gates.
 
+The issue remains locked against public comments. CI commits the validated
+ledger tail (event count, final comment ID, and final hash) into the exact-head
+attestation, and that tail is rebound immediately before merge.
+
 ## Production baseline
 
 The restaurant setup checklist retirement is now reconciled in production:

@@ -43,6 +43,7 @@ export interface GithubIssueSnapshot {
   number: number;
   url: string;
   state: "open" | "closed";
+  locked: boolean;
   body: string;
   authorLogin: string;
 }
@@ -60,7 +61,22 @@ export interface ValidatedReleaseLedger {
   status: ReleaseStatus;
   candidateHead: string | null;
   eventCount: number;
+  lastEventCommentId: number;
   lastEventSha256: string;
+  ignoredUntrustedMarkerComments: number;
+}
+
+export interface ReleaseLedgerTailCommitment {
+  schemaVersion: 1;
+  recordKind: "veroxa_release_ledger_tail";
+  releaseId: string;
+  issueNumber: number;
+  eventCount: number;
+  finalCommentId: number;
+  finalEventSha256: string;
+  candidateHead: string | null;
+  currentGate: ReleaseStage;
+  status: ReleaseStatus;
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -112,6 +128,106 @@ export const stableJson = (value: unknown): string =>
 
 export const releaseEventSha256 = (event: ReleaseTransitionEvent): string =>
   createHash("sha256").update(stableJson(event)).digest("hex");
+
+export function parseReleaseLedgerTailCommitment(
+  value: unknown,
+): ReleaseLedgerTailCommitment {
+  if (!isObject(value))
+    throw new Error("release ledger tail must be an object.");
+  exactKeys(
+    value,
+    [
+      "schemaVersion",
+      "recordKind",
+      "releaseId",
+      "issueNumber",
+      "eventCount",
+      "finalCommentId",
+      "finalEventSha256",
+      "candidateHead",
+      "currentGate",
+      "status",
+    ],
+    "releaseLedgerTail",
+  );
+  if (value.schemaVersion !== 1) {
+    throw new Error("releaseLedgerTail.schemaVersion must be 1.");
+  }
+  if (value.recordKind !== "veroxa_release_ledger_tail") {
+    throw new Error(
+      "releaseLedgerTail.recordKind must be veroxa_release_ledger_tail.",
+    );
+  }
+  const releaseId = requiredString(
+    value.releaseId,
+    "releaseLedgerTail.releaseId",
+    3,
+  );
+  for (const [field, fieldValue] of [
+    ["issueNumber", value.issueNumber],
+    ["eventCount", value.eventCount],
+    ["finalCommentId", value.finalCommentId],
+  ] as const) {
+    if (
+      typeof fieldValue !== "number" ||
+      !Number.isInteger(fieldValue) ||
+      fieldValue < 1
+    ) {
+      throw new Error(`releaseLedgerTail.${field} must be a positive integer.`);
+    }
+  }
+  if (
+    typeof value.finalEventSha256 !== "string" ||
+    !sha256Pattern.test(value.finalEventSha256)
+  ) {
+    throw new Error(
+      "releaseLedgerTail.finalEventSha256 must be a lowercase SHA-256 digest.",
+    );
+  }
+  if (
+    value.candidateHead !== null &&
+    (typeof value.candidateHead !== "string" ||
+      !commitPattern.test(value.candidateHead))
+  ) {
+    throw new Error(
+      "releaseLedgerTail.candidateHead must be null or a lowercase 40-character commit.",
+    );
+  }
+  if (!isReleaseStage(value.currentGate)) {
+    throw new Error("releaseLedgerTail.currentGate is invalid.");
+  }
+  if (!isReleaseStatus(value.status)) {
+    throw new Error("releaseLedgerTail.status is invalid.");
+  }
+  return {
+    schemaVersion: 1,
+    recordKind: "veroxa_release_ledger_tail",
+    releaseId,
+    issueNumber: value.issueNumber as number,
+    eventCount: value.eventCount as number,
+    finalCommentId: value.finalCommentId as number,
+    finalEventSha256: value.finalEventSha256,
+    candidateHead: value.candidateHead as string | null,
+    currentGate: value.currentGate,
+    status: value.status,
+  };
+}
+
+export const createReleaseLedgerTailCommitment = (
+  contract: ReleaseContract,
+  state: ValidatedReleaseLedger,
+): ReleaseLedgerTailCommitment => ({
+  schemaVersion: 1,
+  recordKind: "veroxa_release_ledger_tail",
+  releaseId: contract.releaseId,
+  issueNumber: contract.mutableStateAuthority.issueNumber,
+  eventCount: state.eventCount,
+  finalCommentId: state.lastEventCommentId,
+  finalEventSha256: state.lastEventSha256,
+  candidateHead: state.candidateHead,
+  currentGate: state.currentGate,
+  status: state.status,
+});
 
 const requiredEvidence: Record<ReleaseStage, readonly string[]> = {
   planned: ["release_contract", "connected_baseline"],
@@ -338,6 +454,7 @@ export function validateReleaseLedger(
   issue: GithubIssueSnapshot,
   comments: readonly GithubIssueCommentSnapshot[],
   expectedCandidateHead: string | null = null,
+  expectedTail: ReleaseLedgerTailCommitment | null = null,
 ): ValidatedReleaseLedger {
   const authority = contract.mutableStateAuthority;
   if (authority.eventMarker !== releaseEventMarker) {
@@ -354,6 +471,11 @@ export function validateReleaseLedger(
   if (issue.authorLogin !== expectedOwner) {
     throw new Error(
       "release ledger issue must be owned by the canonical repository owner.",
+    );
+  }
+  if (!issue.locked) {
+    throw new Error(
+      "release ledger issue must remain locked against public comments.",
     );
   }
   if (!issue.body.includes(`<!-- ${releaseLedgerMarker} -->`)) {
@@ -376,8 +498,11 @@ export function validateReleaseLedger(
     );
   }
 
-  const eventComments = comments
-    .filter((comment) => comment.body.includes(releaseEventMarker))
+  const markerComments = comments.filter((comment) =>
+    comment.body.includes(releaseEventMarker),
+  );
+  const eventComments = markerComments
+    .filter((comment) => comment.authorLogin === expectedOwner)
     .slice()
     .sort((left, right) => left.id - right.id);
   if (eventComments.length === 0)
@@ -390,11 +515,6 @@ export function validateReleaseLedger(
   for (let index = 0; index < eventComments.length; index += 1) {
     const comment = eventComments[index];
     if (!comment) throw new Error("release ledger event indexing failed.");
-    if (comment.authorLogin !== expectedOwner) {
-      throw new Error(
-        `release event comment ${comment.id} has an unauthorized author.`,
-      );
-    }
     if (comment.createdAt !== comment.updatedAt) {
       throw new Error(
         `release event comment ${comment.id} was rewritten after creation.`,
@@ -443,6 +563,11 @@ export function validateReleaseLedger(
     } else {
       if (!previousEvent || !previousHash)
         throw new Error("release ledger chain state is missing.");
+      if (previousEvent.to === "closed") {
+        throw new Error(
+          "the closed gate is terminal; later events require a new release.",
+        );
+      }
       if (event.from !== previousEvent.to) {
         throw new Error(
           `release event ${event.sequence} does not continue the prior gate.`,
@@ -457,7 +582,9 @@ export function validateReleaseLedger(
       if (event.from === event.to) {
         const isBlockedRecord = event.status === "BLOCKED";
         const isRecovery =
-          event.status === "WORKING" && previousEvent.status === "BLOCKED";
+          previousEvent.status === "BLOCKED" &&
+          ((event.to === "live_verified" && event.status === "LIVE_VERIFIED") ||
+            (event.to !== "live_verified" && event.status === "WORKING"));
         if (!isBlockedRecord && !isRecovery) {
           throw new Error(
             `release event ${event.sequence} is an unsupported same-gate rewrite.`,
@@ -472,12 +599,30 @@ export function validateReleaseLedger(
       requireEvidenceKinds(event, requiredEvidence.planned);
     } else if (event.status === "BLOCKED") {
       requireEvidenceKinds(event, ["failure_record"]);
+    } else if (event.from === "reviewed" && event.to === "built") {
+      requireEvidenceKinds(event, [
+        "candidate_head",
+        "fix_validation",
+        "review_reset",
+      ]);
+      if (previousEvent?.status !== "BLOCKED") {
+        throw new Error(
+          "reviewed-to-built reset requires a preceding reviewed blocker.",
+        );
+      }
+      if (event.candidateHead === currentCandidate) {
+        throw new Error(
+          "reviewed-to-built reset must bind a replacement candidate head.",
+        );
+      }
     } else if (event.from === event.to) {
       requireEvidenceKinds(
         event,
         event.to === "planned"
           ? ["recovery_validation"]
-          : ["candidate_head", "fix_validation"],
+          : event.to === "live_verified"
+            ? ["live_readback", "role_lock_verification"]
+            : ["candidate_head", "fix_validation"],
       );
     } else {
       requireEvidenceKinds(event, requiredEvidence[event.to]);
@@ -498,8 +643,8 @@ export function validateReleaseLedger(
       event.candidateHead !== currentCandidate
     ) {
       const allowedReplacement =
-        event.from === "built" &&
-        event.to === "built" &&
+        ((event.from === "built" && event.to === "built") ||
+          (event.from === "reviewed" && event.to === "built")) &&
         event.status === "WORKING" &&
         previousEvent?.status === "BLOCKED";
       if (!allowedReplacement) {
@@ -535,13 +680,26 @@ export function validateReleaseLedger(
     );
   }
 
-  return {
+  const state: ValidatedReleaseLedger = {
     currentGate: previousEvent.to,
     status: previousEvent.status,
     candidateHead: currentCandidate,
     eventCount: eventComments.length,
+    lastEventCommentId: eventComments[eventComments.length - 1]!.id,
     lastEventSha256: previousHash,
+    ignoredUntrustedMarkerComments:
+      markerComments.length - eventComments.length,
   };
+  if (expectedTail) {
+    const parsedExpected = parseReleaseLedgerTailCommitment(expectedTail);
+    const actualTail = createReleaseLedgerTailCommitment(contract, state);
+    if (stableJson(parsedExpected) !== stableJson(actualTail)) {
+      throw new Error(
+        "live ledger tail does not match the immutable expected tail commitment.",
+      );
+    }
+  }
+  return state;
 }
 
 export const nextReleaseStage = (stage: ReleaseStage): ReleaseStage | null => {
