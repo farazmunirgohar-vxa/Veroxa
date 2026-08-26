@@ -25,6 +25,12 @@ const commitPattern = /^[a-f0-9]{40}$/;
 const digestPattern = /^[a-f0-9]{64}$/;
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+export const isCompletedNonSkippedWorkflowRun = (value: unknown): boolean =>
+  isObject(value) &&
+  value.status === "completed" &&
+  typeof value.conclusion === "string" &&
+  value.conclusion !== "skipped";
 const exactKeys = (
   value: Record<string, unknown>,
   keys: readonly string[],

@@ -21,19 +21,32 @@ export const releaseStatuses = [
 export type ReleaseStage = (typeof releaseStages)[number];
 export type ReleaseStatus = (typeof releaseStatuses)[number];
 
-export interface DurableCheckpointHighWater {
+interface DurableCheckpointHighWaterBase {
   runId: number;
   runAttempt: number;
   checkRunId: number;
   artifactId: number;
   artifactName: string;
   artifactDigest: string;
-  headSha: string;
   contractSha256: string;
   eventCount: number;
   finalCommentId: number;
   finalEventSha256: string;
 }
+
+export type DurableCheckpointHighWater = DurableCheckpointHighWaterBase &
+  (
+    | {
+        /** Legacy v1 pin: workflow head and release candidate were identical. */
+        headSha: string;
+      }
+    | {
+        /** Exact canonical workflow commit that produced the checkpoint. */
+        workflowHeadSha: string;
+        /** Ledger candidate carried by that checkpoint. */
+        releaseCandidateHeadSha: string;
+      }
+  );
 
 export interface ReleaseInitializationSeed {
   schemaVersion: 1;
@@ -56,9 +69,15 @@ export interface ReleaseInitializationReceipt {
   controllerRunId: number;
   controllerRunAttempt: number;
   controllerWorkflowSha: string;
+  /** Immutable run/attempt that authored the one genesis event. */
+  genesisControllerRunId: number;
+  genesisControllerRunAttempt: number;
+  genesisControllerWorkflowSha: string;
   predecessorReleaseId: string;
   predecessorIssueNumber: number;
   predecessorTailSha256: string;
+  predecessorReservationCommentId: number;
+  predecessorReservationSha256: string;
   seedCandidateHead: string;
   seedBaseHead: string;
 }
@@ -160,8 +179,7 @@ export const isVirginReleaseSeed = (
   };
   initialization: ReleaseInitializationSeed;
 } =>
-  isSeedPendingRelease(contract) &&
-  !("operationId" in contract.initialization);
+  isSeedPendingRelease(contract) && !("operationId" in contract.initialization);
 
 /** A materialized seed has a pinned receipt and exactly no durable checkpoint. */
 export const isMaterializedReleaseSeed = (
@@ -172,8 +190,7 @@ export const isMaterializedReleaseSeed = (
     durableCheckpointHighWater: null;
   };
   initialization: ReleaseInitializationReceipt;
-} =>
-  isSeedPendingRelease(contract) && "operationId" in contract.initialization;
+} => isSeedPendingRelease(contract) && "operationId" in contract.initialization;
 
 /**
  * Both the seed-pending and initialized v2 forms retain the immutable
@@ -249,11 +266,7 @@ const stringAt = (
   return value;
 };
 
-const commitAt = (
-  value: unknown,
-  path: string,
-  failures: string[],
-): string => {
+const commitAt = (value: unknown, path: string, failures: string[]): string => {
   const commit = stringAt(value, path, failures);
   if (!/^[a-f0-9]{40}$/.test(commit)) {
     failures.push(`${path} must be a lowercase 40-character commit.`);
@@ -308,9 +321,14 @@ const releaseInitializationKeys = [
   "controllerRunId",
   "controllerRunAttempt",
   "controllerWorkflowSha",
+  "genesisControllerRunId",
+  "genesisControllerRunAttempt",
+  "genesisControllerWorkflowSha",
   "predecessorReleaseId",
   "predecessorIssueNumber",
   "predecessorTailSha256",
+  "predecessorReservationCommentId",
+  "predecessorReservationSha256",
   "seedCandidateHead",
   "seedBaseHead",
 ] as const;
@@ -360,15 +378,26 @@ const parseReleaseInitialization = (
   const digest = (key: keyof typeof initialization): string => {
     const candidate = initialization[key];
     if (typeof candidate !== "string" || !/^[a-f0-9]{64}$/.test(candidate)) {
-      failures.push(`release.initialization.${String(key)} must be a lowercase SHA-256 digest.`);
+      failures.push(
+        `release.initialization.${String(key)} must be a lowercase SHA-256 digest.`,
+      );
       return "";
     }
     return candidate;
   };
   const commit = initialization.controllerWorkflowSha;
+  const genesisCommit = initialization.genesisControllerWorkflowSha;
   if (typeof commit !== "string" || !/^[a-f0-9]{40}$/.test(commit)) {
     failures.push(
       "release.initialization.controllerWorkflowSha must be a lowercase commit.",
+    );
+  }
+  if (
+    typeof genesisCommit !== "string" ||
+    !/^[a-f0-9]{40}$/.test(genesisCommit)
+  ) {
+    failures.push(
+      "release.initialization.genesisControllerWorkflowSha must be a lowercase commit.",
     );
   }
   const positive = (key: keyof typeof initialization): number => {
@@ -394,6 +423,10 @@ const parseReleaseInitialization = (
     controllerRunId: positive("controllerRunId"),
     controllerRunAttempt: positive("controllerRunAttempt"),
     controllerWorkflowSha: typeof commit === "string" ? commit : "",
+    genesisControllerRunId: positive("genesisControllerRunId"),
+    genesisControllerRunAttempt: positive("genesisControllerRunAttempt"),
+    genesisControllerWorkflowSha:
+      typeof genesisCommit === "string" ? genesisCommit : "",
     predecessorReleaseId: stringAt(
       initialization.predecessorReleaseId,
       "release.initialization.predecessorReleaseId",
@@ -402,6 +435,10 @@ const parseReleaseInitialization = (
     ),
     predecessorIssueNumber: positive("predecessorIssueNumber"),
     predecessorTailSha256: digest("predecessorTailSha256"),
+    predecessorReservationCommentId: positive(
+      "predecessorReservationCommentId",
+    ),
+    predecessorReservationSha256: digest("predecessorReservationSha256"),
     seedCandidateHead: commitAt(
       initialization.seedCandidateHead,
       "release.initialization.seedCandidateHead",
@@ -464,7 +501,9 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
   const seedPending =
     root.schemaVersion === 2 && initialization?.state === "seed_pending";
   const virginSeed =
-    seedPending && initialization !== undefined && !("operationId" in initialization);
+    seedPending &&
+    initialization !== undefined &&
+    !("operationId" in initialization);
 
   const authority = objectAt(
     root.mutableStateAuthority,
@@ -505,9 +544,7 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
   if (
     typeof authority.issueNumber !== "number" ||
     !Number.isInteger(authority.issueNumber) ||
-    (virginSeed
-      ? authority.issueNumber !== 0
-      : authority.issueNumber < 1)
+    (virginSeed ? authority.issueNumber !== 0 : authority.issueNumber < 1)
   ) {
     failures.push(
       virginSeed
@@ -569,21 +606,37 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
     );
   }
   if (!seedPending && checkpointHighWater) {
+    const legacyCheckpointHighWater = root.schemaVersion === 1;
     expectExactKeys(
       checkpointHighWater,
-      [
-        "runId",
-        "runAttempt",
-        "checkRunId",
-        "artifactId",
-        "artifactName",
-        "artifactDigest",
-        "headSha",
-        "contractSha256",
-        "eventCount",
-        "finalCommentId",
-        "finalEventSha256",
-      ],
+      legacyCheckpointHighWater
+        ? [
+            "runId",
+            "runAttempt",
+            "checkRunId",
+            "artifactId",
+            "artifactName",
+            "artifactDigest",
+            "headSha",
+            "contractSha256",
+            "eventCount",
+            "finalCommentId",
+            "finalEventSha256",
+          ]
+        : [
+            "runId",
+            "runAttempt",
+            "checkRunId",
+            "artifactId",
+            "artifactName",
+            "artifactDigest",
+            "workflowHeadSha",
+            "releaseCandidateHeadSha",
+            "contractSha256",
+            "eventCount",
+            "finalCommentId",
+            "finalEventSha256",
+          ],
       "release.mutableStateAuthority.durableCheckpointHighWater",
       failures,
     );
@@ -605,13 +658,21 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
         );
       }
     }
-    if (
-      typeof checkpointHighWater.headSha !== "string" ||
-      !/^[a-f0-9]{40}$/.test(checkpointHighWater.headSha)
-    ) {
-      failures.push(
-        "release.mutableStateAuthority.durableCheckpointHighWater.headSha must be a lowercase commit.",
-      );
+    const workflowHead = legacyCheckpointHighWater
+      ? checkpointHighWater.headSha
+      : checkpointHighWater.workflowHeadSha;
+    const releaseCandidateHead = legacyCheckpointHighWater
+      ? checkpointHighWater.headSha
+      : checkpointHighWater.releaseCandidateHeadSha;
+    for (const [name, commit] of [
+      ["workflowHeadSha", workflowHead],
+      ["releaseCandidateHeadSha", releaseCandidateHead],
+    ] as const) {
+      if (typeof commit !== "string" || !/^[a-f0-9]{40}$/.test(commit)) {
+        failures.push(
+          `release.mutableStateAuthority.durableCheckpointHighWater.${name} must be a lowercase commit.`,
+        );
+      }
     }
     for (const key of ["contractSha256", "finalEventSha256"] as const) {
       if (
@@ -633,7 +694,7 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
     }
     const expectedCheckpointArtifactName =
       `veroxa-release-checkpoint-v1-${releaseId}-` +
-      `${String(checkpointHighWater.headSha)}-${String(checkpointHighWater.runId)}-` +
+      `${String(workflowHead)}-${String(checkpointHighWater.runId)}-` +
       `${String(checkpointHighWater.runAttempt)}`;
     if (checkpointHighWater.artifactName !== expectedCheckpointArtifactName) {
       failures.push(
@@ -860,6 +921,19 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
     if (initialization.initializationKey !== expectedInitializationKey) {
       failures.push(
         "release initialization receipt does not bind its exact draft candidate and base heads.",
+      );
+    }
+    if (initialization.controllerWorkflowSha !== initialization.seedBaseHead) {
+      failures.push(
+        "release initialization controller workflow must equal the exact seed base head.",
+      );
+    }
+    if (
+      initialization.genesisControllerWorkflowSha !==
+      initialization.seedBaseHead
+    ) {
+      failures.push(
+        "release initialization genesis workflow must equal the exact seed base head.",
       );
     }
     if (initialization.predecessorReleaseId === releaseId) {

@@ -2,7 +2,19 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseReleaseContract } from "./release-controller";
-import { parseControllerOperationIntent } from "./controller-operation-provenance";
+import {
+  isExactCommitAncestorCompare,
+  isOneTimeControllerInstallRelease,
+} from "./one-time-controller-install";
+import {
+  isCompletedNonSkippedWorkflowRun,
+  parseControllerOperationIntent,
+} from "./controller-operation-provenance";
+import {
+  gitCommitTreeShaFromReadback,
+  regularGitBlobBytesFromReadback,
+  regularGitBlobDescriptorFromReadback,
+} from "./git-object-readback";
 import { postLockedLedgerComment } from "./locked-ledger-comment";
 import {
   assertOwnerCommentRoute,
@@ -10,17 +22,31 @@ import {
 } from "./trusted-controller-comment-ingress";
 import { parseHostedCheckAttestation } from "./hosted-check-attestation";
 import {
+  assertExactTrustedInitializationResult,
   parseTrustedVerificationDispatchResult,
   verificationDispatchInputs,
   verificationRunSelectionInput,
 } from "./trusted-verification-dispatch-core";
 import { selectExactVerificationRun } from "./verification-run-selection";
-import { isTrustedSuccessorLedgerMarkerMatch } from "./successor-release-initialization";
+import { loadStableGithubIssueComments } from "./stable-github-comments";
 import {
+  classifyTrustedSuccessorLedgerIssue,
+  hasExactSuccessorPredecessorReservationPrefix,
+  isTrustedSuccessorLedgerMarkerMatch,
+  isTrustedSuccessorLedgerPredecessorClaimMatch,
+  parseSuccessorPredecessorReservationComment,
+  parseSuccessorReleaseDraft,
+  reconcileSuccessorPredecessorReservations,
+  renderSuccessorPredecessorReservationComment,
+  trustedSuccessorLedgerHeader,
+} from "./successor-release-initialization";
+import {
+  assertExactReleaseLedgerIssueIdentity,
   createReleaseLedgerTailCommitment,
   formatReleaseEventComment,
   releaseEventSha256,
   releaseLedgerMarker,
+  stableJson,
   validateReleaseLedger,
   type GithubIssueCommentSnapshot,
   type GithubIssueSnapshot,
@@ -28,6 +54,9 @@ import {
   type ReleaseTransitionEvent,
 } from "./release-ledger";
 import {
+  assertExactSuccessorOperationBase,
+  assertTrustedBoundaryFileUnchanged,
+  assertTrustedMergeWorkflowOrigin,
   classifyTrustedMergeRefState,
   materializeTrustedAppendEvent,
   mergeEventFor,
@@ -41,6 +70,8 @@ import {
   validateTrustedMergeRecovery,
   validateTrustedMergeRequest,
   validateTrustedReleaseInitializationRequest,
+  validateSuccessorInitializationIntent,
+  validateSuccessorPredecessorLineage,
   type TrustedAppendRequest,
   type TrustedCheckRunSnapshot,
   type TrustedControllerRequest,
@@ -66,6 +97,23 @@ const checkpointMaterializationHead = "e".repeat(40);
 const base = "2".repeat(40);
 const checkout = "3".repeat(40);
 const candidateTree = "8".repeat(40);
+const protectedContinuityBytes = new TextEncoder().encode(
+  "trusted checkpoint continuity module\n",
+);
+assertTrustedBoundaryFileUnchanged(
+  "scripts/src/release-checkpoint-continuity.ts",
+  protectedContinuityBytes,
+  protectedContinuityBytes.slice(),
+);
+const mutatedContinuityBytes = protectedContinuityBytes.slice();
+mutatedContinuityBytes[0] = mutatedContinuityBytes[0]! ^ 1;
+expectReject("trusted checkpoint continuity module byte mutation", () =>
+  assertTrustedBoundaryFileUnchanged(
+    "scripts/src/release-checkpoint-continuity.ts",
+    mutatedContinuityBytes,
+    protectedContinuityBytes,
+  ),
+);
 const controllerUrl =
   "https://github.com/farazmunirgohar-vxa/Veroxa/actions/runs/9000/attempts/1";
 const issueBody =
@@ -172,6 +220,8 @@ const issue: GithubIssueSnapshot = {
   locked: true,
   body: issueBody,
   authorLogin: owner,
+  authorId: contract.controllerAuthority.dispatcherId,
+  authorType: "User",
 };
 const premergePull = {
   number: contract.connectedSystems.github.pullRequestNumber,
@@ -183,6 +233,7 @@ const premergePull = {
   mergeCommitSha: null,
   mergeCommitParents: null,
   mergeCommitTree: null,
+  mainHead: null,
   mergeCommitOnBase: false,
   headSha: candidate,
   headRef: contract.connectedSystems.github.sourceBranch,
@@ -198,6 +249,33 @@ const snapshot: TrustedControllerSnapshot = {
   pullRequest: premergePull,
 };
 const state = validateReleaseLedger(contract, issue, comments, candidate);
+expectAccept("exact unlocked ledger is eligible only for relock", () =>
+  assertExactReleaseLedgerIssueIdentity(contract, {
+    ...issue,
+    locked: false,
+  }),
+);
+expectReject("relock proof rejects a body mutation", () =>
+  assertExactReleaseLedgerIssueIdentity(contract, {
+    ...issue,
+    locked: false,
+    body: `${issue.body}\nmutation`,
+  }),
+);
+expectReject("relock proof rejects a foreign author", () =>
+  assertExactReleaseLedgerIssueIdentity(contract, {
+    ...issue,
+    locked: false,
+    authorLogin: "foreign-user",
+  }),
+);
+expectReject("relock proof rejects an owner ID collision", () =>
+  assertExactReleaseLedgerIssueIdentity(contract, {
+    ...issue,
+    locked: false,
+    authorId: 1,
+  }),
+);
 const tail = createReleaseLedgerTailCommitment(contract, state);
 
 const finalizeRequest = (
@@ -260,11 +338,16 @@ const canonicalOwnerComment = {
   issue: { number: contract.mutableStateAuthority.issueNumber },
   comment: {
     body:
-      "<!-- veroxa-controller-request:v1\n" +
-      `${JSON.stringify(request)}\n-->`,
-    user: { login: owner, id: currentContract.controllerAuthority.dispatcherId },
+      "<!-- veroxa-controller-request:v1\n" + `${JSON.stringify(request)}\n-->`,
+    user: {
+      login: owner,
+      id: currentContract.controllerAuthority.dispatcherId,
+    },
   },
-  sender: { login: owner, id: currentContract.controllerAuthority.dispatcherId },
+  sender: {
+    login: owner,
+    id: currentContract.controllerAuthority.dispatcherId,
+  },
 };
 expectAccept("exact owner controller comment envelope", () => {
   const envelope = parseOwnerControllerCommentEnvelope(
@@ -354,7 +437,7 @@ const checkpoint = {
     cleanCheckout: true,
   },
   admission: {
-    schemaVersion: 2,
+    schemaVersion: 3,
     recordKind: "veroxa_release_checkpoint_admission",
     repository: contract.mutableStateAuthority.repository,
     workflowPath: ".github/workflows/ci.yml",
@@ -372,6 +455,7 @@ const checkpoint = {
     pullRequestNumber: request.pullRequestNumber,
     requiredGate: "reviewed",
     admissionClass: "reviewed_candidate",
+    postmergeBinding: null,
   },
   sources: {
     sites: {
@@ -447,6 +531,25 @@ function expectAccept(name: string, action: () => unknown): void {
   }
 }
 
+if (
+  !isCompletedNonSkippedWorkflowRun({
+    status: "completed",
+    conclusion: "failure",
+  }) ||
+  isCompletedNonSkippedWorkflowRun({
+    status: "in_progress",
+    conclusion: null,
+  }) ||
+  isCompletedNonSkippedWorkflowRun({
+    status: "completed",
+    conclusion: "skipped",
+  })
+) {
+  throw new Error(
+    "genesis-origin workflow terminal/non-skipped classification drifted.",
+  );
+}
+
 const expectAsyncAccept = async (
   name: string,
   action: () => Promise<unknown>,
@@ -471,6 +574,230 @@ const expectAsyncReject = async (
   }
   if (!rejected) throw new Error(`trusted controller fixture ${name} passed.`);
 };
+
+const normalizeStableCommentFixture = (
+  value: unknown,
+): { id: number; body: string } => {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    !("id" in value) ||
+    !("body" in value) ||
+    typeof value.id !== "number" ||
+    typeof value.body !== "string"
+  ) {
+    throw new Error("stable comment fixture is malformed.");
+  }
+  return { id: value.id, body: value.body };
+};
+const stableCommentFixture = Array.from({ length: 101 }, (_, index) => ({
+  id: index + 1,
+  body: `comment-${index + 1}`,
+}));
+let stableCommentPageCalls = 0;
+await expectAsyncAccept("stable two-pass comment pagination", async () => {
+  const loaded = await loadStableGithubIssueComments({
+    label: "fixture ledger",
+    loadPage: async (page) => {
+      stableCommentPageCalls += 1;
+      return stableCommentFixture.slice((page - 1) * 100, page * 100);
+    },
+    normalize: normalizeStableCommentFixture,
+  });
+  if (loaded.length !== 101 || stableCommentPageCalls !== 4) {
+    throw new Error("stable comment fence did not perform two complete reads.");
+  }
+});
+await expectAsyncReject("duplicate comment pagination", () =>
+  loadStableGithubIssueComments({
+    label: "fixture ledger",
+    loadPage: async () => [
+      { id: 1, body: "first" },
+      { id: 1, body: "duplicate" },
+    ],
+    normalize: normalizeStableCommentFixture,
+  }),
+);
+let driftingCommentRead = 0;
+await expectAsyncReject("comment collection drift between reads", () =>
+  loadStableGithubIssueComments({
+    label: "fixture ledger",
+    loadPage: async () => {
+      driftingCommentRead += 1;
+      return [{ id: 1, body: `version-${driftingCommentRead}` }];
+    },
+    normalize: normalizeStableCommentFixture,
+  }),
+);
+await expectAsyncReject("comment pagination exceeds its bound", () =>
+  loadStableGithubIssueComments({
+    label: "fixture ledger",
+    loadPage: async (page) => [
+      { id: page * 2 - 1, body: "first" },
+      { id: page * 2, body: "second" },
+    ],
+    normalize: normalizeStableCommentFixture,
+    pageSize: 2,
+    maxPages: 2,
+  }),
+);
+
+if (
+  !isOneTimeControllerInstallRelease(currentContract) ||
+  isOneTimeControllerInstallRelease({
+    ...currentContract,
+    schemaVersion: 2,
+  }) ||
+  isOneTimeControllerInstallRelease({
+    ...currentContract,
+    connectedSystems: {
+      ...currentContract.connectedSystems,
+      github: {
+        ...currentContract.connectedSystems.github,
+        pullRequestNumber: 224,
+      },
+    },
+  }) ||
+  !isExactCommitAncestorCompare(
+    {
+      status: "ahead",
+      base_commit: { sha: base },
+      merge_base_commit: { sha: base },
+      head_commit: { sha: checkout },
+    },
+    base,
+    checkout,
+  ) ||
+  isExactCommitAncestorCompare(
+    {
+      status: "ahead",
+      base_commit: { sha: base },
+      merge_base_commit: { sha: replacement },
+      head_commit: { sha: checkout },
+    },
+    base,
+    checkout,
+  ) ||
+  isExactCommitAncestorCompare(
+    {
+      status: "ahead",
+      base_commit: { sha: base },
+      merge_base_commit: { sha: base },
+      head_commit: { sha: replacement },
+    },
+    base,
+    checkout,
+  ) ||
+  isExactCommitAncestorCompare(
+    {
+      status: "identical",
+      base_commit: { sha: base },
+      merge_base_commit: { sha: base },
+      head_commit: { sha: checkout },
+    },
+    base,
+    checkout,
+  )
+) {
+  throw new Error(
+    "one-time v1 moved-main allowance is not exact or ancestor-bound.",
+  );
+}
+
+const gitObjectCommit = "9".repeat(40);
+const gitObjectTree = "8".repeat(40);
+const gitObjectPath = "artifacts/veroxa/docs/release/CURRENT_RELEASE.json";
+const gitObjectBytes = Buffer.from('{"fixture":true}\n', "utf8");
+const gitObjectBlob = createHash("sha1")
+  .update(`blob ${gitObjectBytes.length}\0`)
+  .update(gitObjectBytes)
+  .digest("hex");
+const gitTreeReadback = {
+  sha: gitObjectTree,
+  truncated: false,
+  tree: [
+    {
+      path: gitObjectPath,
+      mode: "100644",
+      type: "blob",
+      sha: gitObjectBlob,
+      size: gitObjectBytes.length,
+    },
+  ],
+};
+const gitBlobReadback = {
+  sha: gitObjectBlob,
+  encoding: "base64",
+  content: gitObjectBytes.toString("base64"),
+  size: gitObjectBytes.length,
+};
+const verifiedTree = gitCommitTreeShaFromReadback(
+  gitObjectCommit,
+  { sha: gitObjectCommit, tree: { sha: gitObjectTree } },
+  "fixture contract",
+);
+const verifiedBlob = regularGitBlobDescriptorFromReadback(
+  verifiedTree,
+  gitObjectPath,
+  gitTreeReadback,
+  "fixture contract",
+);
+if (
+  !regularGitBlobBytesFromReadback(
+    verifiedBlob,
+    gitBlobReadback,
+    "fixture contract",
+  ).equals(gitObjectBytes)
+) {
+  throw new Error("cryptographic Git blob readback lost exact bytes.");
+}
+expectReject("Git commit readback cannot substitute a tree", () =>
+  gitCommitTreeShaFromReadback(
+    gitObjectCommit,
+    { sha: "7".repeat(40), tree: { sha: gitObjectTree } },
+    "fixture contract",
+  ),
+);
+expectReject("Git tree readback cannot substitute a commit tree", () =>
+  regularGitBlobDescriptorFromReadback(
+    gitObjectTree,
+    gitObjectPath,
+    { ...gitTreeReadback, sha: "7".repeat(40) },
+    "fixture contract",
+  ),
+);
+expectReject("Git tree readback rejects a symlink", () =>
+  regularGitBlobDescriptorFromReadback(
+    gitObjectTree,
+    gitObjectPath,
+    {
+      ...gitTreeReadback,
+      tree: [{ ...gitTreeReadback.tree[0], mode: "120000" }],
+    },
+    "fixture contract",
+  ),
+);
+expectReject("Git blob readback rejects noncanonical base64", () =>
+  regularGitBlobBytesFromReadback(
+    verifiedBlob,
+    { ...gitBlobReadback, content: `${gitBlobReadback.content} ` },
+    "fixture contract",
+  ),
+);
+expectReject("Git blob readback rejects size drift", () =>
+  regularGitBlobBytesFromReadback(
+    verifiedBlob,
+    { ...gitBlobReadback, size: gitObjectBytes.length + 1 },
+    "fixture contract",
+  ),
+);
+expectReject("Git blob readback recomputes its object ID", () =>
+  regularGitBlobBytesFromReadback(
+    { ...verifiedBlob, sha: "7".repeat(40) },
+    { ...gitBlobReadback, sha: "7".repeat(40) },
+    "fixture contract",
+  ),
+);
 
 await expectAsyncAccept("locked-ledger comment exact sequence", async () => {
   const operations: string[] = [];
@@ -498,49 +825,53 @@ await expectAsyncAccept("locked-ledger comment exact sequence", async () => {
 });
 
 const failedPostOperations: string[] = [];
-await expectAsyncReject("locked-ledger post failure still relocks", async () => {
-  await postLockedLedgerComment({
-    unlock: async () => {
-      failedPostOperations.push("unlock");
-    },
-    post: async () => {
-      failedPostOperations.push("post");
-      throw new Error("simulated post failure");
-    },
-    relock: async () => {
-      failedPostOperations.push("relock");
-    },
-    assertLocked: async () => {
-      failedPostOperations.push("assert-locked");
-    },
-  });
-});
+await expectAsyncReject(
+  "locked-ledger post failure still relocks",
+  async () => {
+    await postLockedLedgerComment({
+      unlock: async () => {
+        failedPostOperations.push("unlock");
+      },
+      post: async () => {
+        failedPostOperations.push("post");
+        throw new Error("simulated post failure");
+      },
+      relock: async () => {
+        failedPostOperations.push("relock");
+      },
+      assertLocked: async () => {
+        failedPostOperations.push("assert-locked");
+      },
+    });
+  },
+);
 if (failedPostOperations.join(",") !== "unlock,post,relock,assert-locked") {
   throw new Error("failed post did not relock the ledger exactly.");
 }
 
 const ambiguousUnlockOperations: string[] = [];
-await expectAsyncReject("locked-ledger recovers an ambiguous unlock", async () => {
-  await postLockedLedgerComment({
-    unlock: async () => {
-      ambiguousUnlockOperations.push("unlock");
-      throw new Error("simulated unlock transport failure");
-    },
-    post: async () => {
-      ambiguousUnlockOperations.push("post");
-      return "comment";
-    },
-    relock: async () => {
-      ambiguousUnlockOperations.push("relock");
-    },
-    assertLocked: async () => {
-      ambiguousUnlockOperations.push("assert-locked");
-    },
-  });
-});
-if (
-  ambiguousUnlockOperations.join(",") !== "unlock,relock,assert-locked"
-) {
+await expectAsyncReject(
+  "locked-ledger recovers an ambiguous unlock",
+  async () => {
+    await postLockedLedgerComment({
+      unlock: async () => {
+        ambiguousUnlockOperations.push("unlock");
+        throw new Error("simulated unlock transport failure");
+      },
+      post: async () => {
+        ambiguousUnlockOperations.push("post");
+        return "comment";
+      },
+      relock: async () => {
+        ambiguousUnlockOperations.push("relock");
+      },
+      assertLocked: async () => {
+        ambiguousUnlockOperations.push("assert-locked");
+      },
+    });
+  },
+);
+if (ambiguousUnlockOperations.join(",") !== "unlock,relock,assert-locked") {
   throw new Error("ambiguous unlock did not restore the locked ledger safely.");
 }
 
@@ -593,13 +924,12 @@ await expectAsyncReject("locked-ledger rejects unproven relock", async () => {
     },
   });
 });
-if (
-  unprovenRelockOperations.join(",") !== "unlock,post,relock,assert-locked"
-) {
+if (unprovenRelockOperations.join(",") !== "unlock,post,relock,assert-locked") {
   throw new Error("unproven relock did not execute the required sequence.");
 }
 
 expectAccept("exact pre-CAS ref state", () => {
+  assertTrustedMergeWorkflowOrigin(base, request);
   if (
     classifyTrustedMergeRefState({
       mainHead: base,
@@ -612,6 +942,9 @@ expectAccept("exact pre-CAS ref state", () => {
     throw new Error("pre-CAS ref state was not classified exactly.");
   }
 });
+expectReject("merge recovery from integration workflow", () =>
+  assertTrustedMergeWorkflowOrigin(checkout, request),
+);
 expectAccept("applied CAS with an open PR", () => {
   if (
     classifyTrustedMergeRefState({
@@ -770,10 +1103,8 @@ expectAccept("non-223 verification dispatch result", () => {
   const non223Run = verificationRun(9024, 24, 1, base);
   non223Run.pull_requests[0]!.number = 224;
   if (
-    selectExactVerificationRun(
-      { workflow_runs: [non223Run] },
-      selection,
-    ).id !== 9024
+    selectExactVerificationRun({ workflow_runs: [non223Run] }, selection).id !==
+    9024
   ) {
     throw new Error("non-223 verification run was not selected exactly.");
   }
@@ -834,9 +1165,14 @@ expectAccept("initialization result binds the original seed heads", () => {
         controllerRunId: 9000,
         controllerRunAttempt: 1,
         controllerWorkflowSha: "e".repeat(40),
+        genesisControllerRunId: 8999,
+        genesisControllerRunAttempt: 1,
+        genesisControllerWorkflowSha: "e".repeat(40),
         predecessorReleaseId: contract.releaseId,
         predecessorIssueNumber: contract.mutableStateAuthority.issueNumber,
         predecessorTailSha256: "f".repeat(64),
+        predecessorReservationCommentId: 8122,
+        predecessorReservationSha256: "0".repeat(64),
         seedCandidateHead: candidate,
         seedBaseHead: base,
       },
@@ -850,10 +1186,46 @@ expectAccept("initialization result binds the original seed heads", () => {
   if (
     result.operation !== "initialize_release" ||
     result.initialization.receipt.seedCandidateHead !== candidate ||
-    result.initialization.receipt.seedBaseHead !== base
+    result.initialization.receipt.seedBaseHead !== base ||
+    result.initialization.receipt.controllerRunId ===
+      result.initialization.receipt.genesisControllerRunId
   ) {
     throw new Error("initialization result lost its original seed identity.");
   }
+  const initializedReceipt = {
+    ...result.initialization.receipt,
+    state: "initialized" as const,
+  };
+  const expectation = {
+    operationId: result.operationId,
+    releaseId: result.releaseId,
+    pullRequestNumber: result.pullRequestNumber,
+    candidateHead: result.candidateHead,
+    baseHead: result.baseHead,
+    receipt: initializedReceipt,
+    issueNumber: result.initialization.issueNumber,
+    issueUrl: result.initialization.issueUrl,
+    issueBodySha256: result.initialization.issueBodySha256,
+    genesisCommentId: result.initialization.genesisCommentId,
+    genesisEventSha256: result.initialization.genesisEventSha256,
+  };
+  assertExactTrustedInitializationResult(result, expectation);
+  expectReject("finalizer result issue digest drift", () =>
+    assertExactTrustedInitializationResult(result, {
+      ...expectation,
+      issueBodySha256: "9".repeat(64),
+    }),
+  );
+  expectReject("finalizer result immutable receipt drift", () =>
+    assertExactTrustedInitializationResult(result, {
+      ...expectation,
+      receipt: {
+        ...initializedReceipt,
+        genesisControllerRunAttempt:
+          initializedReceipt.genesisControllerRunAttempt + 1,
+      },
+    }),
+  );
 });
 expectReject("initialization result omits its original seed base", () =>
   parseTrustedVerificationDispatchResult({
@@ -877,9 +1249,14 @@ expectReject("initialization result omits its original seed base", () =>
         controllerRunId: 9000,
         controllerRunAttempt: 1,
         controllerWorkflowSha: "e".repeat(40),
+        genesisControllerRunId: 8999,
+        genesisControllerRunAttempt: 1,
+        genesisControllerWorkflowSha: "e".repeat(40),
         predecessorReleaseId: contract.releaseId,
         predecessorIssueNumber: contract.mutableStateAuthority.issueNumber,
         predecessorTailSha256: "f".repeat(64),
+        predecessorReservationCommentId: 8122,
+        predecessorReservationSha256: "0".repeat(64),
         seedCandidateHead: candidate,
       },
       issueNumber: 8123,
@@ -912,9 +1289,14 @@ expectReject("initialization result permits a receipt head mismatch", () =>
         controllerRunId: 9000,
         controllerRunAttempt: 1,
         controllerWorkflowSha: "e".repeat(40),
+        genesisControllerRunId: 8999,
+        genesisControllerRunAttempt: 1,
+        genesisControllerWorkflowSha: "e".repeat(40),
         predecessorReleaseId: contract.releaseId,
         predecessorIssueNumber: contract.mutableStateAuthority.issueNumber,
         predecessorTailSha256: "f".repeat(64),
+        predecessorReservationCommentId: 8122,
+        predecessorReservationSha256: "0".repeat(64),
         seedCandidateHead: replacement,
         seedBaseHead: base,
       },
@@ -1161,6 +1543,7 @@ const mergedPull = {
   mergeCommitSha: checkout,
   mergeCommitParents: [base, candidate],
   mergeCommitTree: candidateTree,
+  mainHead: checkout,
   mergeCommitOnBase: true,
 };
 const recoverySnapshot = { ...snapshot, pullRequest: mergedPull };
@@ -1180,6 +1563,15 @@ expectAccept("closed exact post-CAS ref state", () => {
     throw new Error("closed post-CAS state did not select reconciliation.");
   }
 });
+expectReject("closed post-CAS recovery rejects an advanced main", () =>
+  classifyTrustedMergeRefState({
+    mainHead: replacement,
+    expectedBaseHead: base,
+    integrationCommit: checkout,
+    integrationOnMain: true,
+    pullRequest: mergedPull,
+  }),
+);
 validateTrustedMergeRecovery(
   request,
   recoverySnapshot,
@@ -1260,6 +1652,16 @@ const databaseRequest = finalizeRequest({
 }) as TrustedAppendRequest;
 expectAccept("postmerge controller append", () =>
   validateTrustedAppendRequest(databaseRequest, mergedSnapshot),
+);
+expectAccept("named v1 controller-install repair may close its bootstrap ledger", () =>
+  validateTrustedAppendRequest(databaseRequest, {
+    ...mergedSnapshot,
+    pullRequest: {
+      ...mergedPull,
+      mainHead: replacement,
+      mergeCommitOnBase: true,
+    },
+  }),
 );
 const databaseEvent = materializeTrustedAppendEvent(
   databaseRequest,
@@ -1422,7 +1824,10 @@ for (let sequence = 6; sequence <= 28; sequence += 1) {
     evidence: [
       blocked
         ? evidence("failure_record", `Issue #222 blocker sequence ${sequence}.`)
-        : evidence("sites_deployment", `Issue #222 recovery sequence ${sequence}.`),
+        : evidence(
+            "sites_deployment",
+            `Issue #222 recovery sequence ${sequence}.`,
+          ),
       {
         kind: "controller_operation",
         url: `https://github.com/farazmunirgohar-vxa/Veroxa/actions/runs/${String(9200 + sequence)}/attempts/1`,
@@ -1476,7 +1881,10 @@ const current222RecoveryDraft: ReleaseTransitionEvent = {
   occurredAt: "2026-08-26T01:29:00Z",
   previousEventSha256: current222BlockedState.lastEventSha256,
   evidence: [
-    evidence("sites_deployment", "Issue #222 repaired Sites deployment readback passed."),
+    evidence(
+      "sites_deployment",
+      "Issue #222 repaired Sites deployment readback passed.",
+    ),
   ],
   blocker: null,
 };
@@ -1492,13 +1900,15 @@ const current222RecoveryEvent = materializeTrustedAppendEvent(
   controllerUrl,
   current222RecoveryDraft.occurredAt,
 );
-expectAccept("current #222 site_deployed blocker admits same-gate recovery", () =>
-  validateTrustedAppendRequest(
-    current222RecoveryRequest,
-    current222BlockedSnapshot,
-    current222RecoveryEvent,
-    current222RecoveryDraft.occurredAt,
-  ),
+expectAccept(
+  "current #222 site_deployed blocker admits same-gate recovery",
+  () =>
+    validateTrustedAppendRequest(
+      current222RecoveryRequest,
+      current222BlockedSnapshot,
+      current222RecoveryEvent,
+      current222RecoveryDraft.occurredAt,
+    ),
 );
 const current222RecoveredComments = [
   ...current222Comments,
@@ -1521,7 +1931,10 @@ const current222LiveDraft: ReleaseTransitionEvent = {
   previousEventSha256: current222RecoveredState.lastEventSha256,
   evidence: [
     evidence("live_readback", "Issue #222 exact live readback passed."),
-    evidence("role_lock_verification", "Issue #222 exact role-lock readback passed."),
+    evidence(
+      "role_lock_verification",
+      "Issue #222 exact role-lock readback passed.",
+    ),
   ],
   blocker: null,
 };
@@ -1571,14 +1984,20 @@ const current222CloseDraft: ReleaseTransitionEvent = {
   occurredAt: "2026-08-26T01:31:00Z",
   previousEventSha256: current222LiveState.lastEventSha256,
   evidence: [
-    evidence("closeout_summary", "Issue #222 exact controller closeout passed."),
+    evidence(
+      "closeout_summary",
+      "Issue #222 exact controller closeout passed.",
+    ),
   ],
   blocker: null,
 };
 const current222CloseRequest = finalizeRequest({
   ...rawMerge,
   operation: "append_event",
-  expectedLedgerTail: createReleaseLedgerTailCommitment(contract, current222LiveState),
+  expectedLedgerTail: createReleaseLedgerTailCommitment(
+    contract,
+    current222LiveState,
+  ),
   checkpoint: null,
   event: current222CloseDraft,
 }) as TrustedAppendRequest;
@@ -1587,22 +2006,27 @@ const current222CloseEvent = materializeTrustedAppendEvent(
   controllerUrl,
   current222CloseDraft.occurredAt,
 );
-expectAccept("current #222 live_verified transition admits controlled close", () =>
-  validateTrustedAppendRequest(
-    current222CloseRequest,
-    {
-      ...current222BlockedSnapshot,
-      comments: current222LiveComments,
-    },
-    current222CloseEvent,
-    current222CloseDraft.occurredAt,
-  ),
+expectAccept(
+  "current #222 live_verified transition admits controlled close",
+  () =>
+    validateTrustedAppendRequest(
+      current222CloseRequest,
+      {
+        ...current222BlockedSnapshot,
+        comments: current222LiveComments,
+      },
+      current222CloseEvent,
+      current222CloseDraft.occurredAt,
+    ),
 );
 const current222ClosedComments = [
   ...current222LiveComments,
   botComment(current222CloseEvent, 7031),
 ];
-const current222ClosedIssue: GithubIssueSnapshot = { ...issue, state: "closed" };
+const current222ClosedIssue: GithubIssueSnapshot = {
+  ...issue,
+  state: "closed",
+};
 const current222ClosedState = validateReleaseLedger(
   contract,
   current222ClosedIssue,
@@ -1680,13 +2104,15 @@ const initializeRequest = parseTrustedControllerRequest({
   ...rawInitialize,
   operationId: trustedControllerOperationId(rawInitialize),
 }) as TrustedInitializeReleaseRequest;
-expectAccept("initialize comment routes to its dynamic predecessor ledger", () =>
-  assertOwnerCommentRoute({
-    request: initializeRequest,
-    issueNumber: contract.mutableStateAuthority.issueNumber,
-    predecessorContract: contract,
-    candidateContract: null,
-  }),
+expectAccept(
+  "initialize comment routes to its dynamic predecessor ledger",
+  () =>
+    assertOwnerCommentRoute({
+      request: initializeRequest,
+      issueNumber: contract.mutableStateAuthority.issueNumber,
+      predecessorContract: contract,
+      candidateContract: null,
+    }),
 );
 expectReject("initialize comment bypasses its dynamic predecessor ledger", () =>
   assertOwnerCommentRoute({
@@ -1708,18 +2134,21 @@ const current222BlockedInitializeRequest = parseTrustedControllerRequest({
   operationId: trustedControllerOperationId(current222BlockedInitializeRaw),
 }) as TrustedInitializeReleaseRequest;
 expectReject("current #222 blocker cannot initialize a successor", () =>
-  validateTrustedReleaseInitializationRequest(current222BlockedInitializeRequest, {
-    predecessorContract: contract,
-    predecessorIssue: issue,
-    predecessorComments: current222Comments,
-    candidateContract: successorSeed,
-    candidatePullRequest: {
-      ...premergePull,
-      number: 224,
-      draft: true,
-      headRef: successorSeed.connectedSystems.github.sourceBranch,
+  validateTrustedReleaseInitializationRequest(
+    current222BlockedInitializeRequest,
+    {
+      predecessorContract: contract,
+      predecessorIssue: issue,
+      predecessorComments: current222Comments,
+      candidateContract: successorSeed,
+      candidatePullRequest: {
+        ...premergePull,
+        number: 224,
+        draft: true,
+        headRef: successorSeed.connectedSystems.github.sourceBranch,
+      },
     },
-  }),
+  ),
 );
 const current222ClosedInitializeRaw: Omit<
   TrustedInitializeReleaseRequest,
@@ -1732,19 +2161,24 @@ const current222ClosedInitializeRequest = parseTrustedControllerRequest({
   ...current222ClosedInitializeRaw,
   operationId: trustedControllerOperationId(current222ClosedInitializeRaw),
 }) as TrustedInitializeReleaseRequest;
-expectAccept("current #222 terminal close admits successor initialization", () =>
-  validateTrustedReleaseInitializationRequest(current222ClosedInitializeRequest, {
-    predecessorContract: contract,
-    predecessorIssue: current222ClosedIssue,
-    predecessorComments: current222ClosedComments,
-    candidateContract: successorSeed,
-    candidatePullRequest: {
-      ...premergePull,
-      number: 224,
-      draft: true,
-      headRef: successorSeed.connectedSystems.github.sourceBranch,
-    },
-  }),
+expectAccept(
+  "current #222 terminal close admits successor initialization",
+  () =>
+    validateTrustedReleaseInitializationRequest(
+      current222ClosedInitializeRequest,
+      {
+        predecessorContract: contract,
+        predecessorIssue: current222ClosedIssue,
+        predecessorComments: current222ClosedComments,
+        candidateContract: successorSeed,
+        candidatePullRequest: {
+          ...premergePull,
+          number: 224,
+          draft: true,
+          headRef: successorSeed.connectedSystems.github.sourceBranch,
+        },
+      },
+    ),
 );
 expectAccept("v2 successor initialization against a closed predecessor", () => {
   const plan = validateTrustedReleaseInitializationRequest(initializeRequest, {
@@ -1787,10 +2221,17 @@ const trustedSuccessorIssueAuthor = {
   id: successorSeed.controllerAuthority.commentAuthorId,
   type: successorSeed.controllerAuthority.commentAuthorType,
 };
-const successorInitializationMarker =
-  `<!-- veroxa-successor-release-initialization:v1 ${initializationPlan.initializationKey} -->`;
+const successorInitializationMarker = `<!-- veroxa-successor-release-initialization:v1 ${initializationPlan.initializationKey} -->`;
+const successorPredecessorMarker = `<!-- veroxa-successor-predecessor-tail-claim:v1 ${initializationPlan.predecessorTailSha256} -->`;
 const trustedMarkerIssue = {
-  body: `${successorInitializationMarker}\ntrusted body drift retained for fail-closed readback`,
+  title: `Release ledger: ${initializeRequest.releaseId}`,
+  body: [
+    `<!-- ${releaseLedgerMarker} -->`,
+    successorInitializationMarker,
+    successorPredecessorMarker,
+    "",
+    "trusted body drift retained for fail-closed readback",
+  ].join("\n"),
   user: {
     login: trustedSuccessorIssueAuthor.login,
     id: trustedSuccessorIssueAuthor.id,
@@ -1804,7 +2245,34 @@ if (
     trustedSuccessorIssueAuthor,
   )
 ) {
-  throw new Error("trusted successor marker was not retained for reconciliation.");
+  throw new Error(
+    "trusted successor marker was not retained for reconciliation.",
+  );
+}
+const exactTrustedIssueClassification = classifyTrustedSuccessorLedgerIssue(
+  trustedMarkerIssue,
+  initializeRequest.releaseId,
+  initializationPlan.initializationKey,
+  initializationPlan.predecessorTailSha256,
+  trustedSuccessorIssueAuthor,
+);
+if (
+  !exactTrustedIssueClassification.initializationMatch ||
+  !exactTrustedIssueClassification.predecessorMatch ||
+  !exactTrustedIssueClassification.suspicious
+) {
+  throw new Error("exact successor issue classification drifted.");
+}
+if (
+  !isTrustedSuccessorLedgerPredecessorClaimMatch(
+    trustedMarkerIssue,
+    initializationPlan.predecessorTailSha256,
+    trustedSuccessorIssueAuthor,
+  )
+) {
+  throw new Error(
+    "trusted predecessor claim was not retained for reconciliation.",
+  );
 }
 for (const untrustedMarkerIssue of [
   {
@@ -1821,7 +2289,9 @@ for (const untrustedMarkerIssue of [
   },
   {
     ...trustedMarkerIssue,
-    pull_request: { url: "https://api.github.com/repos/example/example/pulls/1" },
+    pull_request: {
+      url: "https://api.github.com/repos/example/example/pulls/1",
+    },
   },
 ]) {
   if (
@@ -1831,12 +2301,201 @@ for (const untrustedMarkerIssue of [
       trustedSuccessorIssueAuthor,
     )
   ) {
-    throw new Error("untrusted successor marker reserved the initialization key.");
+    throw new Error(
+      "untrusted successor marker reserved the initialization key.",
+    );
   }
 }
+const injectedKey = "f".repeat(64);
+const markerInjectedIssue = {
+  ...trustedMarkerIssue,
+  body:
+    trustedMarkerIssue.body +
+    `\n- <!-- veroxa-successor-release-initialization:v1 ${injectedKey} -->`,
+};
+if (
+  trustedSuccessorLedgerHeader(
+    markerInjectedIssue,
+    trustedSuccessorIssueAuthor,
+  ) !== null ||
+  isTrustedSuccessorLedgerMarkerMatch(
+    markerInjectedIssue,
+    injectedKey,
+    trustedSuccessorIssueAuthor,
+  )
+) {
+  throw new Error(
+    "candidate prose injected a second successor reservation key.",
+  );
+}
+for (const malformedHeader of [
+  trustedMarkerIssue.body.replace(
+    successorInitializationMarker,
+    `${successorInitializationMarker}\n${successorInitializationMarker}`,
+  ),
+  trustedMarkerIssue.body.replace(
+    successorPredecessorMarker,
+    `misplaced\n${successorPredecessorMarker}`,
+  ),
+]) {
+  if (
+    trustedSuccessorLedgerHeader(
+      { ...trustedMarkerIssue, body: malformedHeader },
+      trustedSuccessorIssueAuthor,
+    ) !== null
+  ) {
+    throw new Error(
+      "duplicate or misplaced successor header marker was accepted.",
+    );
+  }
+  const classification = classifyTrustedSuccessorLedgerIssue(
+    { ...trustedMarkerIssue, body: malformedHeader },
+    initializeRequest.releaseId,
+    initializationPlan.initializationKey,
+    initializationPlan.predecessorTailSha256,
+    trustedSuccessorIssueAuthor,
+  );
+  if (
+    classification.initializationMatch ||
+    classification.predecessorMatch ||
+    !classification.suspicious
+  ) {
+    throw new Error(
+      "malformed trusted successor claim became invisible to duplicate blocking.",
+    );
+  }
+}
+const outsiderClassification = classifyTrustedSuccessorLedgerIssue(
+  {
+    title: `Release ledger: ${initializeRequest.releaseId}`,
+    body: "outsider prose",
+    user: { login: "attacker", id: 1, type: "User" },
+  },
+  initializeRequest.releaseId,
+  initializationPlan.initializationKey,
+  initializationPlan.predecessorTailSha256,
+  trustedSuccessorIssueAuthor,
+);
+if (outsiderClassification.suspicious) {
+  throw new Error("outsider issue was promoted to a trusted successor claim.");
+}
+for (const poisonedDraft of [
+  {
+    ...initializationPlan.draft,
+    outcome:
+      initializationPlan.draft.outcome +
+      `\n<!-- veroxa-successor-release-initialization:v1 ${injectedKey} -->`,
+  },
+  {
+    ...initializationPlan.draft,
+    acceptanceCriteria: [
+      "Status: controller-created mutable state must not live in issue prose.",
+      ...initializationPlan.draft.acceptanceCriteria.slice(1),
+    ],
+  },
+]) {
+  expectReject("successor draft protocol-text injection", () =>
+    parseSuccessorReleaseDraft(poisonedDraft),
+  );
+}
+const predecessorReservation = {
+  schemaVersion: 1 as const,
+  recordKind: "veroxa_successor_predecessor_reservation" as const,
+  predecessorTailSha256: initializationPlan.predecessorTailSha256,
+  initializationKey: initializationPlan.initializationKey,
+  operationId: initializeRequest.operationId,
+  releaseId: initializeRequest.releaseId,
+  pullRequestNumber: initializeRequest.pullRequestNumber,
+  seedCandidateHead: initializeRequest.expectedCandidateHead,
+  seedBaseHead: initializeRequest.expectedBaseHead,
+};
+const predecessorReservationComment =
+  renderSuccessorPredecessorReservationComment(predecessorReservation);
+const predecessorReservationSnapshot: GithubIssueCommentSnapshot = {
+  id: 8122,
+  body: predecessorReservationComment,
+  createdAt: "2026-08-26T03:05:00Z",
+  updatedAt: "2026-08-26T03:05:00Z",
+  authorLogin: contract.controllerAuthority.commentAuthorLogin,
+  authorId: contract.controllerAuthority.commentAuthorId,
+  authorType: contract.controllerAuthority.commentAuthorType,
+};
+const closedCommentsWithReservation = [
+  ...closedComments,
+  predecessorReservationSnapshot,
+];
+if (
+  JSON.stringify(
+    parseSuccessorPredecessorReservationComment(predecessorReservationComment),
+  ) !== JSON.stringify(predecessorReservation)
+) {
+  throw new Error("predecessor reservation did not round-trip canonically.");
+}
+expectReject("edited predecessor reservation", () =>
+  parseSuccessorPredecessorReservationComment(
+    predecessorReservationComment + "\n",
+  ),
+);
+if (
+  !hasExactSuccessorPredecessorReservationPrefix(
+    predecessorReservationComment,
+  ) ||
+  hasExactSuccessorPredecessorReservationPrefix(
+    `transition prose mentions veroxa-successor-predecessor-reservation:v1`,
+  ) ||
+  hasExactSuccessorPredecessorReservationPrefix(
+    ` ${predecessorReservationComment}`,
+  )
+) {
+  throw new Error("predecessor reservation prefix matching is not exact.");
+}
+expectReject("malformed exact predecessor reservation prefix", () =>
+  parseSuccessorPredecessorReservationComment(
+    `<!-- veroxa-successor-predecessor-reservation:v1 -->\nnot-json`,
+  ),
+);
+if (
+  reconcileSuccessorPredecessorReservations([], predecessorReservation) !==
+    "vacant" ||
+  reconcileSuccessorPredecessorReservations(
+    [predecessorReservation],
+    predecessorReservation,
+  ) !== "reserved"
+) {
+  throw new Error("same successor reservation did not reconcile idempotently.");
+}
+for (const competingReservation of [
+  {
+    ...predecessorReservation,
+    seedCandidateHead: replacement,
+    initializationKey: "e".repeat(64),
+    operationId: "d".repeat(64),
+  },
+  {
+    ...predecessorReservation,
+    releaseId: "parallel-successor-v2",
+    pullRequestNumber: predecessorReservation.pullRequestNumber + 1,
+    initializationKey: "c".repeat(64),
+    operationId: "b".repeat(64),
+  },
+]) {
+  expectReject("closed predecessor admits a competing successor", () =>
+    reconcileSuccessorPredecessorReservations(
+      [predecessorReservation],
+      competingReservation,
+    ),
+  );
+}
+expectReject("duplicate predecessor reservations", () =>
+  reconcileSuccessorPredecessorReservations(
+    [predecessorReservation, predecessorReservation],
+    predecessorReservation,
+  ),
+);
 const successorIssueBody = [
   `<!-- ${releaseLedgerMarker} -->`,
   `<!-- veroxa-successor-release-initialization:v1 ${initializationPlan.initializationKey} -->`,
+  successorPredecessorMarker,
   "",
   "# Release ledger",
   "",
@@ -1884,6 +2543,9 @@ const successorGenesis: ReleaseTransitionEvent = {
   ],
   blocker: null,
 };
+const successorInitializationRequestSha256 = createHash("sha256")
+  .update(stableJson(initializeRequest))
+  .digest("hex");
 const materializedSuccessorSeed = parseReleaseContract({
   ...successorSeed,
   mutableStateAuthority: {
@@ -1908,14 +2570,21 @@ const materializedSuccessorSeed = parseReleaseContract({
     state: "seed_pending",
     initializationKey: initializationPlan.initializationKey,
     operationId: initializeRequest.operationId,
-    requestSha256: "a".repeat(64),
+    requestSha256: successorInitializationRequestSha256,
     draftSha256: initializationPlan.draftSha256,
-    controllerRunId: 9000,
-    controllerRunAttempt: 1,
-    controllerWorkflowSha: "b".repeat(40),
+    controllerRunId: 9001,
+    controllerRunAttempt: 2,
+    controllerWorkflowSha: base,
+    genesisControllerRunId: 9000,
+    genesisControllerRunAttempt: 1,
+    genesisControllerWorkflowSha: base,
     predecessorReleaseId: closedPredecessorTail.releaseId,
     predecessorIssueNumber: closedPredecessorTail.issueNumber,
     predecessorTailSha256: initializationPlan.predecessorTailSha256,
+    predecessorReservationCommentId: predecessorReservationSnapshot.id,
+    predecessorReservationSha256: createHash("sha256")
+      .update(predecessorReservationSnapshot.body)
+      .digest("hex"),
     seedCandidateHead: candidate,
     seedBaseHead: base,
   },
@@ -1926,6 +2595,15 @@ expectReject("initialized successor retains a null high-water", () =>
     initialization: {
       ...materializedSuccessorSeed.initialization!,
       state: "initialized",
+    },
+  }),
+);
+expectReject("successor receipt workflow differs from its seed base", () =>
+  parseReleaseContract({
+    ...materializedSuccessorSeed,
+    initialization: {
+      ...materializedSuccessorSeed.initialization!,
+      controllerWorkflowSha: replacement,
     },
   }),
 );
@@ -1945,38 +2623,208 @@ const materializedSuccessorState = validateReleaseLedger(
   materializedSuccessorIssue,
   materializedSuccessorComments,
 );
+expectAccept("materialized successor binds its exact closed predecessor", () =>
+  validateSuccessorPredecessorLineage(
+    materializedSuccessorSeed,
+    contract,
+    closedIssue,
+    closedCommentsWithReservation,
+  ),
+);
+expectAccept("successor operation retains its exact seed base", () =>
+  assertExactSuccessorOperationBase(materializedSuccessorSeed, base),
+);
+expectReject("successor operation rejects a descendant predecessor base", () =>
+  assertExactSuccessorOperationBase(materializedSuccessorSeed, replacement),
+);
+const successorInitializationIntent = parseControllerOperationIntent({
+  schemaVersion: 1,
+  recordKind: "veroxa_controller_operation_intent",
+  operationId: initializeRequest.operationId,
+  requestSha256: successorInitializationRequestSha256,
+  releaseId: materializedSuccessorSeed.releaseId,
+  operation: "initialize_release",
+  runId: 9000,
+  runAttempt: 1,
+  workflowSha: base,
+  actorLogin: "farazmunirgohar-vxa",
+  actorId: 287048686,
+  triggeringActorLogin: "farazmunirgohar-vxa",
+  expectedCandidateHead: candidate,
+  expectedBaseHead: base,
+  expectedLedgerTailSha256: initializationPlan.predecessorTailSha256,
+});
+const successorFinalizerIntent = parseControllerOperationIntent({
+  ...successorInitializationIntent,
+  runId: 9001,
+  runAttempt: 2,
+});
+expectAccept("successor receipt binds its canonical initialization intent", () =>
+  validateSuccessorInitializationIntent(
+    materializedSuccessorSeed,
+    closedPredecessorTail,
+    successorInitializationIntent,
+    successorFinalizerIntent,
+  ),
+);
+expectReject("successor receipt request digest mutation", () =>
+  validateSuccessorInitializationIntent(
+    parseReleaseContract({
+      ...materializedSuccessorSeed,
+      initialization: {
+        ...materializedSuccessorSeed.initialization!,
+        requestSha256: "0".repeat(64),
+      },
+    }),
+    closedPredecessorTail,
+    successorInitializationIntent,
+    successorFinalizerIntent,
+  ),
+);
+expectReject("successor intent request digest mutation", () =>
+  validateSuccessorInitializationIntent(
+    materializedSuccessorSeed,
+    closedPredecessorTail,
+    parseControllerOperationIntent({
+      ...successorInitializationIntent,
+      requestSha256: "0".repeat(64),
+    }),
+    successorFinalizerIntent,
+  ),
+);
+expectReject("successor receipt and intent cannot collude on a digest", () =>
+  validateSuccessorInitializationIntent(
+    parseReleaseContract({
+      ...materializedSuccessorSeed,
+      initialization: {
+        ...materializedSuccessorSeed.initialization!,
+        requestSha256: "0".repeat(64),
+      },
+    }),
+    closedPredecessorTail,
+    parseControllerOperationIntent({
+      ...successorInitializationIntent,
+      requestSha256: "0".repeat(64),
+    }),
+    parseControllerOperationIntent({
+      ...successorFinalizerIntent,
+      requestSha256: "0".repeat(64),
+    }),
+  ),
+);
+expectReject("failed genesis attempt cannot masquerade as finalizer", () =>
+  validateSuccessorInitializationIntent(
+    materializedSuccessorSeed,
+    closedPredecessorTail,
+    successorInitializationIntent,
+    successorInitializationIntent,
+  ),
+);
+expectReject("finalizer retry identity drift", () =>
+  validateSuccessorInitializationIntent(
+    materializedSuccessorSeed,
+    closedPredecessorTail,
+    successorInitializationIntent,
+    parseControllerOperationIntent({
+      ...successorFinalizerIntent,
+      runAttempt: 3,
+    }),
+  ),
+);
+expectReject("materialized successor loses predecessor reservation", () =>
+  validateSuccessorPredecessorLineage(
+    materializedSuccessorSeed,
+    contract,
+    closedIssue,
+    closedComments,
+  ),
+);
+expectReject("materialized successor admits duplicate reservations", () =>
+  validateSuccessorPredecessorLineage(
+    materializedSuccessorSeed,
+    contract,
+    closedIssue,
+    [
+      ...closedCommentsWithReservation,
+      { ...predecessorReservationSnapshot, id: 8121 },
+    ],
+  ),
+);
+expectReject(
+  "materialized successor forges predecessor release identity",
+  () => {
+    const forged = parseReleaseContract({
+      ...materializedSuccessorSeed,
+      initialization: {
+        ...materializedSuccessorSeed.initialization!,
+        predecessorReleaseId: "forged-predecessor-v1",
+      },
+    });
+    return validateSuccessorPredecessorLineage(
+      forged,
+      contract,
+      closedIssue,
+      closedCommentsWithReservation,
+    );
+  },
+);
+expectReject("materialized successor forges predecessor issue identity", () => {
+  const forged = parseReleaseContract({
+    ...materializedSuccessorSeed,
+    initialization: {
+      ...materializedSuccessorSeed.initialization!,
+      predecessorIssueNumber: closedPredecessorTail.issueNumber + 1,
+    },
+  });
+  return validateSuccessorPredecessorLineage(
+    forged,
+    contract,
+    closedIssue,
+    closedCommentsWithReservation,
+  );
+});
+expectReject("materialized successor names a nonterminal predecessor", () =>
+  validateSuccessorPredecessorLineage(
+    materializedSuccessorSeed,
+    contract,
+    issue,
+    comments,
+  ),
+);
 if (
   materializedSuccessorState.currentGate !== "planned" ||
   materializedSuccessorState.status !== "WORKING"
 ) {
   throw new Error("materialized v2 seed did not expose its pinned genesis.");
 }
-expectReject("materialized seed rebinds its genesis controller operation", () => {
-  const forgedGenesis: ReleaseTransitionEvent = {
-    ...successorGenesis,
-    evidence: successorGenesis.evidence.map((item) =>
-      item.kind === "controller_operation"
-        ? { ...item, digest: "0".repeat(64) }
-        : item,
-    ),
-  };
-  const forgedContract = parseReleaseContract({
-    ...materializedSuccessorSeed,
-    mutableStateAuthority: {
-      ...materializedSuccessorSeed.mutableStateAuthority,
-      genesisEventSha256: releaseEventSha256(forgedGenesis),
-      durablePrefixAnchor: {
-        ...materializedSuccessorSeed.mutableStateAuthority.durablePrefixAnchor,
-        finalEventSha256: releaseEventSha256(forgedGenesis),
+expectReject(
+  "materialized seed rebinds its genesis controller operation",
+  () => {
+    const forgedGenesis: ReleaseTransitionEvent = {
+      ...successorGenesis,
+      evidence: successorGenesis.evidence.map((item) =>
+        item.kind === "controller_operation"
+          ? { ...item, digest: "0".repeat(64) }
+          : item,
+      ),
+    };
+    const forgedContract = parseReleaseContract({
+      ...materializedSuccessorSeed,
+      mutableStateAuthority: {
+        ...materializedSuccessorSeed.mutableStateAuthority,
+        genesisEventSha256: releaseEventSha256(forgedGenesis),
+        durablePrefixAnchor: {
+          ...materializedSuccessorSeed.mutableStateAuthority
+            .durablePrefixAnchor,
+          finalEventSha256: releaseEventSha256(forgedGenesis),
+        },
       },
-    },
-  });
-  return validateReleaseLedger(
-    forgedContract,
-    materializedSuccessorIssue,
-    [botComment(forgedGenesis, 8124)],
-  );
-});
+    });
+    return validateReleaseLedger(forgedContract, materializedSuccessorIssue, [
+      botComment(forgedGenesis, 8124),
+    ]);
+  },
+);
 const materializedSuccessorTail = createReleaseLedgerTailCommitment(
   materializedSuccessorSeed,
   materializedSuccessorState,
@@ -2047,7 +2895,9 @@ expectAccept("materialized seed admits only its first built event", () => {
     replacement,
   );
   if (state.currentGate !== "built" || state.candidateHead !== replacement) {
-    throw new Error("first successor built event did not produce a CI candidate.");
+    throw new Error(
+      "first successor built event did not produce a CI candidate.",
+    );
   }
 });
 const initialBuiltComments = [
@@ -2083,7 +2933,8 @@ const initializedSuccessor = parseReleaseContract({
         `veroxa-release-checkpoint-v1-${materializedSuccessorSeed.releaseId}-` +
         `${replacement}-9100-1`,
       artifactDigest: `sha256:${"c".repeat(64)}`,
-      headSha: replacement,
+      workflowHeadSha: replacement,
+      releaseCandidateHeadSha: replacement,
       contractSha256: "f".repeat(64),
       eventCount: initialBuiltState.eventCount,
       finalCommentId: initialBuiltState.lastEventCommentId,
@@ -2117,13 +2968,16 @@ const replacementBlockerDraft: ReleaseTransitionEvent = {
     {
       kind: "failure_record",
       url: materializedSuccessorIssue.url,
-      description: "Checkpoint materialization replaced the accepted candidate head.",
+      description:
+        "Checkpoint materialization replaced the accepted candidate head.",
       digest: null,
     },
   ],
   blocker: {
-    summary: "The checkpoint materialization commit replaced the accepted candidate.",
-    nextSafeAction: "Recover the built gate against the exact replacement PR head.",
+    summary:
+      "The checkpoint materialization commit replaced the accepted candidate.",
+    nextSafeAction:
+      "Recover the built gate against the exact replacement PR head.",
   },
 };
 const replacementBlockerRequest = finalizeRequest({
@@ -2143,30 +2997,35 @@ const replacementBlockerEvent = materializeTrustedAppendEvent(
   controllerUrl,
   replacementBlockerDraft.occurredAt,
 );
-expectAccept("checkpoint materialization records a pinned-candidate blocker", () => {
-  validateTrustedAppendRequest(
-    replacementBlockerRequest,
-    initializedSuccessorSnapshot,
-    replacementBlockerEvent,
-    replacementBlockerDraft.occurredAt,
-  );
-});
-expectReject("replacement blocker cannot bind an arbitrary stale candidate", () =>
-  validateTrustedAppendRequest(
-    {
-      ...replacementBlockerRequest,
-      event: {
+expectAccept(
+  "checkpoint materialization records a pinned-candidate blocker",
+  () => {
+    validateTrustedAppendRequest(
+      replacementBlockerRequest,
+      initializedSuccessorSnapshot,
+      replacementBlockerEvent,
+      replacementBlockerDraft.occurredAt,
+    );
+  },
+);
+expectReject(
+  "replacement blocker cannot bind an arbitrary stale candidate",
+  () =>
+    validateTrustedAppendRequest(
+      {
+        ...replacementBlockerRequest,
+        event: {
+          ...replacementBlockerEvent,
+          candidateHead: "9".repeat(40),
+        },
+      },
+      initializedSuccessorSnapshot,
+      {
         ...replacementBlockerEvent,
         candidateHead: "9".repeat(40),
       },
-    },
-    initializedSuccessorSnapshot,
-    {
-      ...replacementBlockerEvent,
-      candidateHead: "9".repeat(40),
-    },
-    replacementBlockerDraft.occurredAt,
-  ),
+      replacementBlockerDraft.occurredAt,
+    ),
 );
 const blockedSuccessorComments = [
   ...initialBuiltComments,
@@ -2195,7 +3054,8 @@ const replacementRecoveryDraft: ReleaseTransitionEvent = {
     {
       kind: "candidate_head",
       url: `https://github.com/${successorSeed.mutableStateAuthority.repository}/commit/${checkpointMaterializationHead}`,
-      description: "Exact checkpoint-materialized replacement candidate fixture.",
+      description:
+        "Exact checkpoint-materialized replacement candidate fixture.",
       digest: null,
     },
     {
@@ -2224,46 +3084,56 @@ const replacementRecoveryEvent = materializeTrustedAppendEvent(
   controllerUrl,
   replacementRecoveryDraft.occurredAt,
 );
-expectAccept("checkpoint-materialized successor recovers on its replacement head", () => {
-  validateTrustedAppendRequest(
-    replacementRecoveryRequest,
-    {
-      ...initializedSuccessorSnapshot,
-      comments: blockedSuccessorComments,
-    },
-    replacementRecoveryEvent,
-    replacementRecoveryDraft.occurredAt,
-  );
-  const recovered = validateReleaseLedger(
-    initializedSuccessor,
-    materializedSuccessorIssue,
-    [...blockedSuccessorComments, botComment(replacementRecoveryEvent, 8127)],
-    checkpointMaterializationHead,
-  );
-  if (recovered.currentGate !== "built" || recovered.candidateHead !== checkpointMaterializationHead) {
-    throw new Error("checkpoint-materialized successor did not recover onto its replacement head.");
-  }
-});
-expectReject("materialized seed admits a second transition before checkpoint", () =>
-  validateTrustedAppendRequest(
-    {
-      ...initialBuildRequest,
-      event: {
+expectAccept(
+  "checkpoint-materialized successor recovers on its replacement head",
+  () => {
+    validateTrustedAppendRequest(
+      replacementRecoveryRequest,
+      {
+        ...initializedSuccessorSnapshot,
+        comments: blockedSuccessorComments,
+      },
+      replacementRecoveryEvent,
+      replacementRecoveryDraft.occurredAt,
+    );
+    const recovered = validateReleaseLedger(
+      initializedSuccessor,
+      materializedSuccessorIssue,
+      [...blockedSuccessorComments, botComment(replacementRecoveryEvent, 8127)],
+      checkpointMaterializationHead,
+    );
+    if (
+      recovered.currentGate !== "built" ||
+      recovered.candidateHead !== checkpointMaterializationHead
+    ) {
+      throw new Error(
+        "checkpoint-materialized successor did not recover onto its replacement head.",
+      );
+    }
+  },
+);
+expectReject(
+  "materialized seed admits a second transition before checkpoint",
+  () =>
+    validateTrustedAppendRequest(
+      {
+        ...initialBuildRequest,
+        event: {
+          ...initialBuiltEvent,
+          sequence: 2,
+          from: "built",
+          to: "reviewed",
+        },
+      },
+      materializedSuccessorSnapshot,
+      {
         ...initialBuiltEvent,
         sequence: 2,
         from: "built",
         to: "reviewed",
       },
-    },
-    materializedSuccessorSnapshot,
-    {
-      ...initialBuiltEvent,
-      sequence: 2,
-      from: "built",
-      to: "reviewed",
-    },
-    initialBuildDraft.occurredAt,
-  ),
+      initialBuildDraft.occurredAt,
+    ),
 );
 expectReject("successor initialization reuses a materialized seed", () =>
   validateTrustedReleaseInitializationRequest(initializeRequest, {

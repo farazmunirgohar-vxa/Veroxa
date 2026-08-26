@@ -73,6 +73,14 @@ jobs:
           VEROXA_CONTROLLER_RESULT_OUTPUT: ${{ runner.temp }}/veroxa-controller-operation-result.json
         run: node scripts/dist/run-trusted-release-controller.mjs
 
+      - name: Restore exact ledger locks
+        if: ${{ always() && steps.prepare.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VEROXA_CONTROLLER_MODE: repair_locks
+          VEROXA_CONTROLLER_REQUEST_BASE64: ${{ inputs.request_base64 }}
+        run: node scripts/dist/run-trusted-release-controller.mjs
+
       - name: Upload immutable operation result
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

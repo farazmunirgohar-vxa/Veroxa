@@ -9,8 +9,23 @@ export const checkpointAdmissionClasses = [
 export type CheckpointAdmissionClass =
   (typeof checkpointAdmissionClasses)[number];
 
+export type ReleaseCheckpointPostmergeBinding =
+  | null
+  | {
+      kind: "exact_integration";
+    }
+  | {
+      kind: "one_time_controller_install_descendant";
+      releaseId: "release-controller-v1-20260826";
+      issueNumber: 222;
+      pullRequestNumber: 223;
+      historicalMergeCommit: string;
+      descendantCommit: string;
+      ancestorVerified: true;
+    };
+
 export interface ReleaseCheckpointAdmission {
-  schemaVersion: 1 | 2;
+  schemaVersion: 1 | 2 | 3;
   recordKind: "veroxa_release_checkpoint_admission";
   repository: string;
   workflowPath: ".github/workflows/ci.yml";
@@ -31,6 +46,7 @@ export interface ReleaseCheckpointAdmission {
   pullRequestNumber: number;
   requiredGate: ReleaseStage;
   admissionClass: CheckpointAdmissionClass;
+  postmergeBinding: ReleaseCheckpointPostmergeBinding;
 }
 
 const commitPattern = /^[a-f0-9]{40}$/;
@@ -73,6 +89,68 @@ const commitAt = (value: unknown, path: string): string => {
   return commit;
 };
 
+const parsePostmergeBinding = (
+  value: unknown,
+): ReleaseCheckpointPostmergeBinding => {
+  if (value === null) return null;
+  if (!isObject(value)) {
+    throw new Error(
+      "releaseCheckpointAdmission.postmergeBinding must be an object or null.",
+    );
+  }
+  if (value.kind === "exact_integration") {
+    exactKeys(
+      value,
+      ["kind"],
+      "releaseCheckpointAdmission.postmergeBinding",
+    );
+    return { kind: "exact_integration" };
+  }
+  if (value.kind !== "one_time_controller_install_descendant") {
+    throw new Error(
+      "releaseCheckpointAdmission.postmergeBinding kind is invalid.",
+    );
+  }
+  exactKeys(
+    value,
+    [
+      "kind",
+      "releaseId",
+      "issueNumber",
+      "pullRequestNumber",
+      "historicalMergeCommit",
+      "descendantCommit",
+      "ancestorVerified",
+    ],
+    "releaseCheckpointAdmission.postmergeBinding",
+  );
+  if (
+    value.releaseId !== "release-controller-v1-20260826" ||
+    value.issueNumber !== 222 ||
+    value.pullRequestNumber !== 223 ||
+    value.ancestorVerified !== true
+  ) {
+    throw new Error(
+      "releaseCheckpointAdmission one-time controller-install identity is invalid.",
+    );
+  }
+  return {
+    kind: "one_time_controller_install_descendant",
+    releaseId: "release-controller-v1-20260826",
+    issueNumber: 222,
+    pullRequestNumber: 223,
+    historicalMergeCommit: commitAt(
+      value.historicalMergeCommit,
+      "releaseCheckpointAdmission.postmergeBinding.historicalMergeCommit",
+    ),
+    descendantCommit: commitAt(
+      value.descendantCommit,
+      "releaseCheckpointAdmission.postmergeBinding.descendantCommit",
+    ),
+    ancestorVerified: true,
+  };
+};
+
 export function parseReleaseCheckpointAdmission(
   value: unknown,
 ): ReleaseCheckpointAdmission {
@@ -95,12 +173,25 @@ export function parseReleaseCheckpointAdmission(
     "requiredGate",
     "admissionClass",
   ] as const;
-  if (value.schemaVersion !== 1 && value.schemaVersion !== 2) {
-    throw new Error("releaseCheckpointAdmission.schemaVersion must be 1 or 2.");
+  if (
+    value.schemaVersion !== 1 &&
+    value.schemaVersion !== 2 &&
+    value.schemaVersion !== 3
+  ) {
+    throw new Error(
+      "releaseCheckpointAdmission.schemaVersion must be 1, 2, or 3.",
+    );
   }
   exactKeys(
     value,
-    value.schemaVersion === 2
+    value.schemaVersion === 3
+      ? [
+          ...commonKeys,
+          "baseCommit",
+          "integrationCommit",
+          "postmergeBinding",
+        ]
+      : value.schemaVersion === 2
       ? [...commonKeys, "baseCommit", "integrationCommit"]
       : [...commonKeys, "integrationCommit"],
     "releaseCheckpointAdmission",
@@ -143,6 +234,12 @@ export function parseReleaseCheckpointAdmission(
       : value.baseCommit === null
         ? null
         : commitAt(value.baseCommit, "releaseCheckpointAdmission.baseCommit");
+  const postmergeBinding =
+    value.schemaVersion === 3
+      ? parsePostmergeBinding(value.postmergeBinding)
+      : value.admissionClass === "postmerge_evidence"
+        ? ({ kind: "exact_integration" } as const)
+        : null;
   const parsed: ReleaseCheckpointAdmission = {
     schemaVersion: value.schemaVersion,
     recordKind: "veroxa_release_checkpoint_admission",
@@ -181,6 +278,7 @@ export function parseReleaseCheckpointAdmission(
     ),
     requiredGate: value.requiredGate,
     admissionClass: value.admissionClass as CheckpointAdmissionClass,
+    postmergeBinding,
   };
   if (parsed.repository !== "farazmunirgohar-vxa/Veroxa") {
     throw new Error("release checkpoint repository is not canonical.");
@@ -203,7 +301,7 @@ export function parseReleaseCheckpointAdmission(
     throw new Error("release checkpoint Git ref does not match its event.");
   }
   if (
-    parsed.schemaVersion === 2 &&
+    parsed.schemaVersion !== 1 &&
     ((parsed.eventName === "pull_request" && parsed.baseCommit === null) ||
       (parsed.eventName !== "pull_request" && parsed.baseCommit !== null))
   ) {
@@ -241,6 +339,16 @@ export function parseReleaseCheckpointAdmission(
   ) {
     throw new Error(
       "premerge checkpoints must not claim an integration commit.",
+    );
+  }
+  if (
+    (parsed.admissionClass === "postmerge_evidence" &&
+      parsed.postmergeBinding === null) ||
+    (parsed.admissionClass !== "postmerge_evidence" &&
+      parsed.postmergeBinding !== null)
+  ) {
+    throw new Error(
+      "release checkpoint postmerge binding does not match its admission class.",
     );
   }
   if (

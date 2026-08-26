@@ -57,6 +57,26 @@ const hostedAttestationGeneratorSource = readFileSync(
   resolve(root, "scripts/trusted/generate-hosted-check-attestation.mjs"),
   "utf8",
 );
+const trustedControllerRunnerSource = readFileSync(
+  resolve(root, "scripts/src/run-trusted-release-controller.ts"),
+  "utf8",
+);
+const hostedLedgerCheckerSource = readFileSync(
+  resolve(root, "scripts/src/check-release-ledger.ts"),
+  "utf8",
+);
+const priorCheckpointResolverSource = readFileSync(
+  resolve(root, "scripts/src/resolve-prior-release-checkpoint.ts"),
+  "utf8",
+);
+const verificationDispatcherSource = readFileSync(
+  resolve(root, "scripts/src/dispatch-trusted-release-verification.ts"),
+  "utf8",
+);
+const releaseAttestationGeneratorSource = readFileSync(
+  resolve(root, "scripts/src/generate-release-attestation.ts"),
+  "utf8",
+);
 const dispatchInputs = {
   pull_request_number: {
     description: "Contracted pull request number",
@@ -466,6 +486,7 @@ const controllerFailures = (
     "Prepare immutable operation intent",
     "Upload immutable operation intent",
     "Execute serialized operation",
+    "Restore exact ledger locks",
     "Upload immutable operation result",
     "Dispatch exact verification",
   ];
@@ -511,22 +532,34 @@ const controllerFailures = (
     "controller execution bundle drifted",
   );
   requireValue(
-    steps[5]?.uses === uploadPin &&
-      String(objectAt(steps[5]?.with).name).startsWith(
+    steps[5]?.run === "node scripts/dist/run-trusted-release-controller.mjs" &&
+      steps[5]?.if ===
+        "${{ always() && steps.prepare.outcome == 'success' }}" &&
+      objectAt(steps[5]?.env).VEROXA_CONTROLLER_MODE === "repair_locks" &&
+      objectAt(steps[5]?.env).VEROXA_CONTROLLER_REQUEST_BASE64 ===
+        "${{ inputs.request_base64 }}",
+    "controller exact-ledger relock recovery drifted",
+  );
+  requireValue(
+    steps[6]?.uses === uploadPin &&
+      String(objectAt(steps[6]?.with).name).startsWith(
         "veroxa-controller-result-v1-${{ steps.prepare.outputs.operation-id }}-",
       ) &&
-      objectAt(steps[5]?.with).path ===
+      objectAt(steps[6]?.with).path ===
         "${{ runner.temp }}/veroxa-controller-operation-result.json" &&
-      objectAt(steps[5]?.with)["if-no-files-found"] === "error",
+      objectAt(steps[6]?.with)["if-no-files-found"] === "error",
     "controller result is not durably uploaded after mutation",
   );
   requireValue(
-    steps[6]?.run ===
+    steps[7]?.run ===
       "node scripts/dist/dispatch-trusted-release-verification.mjs",
     "controller explicit verification dispatch drifted",
   );
-  for (const step of steps) {
-    requireValue(!("if" in step), "controller step is skippable");
+  for (const [index, step] of steps.entries()) {
+    requireValue(
+      index === 5 || !("if" in step),
+      "controller step is skippable",
+    );
     requireValue(
       !("continue-on-error" in step),
       "controller step suppresses failure",
@@ -574,6 +607,158 @@ must(
     ".github/workflows/veroxa-verify.yml",
   ]),
   "workflow file allowlist drifted.",
+);
+must(
+  !trustedControllerRunnerSource.includes(
+    "actions/workflows/ci.yml/runs?status=completed",
+  ) &&
+    trustedControllerRunnerSource.includes(
+      "actions/workflows/ci.yml/runs?per_page=100&page=${page}",
+    ) &&
+    trustedControllerRunnerSource.includes("run.status !== \"completed\""),
+  "predecessor CI continuity does not enumerate unfiltered history and classify terminal runs locally.",
+);
+must(
+  !priorCheckpointResolverSource.includes(
+    "actions/workflows/ci.yml/runs?status=completed",
+  ) &&
+    priorCheckpointResolverSource.includes(
+      "actions/workflows/ci.yml/runs?per_page=100&page=${page}",
+    ) &&
+    priorCheckpointResolverSource.includes("run.status !== \"completed\""),
+  "prior-checkpoint CI continuity does not enumerate unfiltered history and classify terminal runs locally.",
+);
+must(
+  priorCheckpointResolverSource.includes(
+    "resolvePriorReleaseCheckpointPair(",
+  ) &&
+    priorCheckpointResolverSource.includes(
+      "resolveCheckpointForRun(pinnedRun, highWater)",
+    ) &&
+    priorCheckpointResolverSource.includes(
+      "resolveCheckpointForRun(priorRun, null)",
+    ) &&
+    hostedLedgerCheckerSource.includes(
+      "priorCheckpointContinuity.durableFloor",
+    ) &&
+    hostedLedgerCheckerSource.includes(
+      "priorCheckpointContinuity?.latest ?? null",
+    ),
+  "CI checkpoint continuity does not validate the immutable floor artifact and latest extension as separate live-ledger prefixes.",
+);
+must(
+  trustedControllerRunnerSource.includes(
+    '"scripts/src/release-checkpoint-continuity.ts",',
+  ),
+  "the checkpoint floor/latest resolver module is outside the immutable merge boundary.",
+);
+must(
+  trustedControllerRunnerSource.indexOf(
+    "title: `Release ledger: ${request.releaseId}`",
+  ) > 0 &&
+    trustedControllerRunnerSource.indexOf(
+      "title: `Release ledger: ${request.releaseId}`",
+    ) <
+      trustedControllerRunnerSource.indexOf("await ensurePredecessorReservation("),
+  "successor reservation can precede the canonical bot issue claim.",
+);
+must(
+  trustedControllerRunnerSource.includes(
+    "The force-with-lease is the irreversible boundary",
+  ) &&
+    trustedControllerRunnerSource.includes(
+      "immediateRefState = verifyCheckpointFromTrustedCode",
+    ) &&
+    trustedControllerRunnerSource.includes(
+      "trusted merge ref-CAS immediate readback did not equal the exact checkpoint integration",
+    ) &&
+    trustedControllerRunnerSource.includes("assertTrustedMergeWorkflowOrigin"),
+  "merge recovery does not immediately prove exact-base workflow and post-CAS integration identity.",
+);
+must(
+  (hostedLedgerCheckerSource.match(/loadStableGithubIssueComments\(\{/gu)
+    ?.length ?? 0) === 2,
+  "hosted current and predecessor ledgers do not both use stable duplicate-rejecting comment fences.",
+);
+must(
+  verificationDispatcherSource.includes("oneTimeControllerInstallLiveHead") &&
+    verificationDispatcherSource.includes("GITHUB_WORKFLOW_SHA") &&
+    verificationDispatcherSource.includes("isExactCommitAncestorCompare") &&
+    hostedLedgerCheckerSource.includes("isOneTimeControllerInstallRelease") &&
+    hostedLedgerCheckerSource.includes("isExactCommitAncestorCompare"),
+  "the named v1 moved-main exception is not live-workflow/main and ancestor bound across dispatch and CI.",
+);
+must(
+  releaseAttestationGeneratorSource.includes(
+    "assertReleaseCheckpointPostmergeIdentity",
+  ) &&
+    releaseAttestationGeneratorSource.includes(
+      "isOneTimeControllerInstallRelease(contract)",
+    ) &&
+    verificationDispatcherSource.includes(
+      "exactOneTimeControllerInstallResult",
+    ) &&
+    verificationDispatcherSource.includes(
+      'result.releaseId === "release-controller-v1-20260826"',
+    ) &&
+    verificationDispatcherSource.includes("result.pullRequestNumber === 223"),
+  "moved-main checkpoint generation or dispatch is not restricted to the exact named contract and result.",
+);
+must(
+  trustedControllerRunnerSource.includes(
+    "await repairExactControllerLedgerLocks();",
+  ) &&
+    trustedControllerRunnerSource.indexOf(
+      "await repairExactControllerLedgerLocks();",
+    ) < trustedControllerRunnerSource.indexOf(
+      'if (process.env.VEROXA_CONTROLLER_MODE === "repair_locks")',
+    ) &&
+    trustedControllerRunnerSource.includes(
+      "deriveTrustedReleaseInitializationIdentity",
+    ) &&
+    trustedControllerRunnerSource.includes(
+      "successor issue creation response was ambiguous",
+    ) &&
+    trustedControllerRunnerSource.includes(
+      "classifyTrustedSuccessorLedgerIssue",
+    ),
+  "start-of-run lock self-heal or successor claim ambiguity handling drifted.",
+);
+must(
+  trustedControllerRunnerSource.includes("latestIsPinned") &&
+    trustedControllerRunnerSource.includes(
+      "latest predecessor checkpoint changed after initialize_release admission",
+    ) &&
+    !trustedControllerRunnerSource.includes(
+      "predecessor durable checkpoint is not the latest successful canonical CI attempt",
+    ) &&
+    trustedControllerRunnerSource.includes(
+      "latest predecessor checkpoint regressed behind the durable checkpoint floor",
+    ),
+  "successor initialization does not treat the contract checkpoint pin as a floor and bind the latest exact extension.",
+);
+const preCasRefFence = trustedControllerRunnerSource.indexOf(
+  'if (refState === "pre_cas")',
+);
+const mutableCandidateFetch = trustedControllerRunnerSource.indexOf(
+  "+refs/heads/${checkpoint.git.headRef}",
+);
+must(
+  preCasRefFence >= 0 &&
+    mutableCandidateFetch > preCasRefFence &&
+    trustedControllerRunnerSource.includes(
+      "post-CAS main does not retain the exact base and candidate parents",
+    ),
+  "post-CAS recovery still depends on the deletable source branch or omits immutable parent proof.",
+);
+must(
+  hostedLedgerCheckerSource.includes(
+    "isCompletedNonSkippedWorkflowRun(runResponse.data)",
+  ) &&
+    hostedLedgerCheckerSource.includes(
+      'executeStep?.status !== "completed"',
+    ),
+  "hosted successor verification does not require a terminal non-skipped genesis-origin run.",
 );
 for (const [path] of Object.entries(requiredWorkflows) as [
   keyof typeof requiredWorkflows,

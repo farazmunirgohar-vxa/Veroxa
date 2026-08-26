@@ -1,4 +1,9 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import {
+  isExactCommitAncestorCompare,
+  isOneTimeControllerInstallRelease,
+} from "./one-time-controller-install";
 import {
   parseTrustedVerificationDispatchResult,
   verificationDispatchInputs,
@@ -27,6 +32,15 @@ if (!token || !resultPath) {
 }
 const result = parseTrustedVerificationDispatchResult(
   JSON.parse(readFileSync(resultPath, "utf8")),
+);
+const releaseContract: unknown = JSON.parse(
+  readFileSync(
+    resolve(
+      import.meta.dirname,
+      "../../artifacts/veroxa/docs/release/CURRENT_RELEASE.json",
+    ),
+    "utf8",
+  ),
 );
 if (result.operation === "initialize_release") {
   console.log(
@@ -90,6 +104,70 @@ const rerunPullRequestWorkflow = async (workflow: string): Promise<void> => {
   });
 };
 
+const oneTimeControllerInstallLiveHead = async (): Promise<string> => {
+  if (
+    !isOneTimeControllerInstallRelease(releaseContract) ||
+    result.releaseId !== "release-controller-v1-20260826" ||
+    result.pullRequestNumber !== 223 ||
+    typeof result.mergeCommit !== "string"
+  ) {
+    throw new Error(
+      "moved-main verification is restricted to the named v1 controller-install release.",
+    );
+  }
+  const workflowSha = process.env.GITHUB_WORKFLOW_SHA;
+  const checkoutSha = process.env.GITHUB_SHA;
+  if (
+    !workflowSha ||
+    !checkoutSha ||
+    !/^[a-f0-9]{40}$/u.test(workflowSha) ||
+    workflowSha !== checkoutSha ||
+    process.env.GITHUB_REF !== "refs/heads/main"
+  ) {
+    throw new Error(
+      "controller-install moved-main verification requires the exact live-main workflow checkout.",
+    );
+  }
+  const branchResponse = await request(
+    `${repositoryApi}/branches/main`,
+  );
+  const branchValue: unknown = await branchResponse.json();
+  const branch =
+    typeof branchValue === "object" && branchValue !== null
+      ? (branchValue as Record<string, unknown>)
+      : {};
+  const commit =
+    typeof branch.commit === "object" && branch.commit !== null
+      ? (branch.commit as Record<string, unknown>)
+      : {};
+  if (
+    branch.name !== "main" ||
+    commit.sha !== workflowSha
+  ) {
+    throw new Error(
+      "controller-install moved-main workflow no longer equals exact live main.",
+    );
+  }
+  if (result.mergeCommit !== workflowSha) {
+    const compareResponse = await request(
+      `${repositoryApi}/compare/${result.mergeCommit}...${workflowSha}`,
+    );
+    const compareValue: unknown = await compareResponse.json();
+    if (
+      !isExactCommitAncestorCompare(
+        compareValue,
+        result.mergeCommit,
+        workflowSha,
+      )
+    ) {
+      throw new Error(
+        "controller-install historical merge is not an ancestor of exact live main.",
+      );
+    }
+  }
+  return workflowSha;
+};
+
 const workflows = [
   "ci.yml",
   "sites-verify.yml",
@@ -119,6 +197,16 @@ if (result.status === "BLOCKED" || result.gate === "closed") {
   if (typeof result.mergeCommit !== "string") {
     throw new Error("post-merge event requires its exact merge commit.");
   }
-  await dispatchWorkflow("ci.yml", result.mergeCommit);
-  console.log("PASS: dispatched exact-main ledger readback verification.");
+  const exactOneTimeControllerInstallResult =
+    result.releaseId === "release-controller-v1-20260826" &&
+    result.pullRequestNumber === 223;
+  const expectedHead =
+    isOneTimeControllerInstallRelease(releaseContract) &&
+    exactOneTimeControllerInstallResult
+      ? await oneTimeControllerInstallLiveHead()
+      : result.mergeCommit;
+  await dispatchWorkflow("ci.yml", expectedHead);
+  console.log(
+    "PASS: dispatched exact-live-main ledger readback verification.",
+  );
 }

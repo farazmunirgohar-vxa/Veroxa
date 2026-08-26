@@ -4,6 +4,7 @@ import {
   type ReleaseCheckpointEnvelope,
 } from "./release-checkpoint-artifact";
 import {
+  hasReleaseInitializationReceipt,
   isMaterializedReleaseSeed,
   isSeedPendingRelease,
   isVirginReleaseSeed,
@@ -11,14 +12,19 @@ import {
   releaseStages,
   type ReleaseContract,
 } from "./release-controller";
+import { isOneTimeControllerInstallRelease } from "./one-time-controller-install";
 import {
+  hasExactSuccessorPredecessorReservationPrefix,
+  parseSuccessorPredecessorReservationComment,
   parseSuccessorReleaseDraft,
+  renderSuccessorPredecessorReservationComment,
   successorInitializationKey,
   successorPredecessorTailSha256,
   successorReleaseDraftSha256,
   type SuccessorReleaseDraft,
 } from "./successor-release-initialization";
 import {
+  createReleaseLedgerTailCommitment,
   formatReleaseEventComment,
   parseReleaseEventComment,
   parseReleaseLedgerTailCommitment,
@@ -30,9 +36,25 @@ import {
   type ReleaseLedgerTailCommitment,
   type ReleaseTransitionEvent,
 } from "./release-ledger";
+import type { ControllerOperationIntent } from "./controller-operation-provenance";
 
 const commitPattern = /^[a-f0-9]{40}$/;
 const sha256Pattern = /^[a-f0-9]{64}$/;
+
+export function assertTrustedBoundaryFileUnchanged(
+  path: string,
+  candidateBytes: Uint8Array,
+  trustedBytes: Uint8Array,
+): void {
+  const equal =
+    candidateBytes.byteLength === trustedBytes.byteLength &&
+    candidateBytes.every((byte, index) => byte === trustedBytes[index]);
+  if (!equal) {
+    throw new Error(
+      `candidate changed trusted boundary ${path}; bootstrap review is required.`,
+    );
+  }
+}
 const controllerRunUrlPattern =
   /^https:\/\/github\.com\/farazmunirgohar-vxa\/Veroxa\/actions\/runs\/[1-9][0-9]*\/attempts\/[1-9][0-9]*$/u;
 
@@ -311,7 +333,9 @@ export function parseTrustedControllerRequest(
       event: null,
     };
     if (trustedControllerOperationId(parsed) !== operationId) {
-      throw new Error("trusted initialize_release operationId is not canonical.");
+      throw new Error(
+        "trusted initialize_release operationId is not canonical.",
+      );
     }
     return parsed;
   }
@@ -385,6 +409,7 @@ export interface TrustedPullRequestSnapshot {
   mergeCommitSha: string | null;
   mergeCommitParents: readonly string[] | null;
   mergeCommitTree: string | null;
+  mainHead: string | null;
   mergeCommitOnBase: boolean;
   headSha: string;
   headRef: string;
@@ -443,6 +468,213 @@ export interface TrustedReleaseInitializationPlan {
   predecessorTailSha256: string;
 }
 
+/**
+ * Derive the immutable successor ledger identity without consulting live PR,
+ * branch, comment, or lock state. The controller uses this narrow identity
+ * before semantic admission so an interrupted run can relock only the exact
+ * predecessor and successor issues even after the route has drifted.
+ */
+export function deriveTrustedReleaseInitializationIdentity(
+  request: TrustedInitializeReleaseRequest,
+  predecessorContract: ReleaseContract,
+  candidateContract: ReleaseContract,
+): TrustedReleaseInitializationPlan {
+  if (
+    request.predecessorLedgerTail.releaseId !== predecessorContract.releaseId ||
+    request.predecessorLedgerTail.issueNumber !==
+      predecessorContract.mutableStateAuthority.issueNumber ||
+    !isVirginReleaseSeed(candidateContract) ||
+    candidateContract.releaseId !== request.releaseId ||
+    candidateContract.releaseId === predecessorContract.releaseId ||
+    candidateContract.mutableStateAuthority.repository !==
+      predecessorContract.mutableStateAuthority.repository ||
+    candidateContract.connectedSystems.github.pullRequestNumber !==
+      request.pullRequestNumber ||
+    candidateContract.connectedSystems.github.repository !==
+      candidateContract.mutableStateAuthority.repository
+  ) {
+    throw new Error(
+      "initialize_release immutable predecessor, seed, repository, or request identity drifted.",
+    );
+  }
+  const draft = successorDraftFromContract(candidateContract);
+  if (
+    draft.pullRequestNumber !== request.pullRequestNumber ||
+    draft.sourceBranch !== candidateContract.connectedSystems.github.sourceBranch
+  ) {
+    throw new Error("successor seed draft does not bind the requested PR.");
+  }
+  return {
+    draft,
+    draftSha256: successorReleaseDraftSha256(draft),
+    initializationKey: successorInitializationKey(
+      draft,
+      request.expectedCandidateHead,
+      request.expectedBaseHead,
+    ),
+    predecessorTailSha256: successorPredecessorTailSha256(
+      request.predecessorLedgerTail,
+    ),
+  };
+}
+
+/**
+ * Every successor operation remains serialized on the exact predecessor commit
+ * admitted by initialize_release. A descendant carrying the same release ID is
+ * not interchangeable authority and requires a new initialization.
+ */
+export function assertExactSuccessorOperationBase(
+  contract: ReleaseContract,
+  operationBaseHead: string,
+): void {
+  if (!hasReleaseInitializationReceipt(contract)) return;
+  if (
+    !commitPattern.test(operationBaseHead) ||
+    operationBaseHead !== contract.initialization.seedBaseHead ||
+    contract.initialization.controllerWorkflowSha !==
+      contract.initialization.seedBaseHead ||
+    contract.initialization.genesisControllerWorkflowSha !==
+      contract.initialization.seedBaseHead
+  ) {
+    throw new Error(
+      "successor operation base must equal its exact initialization seed base.",
+    );
+  }
+}
+
+/** Bind the receipt and artifact to the canonical initialize request itself. */
+export function validateSuccessorInitializationIntent(
+  contract: ReleaseContract,
+  predecessorTail: ReleaseLedgerTailCommitment,
+  genesisIntent: ControllerOperationIntent,
+  finalizerIntent: ControllerOperationIntent,
+): void {
+  if (!hasReleaseInitializationReceipt(contract)) {
+    throw new Error("successor initialization intent requires a receipt.");
+  }
+  const receipt = contract.initialization;
+  const reconstructed = parseTrustedControllerRequest({
+    schemaVersion: 1,
+    recordKind: "veroxa_trusted_release_request",
+    operation: "initialize_release",
+    releaseId: contract.releaseId,
+    pullRequestNumber: contract.connectedSystems.github.pullRequestNumber,
+    expectedCandidateHead: receipt.seedCandidateHead,
+    expectedBaseHead: receipt.seedBaseHead,
+    expectedLedgerTail: null,
+    predecessorLedgerTail: predecessorTail,
+    operationId: receipt.operationId,
+    checkpoint: null,
+    event: null,
+  });
+  const expectedRequestSha256 = createHash("sha256")
+    .update(stableJson(reconstructed))
+    .digest("hex");
+  const commonIntentMatches = (intent: ControllerOperationIntent): boolean =>
+    intent.requestSha256 === expectedRequestSha256 &&
+    intent.operationId === receipt.operationId &&
+    intent.releaseId === contract.releaseId &&
+    intent.operation === "initialize_release" &&
+    intent.expectedCandidateHead === receipt.seedCandidateHead &&
+    intent.expectedBaseHead === receipt.seedBaseHead &&
+    intent.expectedLedgerTailSha256 === receipt.predecessorTailSha256;
+  if (
+    receipt.requestSha256 !== expectedRequestSha256 ||
+    !commonIntentMatches(genesisIntent) ||
+    !commonIntentMatches(finalizerIntent) ||
+    genesisIntent.runId !== receipt.genesisControllerRunId ||
+    genesisIntent.runAttempt !== receipt.genesisControllerRunAttempt ||
+    genesisIntent.workflowSha !== receipt.genesisControllerWorkflowSha ||
+    finalizerIntent.runId !== receipt.controllerRunId ||
+    finalizerIntent.runAttempt !== receipt.controllerRunAttempt ||
+    finalizerIntent.workflowSha !== receipt.controllerWorkflowSha
+  ) {
+    throw new Error(
+      "successor initialization receipt and intent do not bind the canonical initialize request.",
+    );
+  }
+}
+
+/**
+ * Bind a materialized successor receipt to the exact closed contract and
+ * ledger that existed at its seed base. This is re-run by hosted checks and by
+ * every trusted controller operation; receipt prose cannot rewrite lineage.
+ */
+export function validateSuccessorPredecessorLineage(
+  successor: ReleaseContract,
+  predecessor: ReleaseContract,
+  predecessorIssue: GithubIssueSnapshot,
+  predecessorComments: readonly GithubIssueCommentSnapshot[],
+): ReleaseLedgerTailCommitment {
+  if (!hasReleaseInitializationReceipt(successor)) {
+    throw new Error("successor predecessor validation requires a receipt.");
+  }
+  const receipt = successor.initialization;
+  if (
+    receipt.controllerWorkflowSha !== receipt.seedBaseHead ||
+    receipt.predecessorReleaseId !== predecessor.releaseId ||
+    receipt.predecessorIssueNumber !==
+      predecessor.mutableStateAuthority.issueNumber ||
+    successor.mutableStateAuthority.repository !==
+      predecessor.mutableStateAuthority.repository
+  ) {
+    throw new Error(
+      "successor receipt does not bind the exact predecessor contract at its seed base.",
+    );
+  }
+  const state = validateReleaseLedger(
+    predecessor,
+    predecessorIssue,
+    predecessorComments,
+  );
+  const tail = createReleaseLedgerTailCommitment(predecessor, state);
+  const expectedReservationBody = renderSuccessorPredecessorReservationComment({
+    schemaVersion: 1,
+    recordKind: "veroxa_successor_predecessor_reservation",
+    predecessorTailSha256: receipt.predecessorTailSha256,
+    initializationKey: receipt.initializationKey,
+    operationId: receipt.operationId,
+    releaseId: successor.releaseId,
+    pullRequestNumber: successor.connectedSystems.github.pullRequestNumber,
+    seedCandidateHead: receipt.seedCandidateHead,
+    seedBaseHead: receipt.seedBaseHead,
+  });
+  const reservationComments = predecessorComments.filter(
+    (comment) =>
+      comment.authorLogin ===
+        predecessor.controllerAuthority.commentAuthorLogin &&
+      comment.authorId === predecessor.controllerAuthority.commentAuthorId &&
+      comment.authorType === predecessor.controllerAuthority.commentAuthorType &&
+      hasExactSuccessorPredecessorReservationPrefix(comment.body),
+  );
+  for (const comment of reservationComments) {
+    parseSuccessorPredecessorReservationComment(comment.body);
+  }
+  const reservation = reservationComments[0];
+  if (
+    predecessorIssue.state !== "closed" ||
+    state.currentGate !== "closed" ||
+    state.status !== "CLOSED" ||
+    successorPredecessorTailSha256(tail) !== receipt.predecessorTailSha256 ||
+    reservationComments.length !== 1 ||
+    !reservation ||
+    reservation.id !== receipt.predecessorReservationCommentId ||
+    reservation.body !== expectedReservationBody ||
+    createHash("sha256").update(reservation.body).digest("hex") !==
+      receipt.predecessorReservationSha256 ||
+    reservation.createdAt !== reservation.updatedAt ||
+    reservation.authorLogin !==
+      predecessor.controllerAuthority.commentAuthorLogin ||
+    reservation.authorId !== predecessor.controllerAuthority.commentAuthorId ||
+    reservation.authorType !== predecessor.controllerAuthority.commentAuthorType
+  ) {
+    throw new Error(
+      "successor receipt does not bind one exact terminal predecessor ledger tail.",
+    );
+  }
+  return tail;
+}
+
 const successorDraftFromContract = (
   contract: ReleaseContract,
 ): SuccessorReleaseDraft =>
@@ -465,6 +697,11 @@ export function validateTrustedReleaseInitializationRequest(
   request: TrustedInitializeReleaseRequest,
   snapshot: TrustedReleaseInitializationSnapshot,
 ): TrustedReleaseInitializationPlan {
+  const plan = deriveTrustedReleaseInitializationIdentity(
+    request,
+    snapshot.predecessorContract,
+    snapshot.candidateContract,
+  );
   const predecessorState = validateReleaseLedger(
     snapshot.predecessorContract,
     snapshot.predecessorIssue,
@@ -484,15 +721,6 @@ export function validateTrustedReleaseInitializationRequest(
   const candidate = snapshot.candidateContract;
   const pull = snapshot.candidatePullRequest;
   if (
-    !isVirginReleaseSeed(candidate) ||
-    candidate.releaseId !== request.releaseId ||
-    candidate.releaseId === snapshot.predecessorContract.releaseId ||
-    candidate.mutableStateAuthority.repository !==
-      snapshot.predecessorContract.mutableStateAuthority.repository ||
-    candidate.connectedSystems.github.pullRequestNumber !==
-      request.pullRequestNumber ||
-    candidate.connectedSystems.github.repository !==
-      candidate.mutableStateAuthority.repository ||
     pull.number !== request.pullRequestNumber ||
     pull.state !== "open" ||
     pull.draft !== true ||
@@ -510,25 +738,13 @@ export function validateTrustedReleaseInitializationRequest(
       "initialize_release requires the exact open draft PR, canonical source/base, and virgin v2 seed.",
     );
   }
-  const draft = successorDraftFromContract(candidate);
   if (
-    draft.pullRequestNumber !== request.pullRequestNumber ||
-    draft.sourceBranch !== pull.headRef
+    plan.draft.pullRequestNumber !== request.pullRequestNumber ||
+    plan.draft.sourceBranch !== pull.headRef
   ) {
     throw new Error("successor seed draft does not bind the requested PR.");
   }
-  return {
-    draft,
-    draftSha256: successorReleaseDraftSha256(draft),
-    initializationKey: successorInitializationKey(
-      draft,
-      request.expectedCandidateHead,
-      request.expectedBaseHead,
-    ),
-    predecessorTailSha256: successorPredecessorTailSha256(
-      request.predecessorLedgerTail,
-    ),
-  };
+  return plan;
 }
 
 export type TrustedMergeRefState = "pre_cas" | "cas_applied";
@@ -536,6 +752,20 @@ export type TrustedMergeRefAction =
   | "write_cas"
   | "wait_for_reconciliation"
   | "reconcile_closed";
+
+export function assertTrustedMergeWorkflowOrigin(
+  workflowSha: string,
+  request: Pick<TrustedMergeRequest, "expectedBaseHead">,
+): void {
+  if (
+    !commitPattern.test(workflowSha) ||
+    workflowSha !== request.expectedBaseHead
+  ) {
+    throw new Error(
+      "trusted merge recovery must use the exact workflow from its expected base head.",
+    );
+  }
+}
 
 export function trustedMergeRefAction(
   refState: TrustedMergeRefState,
@@ -591,6 +821,7 @@ export function classifyTrustedMergeRefState(input: {
     pullRequest.state === "closed" &&
     pullRequest.merged === true &&
     pullRequest.mergeCommitSha === input.integrationCommit &&
+    input.mainHead === input.integrationCommit &&
     input.integrationOnMain
   ) {
     return "cas_applied";
@@ -654,6 +885,10 @@ const assertPostmergePullRequest = (
   expectedTree: string | null = null,
 ): void => {
   const pull = snapshot.pullRequest;
+  const exactLiveMain = pull.mainHead === expectedMergeCommit;
+  const oneTimeControllerInstallRepair =
+    isOneTimeControllerInstallRelease(snapshot.contract) &&
+    pull.mergeCommitOnBase;
   if (
     pull.state !== "closed" ||
     !pull.merged ||
@@ -664,11 +899,11 @@ const assertPostmergePullRequest = (
     pull.mergeCommitParents.length !== 2 ||
     pull.mergeCommitParents[0] !== request.expectedBaseHead ||
     pull.mergeCommitParents[1] !== request.expectedCandidateHead ||
-    !pull.mergeCommitOnBase ||
+    (!exactLiveMain && !oneTimeControllerInstallRepair) ||
     (expectedTree !== null && pull.mergeCommitTree !== expectedTree)
   ) {
     throw new Error(
-      "trusted postmerge operation requires the exact merged PR, two parents, tree, and live-main ancestry.",
+      "trusted postmerge operation requires the exact merged PR, two parents, tree, and exact live-main commit (except the named one-time controller-install repair).",
     );
   }
 };
@@ -853,7 +1088,9 @@ const validateMergeEvidence = (
   checkRuns: readonly TrustedCheckRunSnapshot[],
   reviewThreads: readonly TrustedReviewThreadSnapshot[],
 ): ReleaseCheckpointEnvelope => {
-  if (snapshot.contract.mutableStateAuthority.durableCheckpointHighWater === null) {
+  if (
+    snapshot.contract.mutableStateAuthority.durableCheckpointHighWater === null
+  ) {
     throw new Error(
       "trusted merge rejects a v2 seed until its first durable checkpoint is materialized.",
     );
@@ -873,7 +1110,7 @@ const validateMergeEvidence = (
   const checkpoint = parseReleaseCheckpointEnvelope(checkpointValue);
   if (
     checkpoint.contractSha256 !== request.checkpoint.contractSha256 ||
-    checkpoint.admission.schemaVersion !== 2 ||
+    checkpoint.admission.schemaVersion !== 3 ||
     checkpoint.admission.admissionClass !== "reviewed_candidate" ||
     checkpoint.admission.runId !== request.checkpoint.runId ||
     checkpoint.admission.runAttempt !== request.checkpoint.runAttempt ||

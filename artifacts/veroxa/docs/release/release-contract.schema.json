@@ -92,7 +92,6 @@
             "artifactId",
             "artifactName",
             "artifactDigest",
-            "headSha",
             "contractSha256",
             "eventCount",
             "finalCommentId",
@@ -115,6 +114,14 @@
               "type": "string",
               "pattern": "^[a-f0-9]{40}$"
             },
+            "workflowHeadSha": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
+            },
+            "releaseCandidateHeadSha": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
+            },
             "contractSha256": {
               "type": "string",
               "pattern": "^[a-f0-9]{64}$"
@@ -125,7 +132,36 @@
               "type": "string",
               "pattern": "^[a-f0-9]{64}$"
             }
-          }
+          },
+          "oneOf": [
+            {
+              "properties": { "headSha": {} },
+              "required": ["headSha"],
+              "not": {
+                "anyOf": [
+                  {
+                    "properties": { "workflowHeadSha": {} },
+                    "required": ["workflowHeadSha"]
+                  },
+                  {
+                    "properties": { "releaseCandidateHeadSha": {} },
+                    "required": ["releaseCandidateHeadSha"]
+                  }
+                ]
+              }
+            },
+            {
+              "properties": {
+                "workflowHeadSha": {},
+                "releaseCandidateHeadSha": {}
+              },
+              "required": ["workflowHeadSha", "releaseCandidateHeadSha"],
+              "not": {
+                "properties": { "headSha": {} },
+                "required": ["headSha"]
+              }
+            }
+          ]
           },
           { "type": "null" }
           ]
@@ -347,9 +383,14 @@
             "controllerRunId",
             "controllerRunAttempt",
             "controllerWorkflowSha",
+            "genesisControllerRunId",
+            "genesisControllerRunAttempt",
+            "genesisControllerWorkflowSha",
             "predecessorReleaseId",
             "predecessorIssueNumber",
             "predecessorTailSha256",
+            "predecessorReservationCommentId",
+            "predecessorReservationSha256",
             "seedCandidateHead",
             "seedBaseHead"
           ],
@@ -364,9 +405,14 @@
             "controllerRunId": { "type": "integer", "minimum": 1 },
             "controllerRunAttempt": { "type": "integer", "minimum": 1 },
             "controllerWorkflowSha": { "type": "string", "pattern": "^[a-f0-9]{40}$" },
+            "genesisControllerRunId": { "type": "integer", "minimum": 1 },
+            "genesisControllerRunAttempt": { "type": "integer", "minimum": 1 },
+            "genesisControllerWorkflowSha": { "type": "string", "pattern": "^[a-f0-9]{40}$" },
             "predecessorReleaseId": { "type": "string", "minLength": 3 },
             "predecessorIssueNumber": { "type": "integer", "minimum": 1 },
             "predecessorTailSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+            "predecessorReservationCommentId": { "type": "integer", "minimum": 1 },
+            "predecessorReservationSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
             "seedCandidateHead": { "type": "string", "pattern": "^[a-f0-9]{40}$" },
             "seedBaseHead": { "type": "string", "pattern": "^[a-f0-9]{40}$" }
           }
@@ -388,7 +434,23 @@
             "properties": {
               "issueNumber": { "type": "integer", "minimum": 1 },
               "genesisCommentId": { "type": "integer", "minimum": 1 },
-              "durableCheckpointHighWater": { "type": "object" }
+              "durableCheckpointHighWater": {
+                "type": "object",
+                "properties": { "headSha": {} },
+                "required": ["headSha"],
+                "not": {
+                  "anyOf": [
+                    {
+                      "properties": { "workflowHeadSha": {} },
+                      "required": ["workflowHeadSha"]
+                    },
+                    {
+                      "properties": { "releaseCandidateHeadSha": {} },
+                      "required": ["releaseCandidateHeadSha"]
+                    }
+                  ]
+                }
+              }
             }
           },
           "controllerAuthority": {
@@ -498,7 +560,21 @@
             "properties": {
               "issueNumber": { "type": "integer", "minimum": 1 },
               "genesisCommentId": { "type": "integer", "minimum": 1 },
-              "durableCheckpointHighWater": { "type": "object" }
+              "durableCheckpointHighWater": {
+                "type": "object",
+                "properties": {
+                  "workflowHeadSha": {},
+                  "releaseCandidateHeadSha": {}
+                },
+                "required": [
+                  "workflowHeadSha",
+                  "releaseCandidateHeadSha"
+                ],
+                "not": {
+                  "properties": { "headSha": {} },
+                  "required": ["headSha"]
+                }
+              }
             }
           }
         }

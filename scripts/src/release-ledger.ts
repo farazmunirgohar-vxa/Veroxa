@@ -15,6 +15,8 @@ export const releaseEventMarker = "veroxa-release-transition:v1" as const;
 export const releaseLedgerMarker = "veroxa-release-ledger:v1" as const;
 const successorLedgerInitializationMarker =
   "veroxa-successor-release-initialization:v1" as const;
+const successorLedgerPredecessorClaimMarker =
+  "veroxa-successor-predecessor-tail-claim:v1" as const;
 
 export interface ReleaseEvidence {
   kind: string;
@@ -309,15 +311,16 @@ const requiredEvidence: Record<ReleaseStage, readonly string[]> = {
   closed: ["closeout_summary"],
 };
 
-const renderedSuccessorLedgerBody = (
-  contract: ReleaseContract,
-): string => {
+const renderedSuccessorLedgerBody = (contract: ReleaseContract): string => {
   if (!hasReleaseInitializationReceipt(contract)) {
-    throw new Error("only a receipt-bound successor has a rendered successor ledger.");
+    throw new Error(
+      "only a receipt-bound successor has a rendered successor ledger.",
+    );
   }
   return [
     `<!-- ${releaseLedgerMarker} -->`,
     `<!-- ${successorLedgerInitializationMarker} ${contract.initialization.initializationKey} -->`,
+    `<!-- ${successorLedgerPredecessorClaimMarker} ${contract.initialization.predecessorTailSha256} -->`,
     "",
     "# Release ledger",
     "",
@@ -645,14 +648,14 @@ const assertTailPrefix = (
   }
 };
 
-export function validateReleaseLedger(
+/**
+ * Prove every immutable issue field before a lock-only recovery mutation.
+ * This deliberately excludes the lock bit so a trusted retry may restore it.
+ */
+export function assertExactReleaseLedgerIssueIdentity(
   contract: ReleaseContract,
   issue: GithubIssueSnapshot,
-  comments: readonly GithubIssueCommentSnapshot[],
-  expectedCandidateHead: string | null = null,
-  expectedTail: ReleaseLedgerTailCommitment | null = null,
-  requiredPrefixTail: ReleaseLedgerTailCommitment | null = null,
-): ValidatedReleaseLedger {
+): void {
   const authority = contract.mutableStateAuthority;
   if (isVirginReleaseSeed(contract)) {
     throw new Error(
@@ -670,23 +673,23 @@ export function validateReleaseLedger(
     );
   }
   const expectedOwner = authority.repository.split("/")[0];
+  const issueOwnedByPinnedOwner =
+    issue.authorLogin === expectedOwner &&
+    issue.authorLogin === contract.controllerAuthority.dispatcherLogin &&
+    issue.authorId === contract.controllerAuthority.dispatcherId &&
+    issue.authorType === "User";
   const issueOwnedByPinnedController =
     issue.authorLogin === contract.controllerAuthority.commentAuthorLogin &&
     issue.authorId === contract.controllerAuthority.commentAuthorId &&
     issue.authorType === contract.controllerAuthority.commentAuthorType;
   if (
-    (contract.schemaVersion === 1 && issue.authorLogin !== expectedOwner) ||
+    (contract.schemaVersion === 1 && !issueOwnedByPinnedOwner) ||
     (contract.schemaVersion === 2 && !issueOwnedByPinnedController)
   ) {
     throw new Error(
       contract.schemaVersion === 2
         ? "a v2 release ledger issue must be created by the pinned controller bot."
-        : "release ledger issue must be owned by the canonical repository owner.",
-    );
-  }
-  if (!issue.locked) {
-    throw new Error(
-      "release ledger issue must remain locked against public comments.",
+        : "release ledger issue must be owned by the exact canonical repository owner identity.",
     );
   }
   const liveIssueBodySha256 = createHash("sha256")
@@ -713,6 +716,24 @@ export function validateReleaseLedger(
   ) {
     throw new Error(
       "materialized successor contract does not bind its exact controller-rendered ledger issue.",
+    );
+  }
+}
+
+export function validateReleaseLedger(
+  contract: ReleaseContract,
+  issue: GithubIssueSnapshot,
+  comments: readonly GithubIssueCommentSnapshot[],
+  expectedCandidateHead: string | null = null,
+  expectedTail: ReleaseLedgerTailCommitment | null = null,
+  requiredPrefixTail: ReleaseLedgerTailCommitment | null = null,
+): ValidatedReleaseLedger {
+  const authority = contract.mutableStateAuthority;
+  const expectedOwner = authority.repository.split("/")[0];
+  assertExactReleaseLedgerIssueIdentity(contract, issue);
+  if (!issue.locked) {
+    throw new Error(
+      "release ledger issue must remain locked against public comments.",
     );
   }
   if (
@@ -830,7 +851,7 @@ export function validateReleaseLedger(
           operation.digest !== initialization.operationId ||
           operation.url !==
             `https://github.com/${authority.repository}/actions/runs/` +
-              `${initialization.controllerRunId}/attempts/${initialization.controllerRunAttempt}` ||
+              `${initialization.genesisControllerRunId}/attempts/${initialization.genesisControllerRunAttempt}` ||
           contractEvidence?.url !==
             `https://github.com/${authority.repository}/blob/` +
               `${initialization.seedCandidateHead}/artifacts/veroxa/docs/release/CURRENT_RELEASE.json` ||

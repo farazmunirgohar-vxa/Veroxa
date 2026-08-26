@@ -26,6 +26,11 @@ import {
   type ReleaseEvidence,
   type ReleaseTransitionEvent,
 } from "./release-ledger";
+import {
+  parseSuccessorReleaseDraft,
+  successorInitializationKey,
+  successorReleaseDraftSha256,
+} from "./successor-release-initialization";
 
 const root = resolve(import.meta.dirname, "../..");
 const read = (path: string): string =>
@@ -70,18 +75,23 @@ const mutableAuthorityKeys = [
   "durablePrefixAnchor",
   "durableCheckpointHighWater",
 ] as const;
-const durableHighWaterKeys = [
+const durableHighWaterRequiredKeys = [
   "runId",
   "runAttempt",
   "checkRunId",
   "artifactId",
   "artifactName",
   "artifactDigest",
-  "headSha",
   "contractSha256",
   "eventCount",
   "finalCommentId",
   "finalEventSha256",
+] as const;
+const durableHighWaterPropertyKeys = [
+  ...durableHighWaterRequiredKeys,
+  "headSha",
+  "workflowHeadSha",
+  "releaseCandidateHeadSha",
 ] as const;
 const controllerAuthorityKeys = [
   "workflowPath",
@@ -149,8 +159,18 @@ const releaseContractSchemaParityFailures = (value: unknown): string[] => {
   checkObjectShape(
     highWaterDefinition,
     "release.mutableStateAuthority.durableCheckpointHighWater",
-    durableHighWaterKeys,
+    durableHighWaterRequiredKeys,
+    durableHighWaterPropertyKeys,
   );
+  if (
+    !isObject(highWaterDefinition) ||
+    !Array.isArray(highWaterDefinition.oneOf) ||
+    highWaterDefinition.oneOf.length !== 2
+  ) {
+    schemaFailures.push(
+      "release.mutableStateAuthority.durableCheckpointHighWater must distinguish legacy and split head identities.",
+    );
+  }
   checkObjectShape(
     rootProperties.controllerAuthority,
     "release.controllerAuthority",
@@ -213,13 +233,46 @@ try {
       draftSha256: "d".repeat(64),
       controllerRunId: 1,
       controllerRunAttempt: 1,
-      controllerWorkflowSha: "e".repeat(40),
+      controllerWorkflowSha: "2".repeat(40),
+      genesisControllerRunId: 1,
+      genesisControllerRunAttempt: 1,
+      genesisControllerWorkflowSha: "2".repeat(40),
       predecessorReleaseId: "predecessor-release-v1",
       predecessorIssueNumber: 1,
       predecessorTailSha256: "f".repeat(64),
+      predecessorReservationCommentId: 2,
+      predecessorReservationSha256: "0".repeat(64),
       seedCandidateHead: "1".repeat(40),
       seedBaseHead: "2".repeat(40),
     };
+    const materializedDraft = parseSuccessorReleaseDraft({
+      schemaVersion: 1,
+      recordKind: "veroxa_successor_release_draft",
+      releaseId: materializedSeed.releaseId,
+      outcome: materializedSeed.outcome,
+      acceptanceCriteria: materializedSeed.acceptanceCriteria,
+      pullRequestNumber: isObject(materializedSeed.connectedSystems)
+        ? isObject(materializedSeed.connectedSystems.github)
+          ? materializedSeed.connectedSystems.github.pullRequestNumber
+          : null
+        : null,
+      sourceBranch: isObject(materializedSeed.connectedSystems)
+        ? isObject(materializedSeed.connectedSystems.github)
+          ? materializedSeed.connectedSystems.github.sourceBranch
+          : null
+        : null,
+    });
+    const materializedReceipt = isObject(materializedSeed.initialization)
+      ? materializedSeed.initialization
+      : {};
+    materializedReceipt.draftSha256 =
+      successorReleaseDraftSha256(materializedDraft);
+    materializedReceipt.initializationKey = successorInitializationKey(
+      materializedDraft,
+      "1".repeat(40),
+      "2".repeat(40),
+    );
+    materializedSeed.initialization = materializedReceipt;
     if (!validate(materializedSeed)) {
       failures.push(
         `materialized v2 seed fails its canonical JSON Schema: ${ajv.errorsText(validate.errors, { separator: "; " })}`,
@@ -235,6 +288,85 @@ try {
       failures.push(
         "canonical JSON Schema accepts an initialized v2 contract without a durable high-water.",
       );
+    }
+    const liveAuthority = isObject(releaseContractValue.mutableStateAuthority)
+      ? releaseContractValue.mutableStateAuthority
+      : {};
+    const liveHighWater = isObject(
+      liveAuthority.durableCheckpointHighWater,
+    )
+      ? liveAuthority.durableCheckpointHighWater
+      : {};
+    const v1SplitHighWater = structuredClone(releaseContractValue);
+    const v1SplitAuthority = isObject(
+      v1SplitHighWater.mutableStateAuthority,
+    )
+      ? v1SplitHighWater.mutableStateAuthority
+      : {};
+    const v1SplitPin = structuredClone(liveHighWater);
+    const legacyHead =
+      typeof v1SplitPin.headSha === "string" ? v1SplitPin.headSha : "";
+    delete v1SplitPin.headSha;
+    v1SplitPin.workflowHeadSha = legacyHead;
+    v1SplitPin.releaseCandidateHeadSha = legacyHead;
+    v1SplitAuthority.durableCheckpointHighWater = v1SplitPin;
+    v1SplitHighWater.mutableStateAuthority = v1SplitAuthority;
+    if (validate(v1SplitHighWater)) {
+      failures.push(
+        "canonical JSON Schema accepts split checkpoint heads on a v1 contract.",
+      );
+    }
+    try {
+      parseReleaseContract(v1SplitHighWater);
+      failures.push("runtime parser accepts split checkpoint heads on v1.");
+    } catch {
+      // Expected.
+    }
+    const initializedV2Split = structuredClone(materializedSeed);
+    const initializedV2Initialization = isObject(
+      initializedV2Split.initialization,
+    )
+      ? initializedV2Split.initialization
+      : {};
+    initializedV2Initialization.state = "initialized";
+    initializedV2Split.initialization = initializedV2Initialization;
+    const initializedV2Authority = isObject(
+      initializedV2Split.mutableStateAuthority,
+    )
+      ? initializedV2Split.mutableStateAuthority
+      : {};
+    initializedV2Authority.durableCheckpointHighWater = v1SplitPin;
+    initializedV2Split.mutableStateAuthority = initializedV2Authority;
+    if (!validate(initializedV2Split)) {
+      failures.push(
+        `canonical JSON Schema rejects split checkpoint heads on initialized v2: ${ajv.errorsText(validate.errors, { separator: "; " })}`,
+      );
+    }
+    try {
+      parseReleaseContract(initializedV2Split);
+    } catch (error) {
+      failures.push(
+        `runtime parser rejects split checkpoint heads on initialized v2: ${String(error)}`,
+      );
+    }
+    const initializedV2Legacy = structuredClone(initializedV2Split);
+    const initializedV2LegacyAuthority = isObject(
+      initializedV2Legacy.mutableStateAuthority,
+    )
+      ? initializedV2Legacy.mutableStateAuthority
+      : {};
+    initializedV2LegacyAuthority.durableCheckpointHighWater = liveHighWater;
+    initializedV2Legacy.mutableStateAuthority = initializedV2LegacyAuthority;
+    if (validate(initializedV2Legacy)) {
+      failures.push(
+        "canonical JSON Schema accepts a legacy single-head pin on initialized v2.",
+      );
+    }
+    try {
+      parseReleaseContract(initializedV2Legacy);
+      failures.push("runtime parser accepts a legacy single-head pin on v2.");
+    } catch {
+      // Expected.
     }
   }
 } catch (error) {
@@ -696,6 +828,8 @@ if (contract) {
     locked: true,
     body: issueBody,
     authorLogin: owner,
+    authorId: testContract.controllerAuthority.dispatcherId,
+    authorType: "User",
   };
   const rawComment = (
     event: ReleaseTransitionEvent,
@@ -1574,6 +1708,99 @@ if (contract) {
     sources: {
       ...checkpointFixture.sources,
       sitesMigrations: { ...migrationSource, sha256: "e".repeat(64) },
+    },
+  });
+  const historicalMerge = "9".repeat(40);
+  const liveMainDescendant = "e".repeat(40);
+  const postmergeTail = {
+    ...ledgerTail,
+    eventCount: 12,
+    finalCommentId: 5420576281,
+    finalEventSha256: "f".repeat(64),
+    mergeCommit: historicalMerge,
+    currentGate: "closed",
+    status: "CLOSED",
+  };
+  const oneTimeAdmission = {
+    schemaVersion: 3,
+    recordKind: "veroxa_release_checkpoint_admission",
+    repository: contract.mutableStateAuthority.repository,
+    workflowPath: ".github/workflows/ci.yml",
+    workflowRef:
+      `${contract.mutableStateAuthority.repository}/.github/workflows/ci.yml@` +
+      "refs/heads/main",
+    runId: 456,
+    runAttempt: 1,
+    eventName: "workflow_dispatch",
+    ref: "refs/heads/main",
+    workflowHead: liveMainDescendant,
+    releaseCandidateHead: candidate,
+    baseCommit: null,
+    integrationCommit: liveMainDescendant,
+    pullRequestNumber: 223,
+    requiredGate: "merged",
+    admissionClass: "postmerge_evidence",
+    postmergeBinding: {
+      kind: "one_time_controller_install_descendant",
+      releaseId: "release-controller-v1-20260826",
+      issueNumber: 222,
+      pullRequestNumber: 223,
+      historicalMergeCommit: historicalMerge,
+      descendantCommit: liveMainDescendant,
+      ancestorVerified: true,
+    },
+  };
+  const oneTimeCheckpoint = {
+    ...checkpointFixture,
+    release: {
+      ...checkpointFixture.release,
+      ledgerTail: postmergeTail,
+    },
+    git: {
+      ...checkpointFixture.git,
+      releaseCandidateHead: candidate,
+      candidateHead: liveMainDescendant,
+      baseCommit: null,
+      baseTree: null,
+      checkoutCommit: liveMainDescendant,
+      integrationParentsVerified: false,
+      ref: "refs/heads/main",
+      eventName: "workflow_dispatch",
+    },
+    admission: oneTimeAdmission,
+  };
+  try {
+    const parsed = parseReleaseCheckpointEnvelope(oneTimeCheckpoint);
+    must(
+      parsed.admission.postmergeBinding?.kind ===
+        "one_time_controller_install_descendant" &&
+        parsed.ledgerTail.mergeCommit === historicalMerge &&
+        parsed.git.checkoutCommit === liveMainDescendant,
+      "Exact #222/#223 descendant checkpoint lost its typed binding.",
+    );
+  } catch (error) {
+    failures.push(
+      `Exact #222/#223 descendant checkpoint failed: ${String(error)}`,
+    );
+  }
+  const { postmergeBinding: _ignoredBinding, ...legacyV2Admission } =
+    oneTimeAdmission;
+  expectCheckpointReject("schema-v2 moved-main checkpoint", {
+    ...oneTimeCheckpoint,
+    admission: { ...legacyV2Admission, schemaVersion: 2 },
+  });
+  expectCheckpointReject("PR-224 moved-main checkpoint", {
+    ...oneTimeCheckpoint,
+    admission: { ...oneTimeAdmission, pullRequestNumber: 224 },
+  });
+  expectCheckpointReject("moved-main descendant drift", {
+    ...oneTimeCheckpoint,
+    admission: {
+      ...oneTimeAdmission,
+      postmergeBinding: {
+        ...oneTimeAdmission.postmergeBinding,
+        descendantCommit: "d".repeat(40),
+      },
     },
   });
 }

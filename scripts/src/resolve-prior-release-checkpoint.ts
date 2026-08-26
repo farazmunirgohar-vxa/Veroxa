@@ -7,14 +7,18 @@ import {
   parseReleaseCheckpointEnvelope,
 } from "./release-checkpoint-artifact";
 import {
+  assertLatestCheckpointRunExtendsFloor,
   assertPinnedCheckRun,
   assertPinnedWorkflowRun,
+  durableCheckpointReleaseCandidateHead,
   loadEarlierSuccessfulAttempts,
+  loadStableWorkflowRunIdentities,
   loadSuccessfulAttemptsForRun,
-  normalizeCompletedWorkflowRunIdentity,
   orderUniqueCheckpointRuns,
+  resolvePriorReleaseCheckpointPair,
   validateCheckpointArtifactMetadata,
   type CanonicalWorkflowRun,
+  type DurableCheckpointPin,
 } from "./release-checkpoint-continuity";
 import { isSeedPendingRelease, parseReleaseContract } from "./release-controller";
 import { stableJson } from "./release-ledger";
@@ -148,36 +152,28 @@ successfulRuns.push(
     fetchJson,
   )),
 );
-for (let page = 1; ; page += 1) {
-  const value = await fetchJson(
-    `${apiRoot}/repos/${repository}/actions/workflows/ci.yml/runs?status=completed&per_page=100&page=${page}`,
-  );
-  if (!isObject(value) || !Array.isArray(value.workflow_runs)) {
-    throw new Error("GitHub workflow-run collection is malformed.");
-  }
-  const pageRuns = value.workflow_runs.map(
-    normalizeCompletedWorkflowRunIdentity,
-  );
-  for (const run of pageRuns) {
-    if (run.id === currentRunId || Date.parse(run.createdAt) < cutoff) {
-      continue;
-    }
-    successfulRuns.push(
-      ...(await loadSuccessfulAttemptsForRun(
-        run.id,
-        run.latestAttempt,
-        (attempt) =>
-          `${apiRoot}/repos/${repository}/actions/runs/${run.id}/attempts/${attempt}`,
-        fetchJson,
-      )),
-    );
-  }
+const workflowRuns = await loadStableWorkflowRunIdentities((page) =>
+  fetchJson(
+    `${apiRoot}/repos/${repository}/actions/workflows/ci.yml/runs?per_page=100&page=${page}`,
+  ),
+);
+for (const run of workflowRuns) {
   if (
-    pageRuns.length < 100 ||
-    pageRuns.every((run) => Date.parse(run.createdAt) < cutoff)
+    run.status !== "completed" ||
+    run.id === currentRunId ||
+    Date.parse(run.createdAt) < cutoff
   ) {
-    break;
+    continue;
   }
+  successfulRuns.push(
+    ...(await loadSuccessfulAttemptsForRun(
+      run.id,
+      run.latestAttempt,
+      (attempt) =>
+        `${apiRoot}/repos/${repository}/actions/runs/${run.id}/attempts/${attempt}`,
+      fetchJson,
+    )),
+  );
 }
 const orderedRuns = orderUniqueCheckpointRuns(successfulRuns);
 
@@ -210,122 +206,144 @@ if (!priorRun) {
     "recorded durable checkpoint high-water did not resolve to a successful canonical CI attempt.",
   );
 }
-const expectedArtifactName =
-  `${durableCheckpointArtifactPrefix}-${contract.releaseId}-` +
-  `${priorRun.headSha}-${priorRun.id}-${priorRun.runAttempt}`;
-const isPinnedRun =
-  priorRun.id === highWater.runId &&
-  priorRun.runAttempt === highWater.runAttempt;
-let artifact: unknown;
-if (isPinnedRun) {
-  artifact = await fetchJson(
-    `${apiRoot}/repos/${repository}/actions/artifacts/${highWater.artifactId}`,
-  );
-} else {
-  let artifactsValue: unknown;
-  for (let attempt = 1; attempt <= 4; attempt += 1) {
-    artifactsValue = await fetchJson(
-      `${apiRoot}/repos/${repository}/actions/runs/${priorRun.id}/artifacts?per_page=100&name=${encodeURIComponent(expectedArtifactName)}`,
-    );
-    if (
-      isObject(artifactsValue) &&
-      Array.isArray(artifactsValue.artifacts) &&
-      artifactsValue.artifacts.length > 0
-    ) {
-      break;
-    }
-    if (attempt < 4) {
-      await new Promise((resolveDelay) => setTimeout(resolveDelay, 2_000));
-    }
-  }
-  if (!isObject(artifactsValue) || !Array.isArray(artifactsValue.artifacts)) {
-    throw new Error("GitHub artifact collection is malformed.");
-  }
-  if (artifactsValue.artifacts.length !== 1) {
-    throw new Error(
-      "latest successful canonical CI run is missing its unique durable release checkpoint artifact.",
-    );
-  }
-  artifact = artifactsValue.artifacts[0];
-}
-const artifactMetadata = validateCheckpointArtifactMetadata(
-  artifact,
-  priorRun,
-  expectedArtifactName,
-  isPinnedRun ? highWater : null,
-);
-
-const archive = Buffer.from(
-  await (
-    await fetchResponse(artifactMetadata.archiveDownloadUrl)
-  ).arrayBuffer(),
-);
-const archiveDigest = createHash("sha256").update(archive).digest("hex");
-if (`sha256:${archiveDigest}` !== artifactMetadata.digest) {
-  throw new Error("durable release checkpoint artifact digest mismatch.");
-}
-const archivePath = `${checkpointOutput}.zip`;
-writeFileSync(archivePath, archive, { mode: 0o600 });
-let artifactText: string;
-try {
-  const entries = execFileSync("unzip", ["-Z1", archivePath], {
-    encoding: "utf8",
-    maxBuffer: 1_000_000,
-  })
-    .trim()
-    .split(/\r?\n/)
-    .filter(Boolean);
-  if (entries.length !== 1 || entries[0] !== "veroxa-release-checkpoint.json") {
-    throw new Error("durable checkpoint archive contents are not canonical.");
-  }
-  artifactText = execFileSync(
-    "unzip",
-    ["-p", archivePath, "veroxa-release-checkpoint.json"],
-    { encoding: "utf8", maxBuffer: 1_000_000 },
-  );
-} finally {
-  unlinkSync(archivePath);
-}
-
-const checkpoint = parseReleaseCheckpointEnvelope(JSON.parse(artifactText));
-if (
-  checkpoint.releaseId !== contract.releaseId ||
-  checkpoint.ledgerUrl !== contract.mutableStateAuthority.url ||
-  checkpoint.contractPath !==
-    "artifacts/veroxa/docs/release/CURRENT_RELEASE.json" ||
-  checkpoint.contractSha256 !==
-    (isPinnedRun ? highWater.contractSha256 : contractSha256) ||
-  checkpoint.admission.repository !== repository ||
-  checkpoint.admission.workflowPath !== priorRun.path ||
-  checkpoint.admission.runId !== priorRun.id ||
-  checkpoint.admission.runAttempt !== priorRun.runAttempt ||
-  checkpoint.admission.eventName !== priorRun.event ||
-  checkpoint.admission.workflowHead !== priorRun.headSha ||
-  checkpoint.admission.pullRequestNumber !==
-    contract.connectedSystems.github.pullRequestNumber ||
-  stableJson(checkpoint.review) !== stableJson(contract.review) ||
-  stableJson(checkpoint.authorityContract) !==
-    stableJson(contract.authorityContract) ||
-  stableJson(checkpoint.externalActionLocks) !==
-    stableJson(contract.externalActionLocks) ||
-  (isPinnedRun &&
-    (checkpoint.ledgerTail.eventCount !== highWater.eventCount ||
-      checkpoint.ledgerTail.finalCommentId !== highWater.finalCommentId ||
-      checkpoint.ledgerTail.finalEventSha256 !== highWater.finalEventSha256 ||
-      checkpoint.ledgerTail.candidateHead !== highWater.headSha))
-) {
+assertLatestCheckpointRunExtendsFloor(priorRun, highWater);
+if ((await canonicalJobConclusion(pinnedRun)) !== "success") {
   throw new Error(
-    "durable release checkpoint does not match its successful canonical CI run and release identity.",
+    "recorded durable checkpoint high-water no longer has a successful canonical CI job.",
   );
 }
+
+const resolveCheckpointForRun = async (
+  run: CanonicalWorkflowRun,
+  pin: DurableCheckpointPin | null,
+) => {
+  const expectedArtifactName =
+    `${durableCheckpointArtifactPrefix}-${contract.releaseId}-` +
+    `${run.headSha}-${run.id}-${run.runAttempt}`;
+  let artifact: unknown;
+  if (pin) {
+    artifact = await fetchJson(
+      `${apiRoot}/repos/${repository}/actions/artifacts/${pin.artifactId}`,
+    );
+  } else {
+    let artifactsValue: unknown;
+    for (let attempt = 1; attempt <= 4; attempt += 1) {
+      artifactsValue = await fetchJson(
+        `${apiRoot}/repos/${repository}/actions/runs/${run.id}/artifacts?per_page=100&name=${encodeURIComponent(expectedArtifactName)}`,
+      );
+      if (
+        isObject(artifactsValue) &&
+        Array.isArray(artifactsValue.artifacts) &&
+        artifactsValue.artifacts.length > 0
+      ) {
+        break;
+      }
+      if (attempt < 4) {
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, 2_000));
+      }
+    }
+    if (!isObject(artifactsValue) || !Array.isArray(artifactsValue.artifacts)) {
+      throw new Error("GitHub artifact collection is malformed.");
+    }
+    if (artifactsValue.artifacts.length !== 1) {
+      throw new Error(
+        "latest successful canonical CI run is missing its unique durable release checkpoint artifact.",
+      );
+    }
+    artifact = artifactsValue.artifacts[0];
+  }
+  const artifactMetadata = validateCheckpointArtifactMetadata(
+    artifact,
+    run,
+    expectedArtifactName,
+    pin,
+  );
+  const archive = Buffer.from(
+    await (
+      await fetchResponse(artifactMetadata.archiveDownloadUrl)
+    ).arrayBuffer(),
+  );
+  const archiveDigest = createHash("sha256").update(archive).digest("hex");
+  if (`sha256:${archiveDigest}` !== artifactMetadata.digest) {
+    throw new Error("durable release checkpoint artifact digest mismatch.");
+  }
+  const archivePath = `${checkpointOutput}.${run.id}-${run.runAttempt}.zip`;
+  writeFileSync(archivePath, archive, { mode: 0o600 });
+  let artifactText: string;
+  try {
+    const entries = execFileSync("unzip", ["-Z1", archivePath], {
+      encoding: "utf8",
+      maxBuffer: 1_000_000,
+    })
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean);
+    if (
+      entries.length !== 1 ||
+      entries[0] !== "veroxa-release-checkpoint.json"
+    ) {
+      throw new Error("durable checkpoint archive contents are not canonical.");
+    }
+    artifactText = execFileSync(
+      "unzip",
+      ["-p", archivePath, "veroxa-release-checkpoint.json"],
+      { encoding: "utf8", maxBuffer: 1_000_000 },
+    );
+  } finally {
+    unlinkSync(archivePath);
+  }
+
+  const checkpoint = parseReleaseCheckpointEnvelope(JSON.parse(artifactText));
+  if (
+    checkpoint.releaseId !== contract.releaseId ||
+    checkpoint.ledgerUrl !== contract.mutableStateAuthority.url ||
+    checkpoint.contractPath !==
+      "artifacts/veroxa/docs/release/CURRENT_RELEASE.json" ||
+    checkpoint.contractSha256 !== (pin ? pin.contractSha256 : contractSha256) ||
+    checkpoint.admission.repository !== repository ||
+    checkpoint.admission.workflowPath !== run.path ||
+    checkpoint.admission.runId !== run.id ||
+    checkpoint.admission.runAttempt !== run.runAttempt ||
+    checkpoint.admission.eventName !== run.event ||
+    checkpoint.admission.workflowHead !== run.headSha ||
+    checkpoint.admission.pullRequestNumber !==
+      contract.connectedSystems.github.pullRequestNumber ||
+    stableJson(checkpoint.review) !== stableJson(contract.review) ||
+    stableJson(checkpoint.authorityContract) !==
+      stableJson(contract.authorityContract) ||
+    stableJson(checkpoint.externalActionLocks) !==
+      stableJson(contract.externalActionLocks) ||
+    (pin !== null &&
+      (checkpoint.ledgerTail.eventCount !== pin.eventCount ||
+        checkpoint.ledgerTail.finalCommentId !== pin.finalCommentId ||
+        checkpoint.ledgerTail.finalEventSha256 !== pin.finalEventSha256 ||
+        checkpoint.ledgerTail.candidateHead !==
+          durableCheckpointReleaseCandidateHead(pin)))
+  ) {
+    throw new Error(
+      "durable release checkpoint does not match its successful canonical CI run and release identity.",
+    );
+  }
+  return checkpoint;
+};
+
+const latestIsPinned =
+  priorRun.id === pinnedRun.id && priorRun.runAttempt === pinnedRun.runAttempt;
+const checkpointPair = await resolvePriorReleaseCheckpointPair(
+  () => resolveCheckpointForRun(pinnedRun, highWater),
+  () => resolveCheckpointForRun(priorRun, null),
+  latestIsPinned,
+);
 
 writeFileSync(
   checkpointOutput,
-  `${JSON.stringify(checkpoint.ledgerTail, null, 2)}\n`,
+  `${JSON.stringify(checkpointPair.continuity, null, 2)}\n`,
   { encoding: "utf8", mode: 0o600 },
 );
 writeStepOutput("checkpoint-found", "true");
 console.log(
   `PASS: loaded durable ledger prefix from successful CI run ${priorRun.id} ` +
-    `at event count ${checkpoint.ledgerTail.eventCount}, comment ${checkpoint.ledgerTail.finalCommentId}.`,
+    `at event count ${checkpointPair.latest.ledgerTail.eventCount}, comment ` +
+    `${checkpointPair.latest.ledgerTail.finalCommentId}; immutable floor ` +
+    `${checkpointPair.durableFloor.ledgerTail.eventCount} was also verified.`,
 );

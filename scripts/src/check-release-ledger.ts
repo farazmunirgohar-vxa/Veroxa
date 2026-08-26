@@ -10,10 +10,21 @@ import {
   parseReleaseContract,
   releaseStages,
 } from "./release-controller";
+import {
+  isExactCommitAncestorCompare,
+  isOneTimeControllerInstallRelease,
+} from "./one-time-controller-install";
 import type { ReleaseCheckpointAdmission } from "./release-checkpoint";
+import { parsePriorReleaseCheckpointContinuity } from "./release-checkpoint-continuity";
+import {
+  gitCommitTreeShaFromReadback,
+  regularGitBlobBytesFromReadback,
+  regularGitBlobDescriptorFromReadback,
+} from "./git-object-readback";
 import {
   controllerOperationArtifactPrefix,
   controllerOperationIntentFilename,
+  isCompletedNonSkippedWorkflowRun,
   parseControllerOperationIntent,
 } from "./controller-operation-provenance";
 import {
@@ -26,15 +37,33 @@ import {
   type GithubIssueCommentSnapshot,
   type GithubIssueSnapshot,
 } from "./release-ledger";
+import {
+  assertExactSuccessorOperationBase,
+  validateSuccessorInitializationIntent,
+  validateSuccessorPredecessorLineage,
+} from "./trusted-release-controller-core";
+import {
+  assertExactTrustedInitializationResult,
+  controllerOperationResultFilename,
+  parseTrustedVerificationDispatchResult,
+} from "./trusted-verification-dispatch-core";
+import { loadStableGithubIssueComments } from "./stable-github-comments";
 
 const root = resolve(import.meta.dirname, "../..");
+const releaseContractPath =
+  "artifacts/veroxa/docs/release/CURRENT_RELEASE.json";
+const contractMode = execFileSync(
+  "git",
+  ["ls-tree", "HEAD", "--", releaseContractPath],
+  { cwd: root, encoding: "utf8" },
+)
+  .trim()
+  .split(/\s+/u)[0];
+if (contractMode !== "100644") {
+  throw new Error("current release contract must be one regular tracked blob.");
+}
 const contract = parseReleaseContract(
-  JSON.parse(
-    readFileSync(
-      resolve(root, "artifacts/veroxa/docs/release/CURRENT_RELEASE.json"),
-      "utf8",
-    ),
-  ),
+  JSON.parse(readFileSync(resolve(root, releaseContractPath), "utf8")),
 );
 if (isVirginReleaseSeed(contract)) {
   throw new Error(
@@ -96,6 +125,41 @@ const fetchBytes = async (url: string): Promise<Buffer> => {
     );
   }
   return Buffer.from(await response.arrayBuffer());
+};
+
+const regularGitBlobAtCommit = async (
+  commit: string,
+  path: string,
+  subject: string,
+): Promise<Buffer> => {
+  const commitResponse = await fetchJson(
+    `${process.env.GITHUB_API_URL || "https://api.github.com"}/repos/` +
+      `${contract.mutableStateAuthority.repository}/git/commits/${commit}`,
+  );
+  const treeSha = gitCommitTreeShaFromReadback(
+    commit,
+    commitResponse.data,
+    subject,
+  );
+  const treeResponse = await fetchJson(
+    `${process.env.GITHUB_API_URL || "https://api.github.com"}/repos/` +
+      `${contract.mutableStateAuthority.repository}/git/trees/${treeSha}?recursive=1`,
+  );
+  const descriptor = regularGitBlobDescriptorFromReadback(
+    treeSha,
+    path,
+    treeResponse.data,
+    subject,
+  );
+  const blobResponse = await fetchJson(
+    `${process.env.GITHUB_API_URL || "https://api.github.com"}/repos/` +
+      `${contract.mutableStateAuthority.repository}/git/blobs/${descriptor.sha}`,
+  );
+  return regularGitBlobBytesFromReadback(
+    descriptor,
+    blobResponse.data,
+    subject,
+  );
 };
 
 const normalizeIssue = (value: unknown): GithubIssueSnapshot => {
@@ -247,7 +311,18 @@ const liveMainContext = async (
   }
   const commit = isObject(response.data.commit) ? response.data.commit : {};
   const liveHead = commitAt(commit.sha, "branch.commit.sha");
-  if (response.data.name !== configured.branch || liveHead !== expectedHead) {
+  const workflowSha = commitAt(
+    process.env.GITHUB_WORKFLOW_SHA,
+    "GITHUB_WORKFLOW_SHA",
+  );
+  const checkoutSha = commitAt(process.env.GITHUB_SHA, "GITHUB_SHA");
+  if (
+    response.data.name !== configured.branch ||
+    liveHead !== expectedHead ||
+    workflowSha !== liveHead ||
+    checkoutSha !== liveHead ||
+    process.env.GITHUB_REF !== `refs/heads/${configured.branch}`
+  ) {
     throw new Error("workflow head does not match live GitHub main.");
   }
   return {
@@ -322,19 +397,132 @@ const issueUrl = `${apiRoot}/repos/${repository}/issues/${issueNumber}`;
 const issueResponse = await fetchJson(issueUrl);
 const issue = normalizeIssue(issueResponse.data);
 
-const comments: GithubIssueCommentSnapshot[] = [];
-for (let page = 1; ; page += 1) {
-  const response = await fetchJson(
-    `${issueUrl}/comments?per_page=100&page=${page}`,
-  );
-  if (!Array.isArray(response.data))
-    throw new Error("GitHub comments response must be an array.");
-  comments.push(...response.data.map(normalizeComment));
-  if (response.data.length < 100) break;
-}
+const comments = await loadStableGithubIssueComments({
+  label: "current release ledger",
+  loadPage: async (page) =>
+    (await fetchJson(`${issueUrl}/comments?per_page=100&page=${page}`)).data,
+  normalize: normalizeComment,
+});
 
 const sha256 = (value: Buffer | string): string =>
   createHash("sha256").update(value).digest("hex");
+
+const controllerArtifactJson = async (
+  runId: number,
+  runAttempt: number,
+  operationId: string,
+  artifactPrefix: string,
+  expectedEntry: string,
+  expectedHead: string,
+): Promise<unknown> => {
+  const artifactName =
+    `${artifactPrefix}-${operationId}-${runId}-${runAttempt}`;
+  const artifactsResponse = await fetchJson(
+    `${apiRoot}/repos/${repository}/actions/runs/${runId}/artifacts?per_page=100&name=${encodeURIComponent(artifactName)}`,
+  );
+  if (
+    !isObject(artifactsResponse.data) ||
+    !Array.isArray(artifactsResponse.data.artifacts) ||
+    artifactsResponse.data.artifacts.length !== 1 ||
+    !isObject(artifactsResponse.data.artifacts[0])
+  ) {
+    throw new Error(
+      `controller run ${runId} lacks one exact ${artifactPrefix} artifact.`,
+    );
+  }
+  const artifact = artifactsResponse.data.artifacts[0];
+  const artifactRun = isObject(artifact.workflow_run)
+    ? artifact.workflow_run
+    : {};
+  if (
+    typeof artifact.id !== "number" ||
+    !Number.isInteger(artifact.id) ||
+    artifact.id < 1 ||
+    artifact.name !== artifactName ||
+    artifact.expired !== false ||
+    artifactRun.id !== runId ||
+    artifactRun.head_sha !== expectedHead ||
+    typeof artifact.digest !== "string" ||
+    !/^sha256:[a-f0-9]{64}$/.test(artifact.digest) ||
+    typeof artifact.archive_download_url !== "string" ||
+    typeof artifact.size_in_bytes !== "number" ||
+    artifact.size_in_bytes < 1 ||
+    artifact.size_in_bytes > 1_000_000
+  ) {
+    throw new Error(`controller run ${runId} artifact metadata drifted.`);
+  }
+  const archive = await fetchBytes(artifact.archive_download_url);
+  if (`sha256:${sha256(archive)}` !== artifact.digest) {
+    throw new Error(`controller run ${runId} artifact digest drifted.`);
+  }
+  const temporaryDirectory = mkdtempSync(
+    join(tmpdir(), "veroxa-controller-artifact-"),
+  );
+  const archivePath = join(temporaryDirectory, "artifact.zip");
+  writeFileSync(archivePath, archive, { mode: 0o600 });
+  try {
+    const entries = execFileSync("unzip", ["-Z1", archivePath], {
+      encoding: "utf8",
+      maxBuffer: 1_000_000,
+    })
+      .trim()
+      .split(/\r?\n/u)
+      .filter(Boolean);
+    if (entries.length !== 1 || entries[0] !== expectedEntry) {
+      throw new Error(
+        `controller run ${runId} artifact archive is not canonical.`,
+      );
+    }
+    return JSON.parse(
+      execFileSync("unzip", ["-p", archivePath, expectedEntry], {
+        encoding: "utf8",
+        maxBuffer: 1_000_000,
+      }),
+    );
+  } finally {
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+};
+
+const validateHostedSuccessorPredecessor = async () => {
+  if (!hasReleaseInitializationReceipt(contract)) return null;
+  const predecessor = parseReleaseContract(
+    JSON.parse(
+      (
+        await regularGitBlobAtCommit(
+          contract.initialization.seedBaseHead,
+          releaseContractPath,
+          "successor seed-base predecessor contract",
+        )
+      ).toString("utf8"),
+    ),
+  );
+  const predecessorIssueUrl =
+    `${apiRoot}/repos/${repository}/issues/` +
+    `${predecessor.mutableStateAuthority.issueNumber}`;
+  const predecessorIssue = normalizeIssue(
+    (await fetchJson(predecessorIssueUrl)).data,
+  );
+  const predecessorComments = await loadStableGithubIssueComments({
+    label: "predecessor release ledger",
+    loadPage: async (page) =>
+      (
+        await fetchJson(
+          `${predecessorIssueUrl}/comments?per_page=100&page=${page}`,
+        )
+      ).data,
+    normalize: normalizeComment,
+  });
+  return validateSuccessorPredecessorLineage(
+    contract,
+    predecessor,
+    predecessorIssue,
+    predecessorComments,
+  );
+};
+
+const hostedSuccessorPredecessorTail =
+  await validateHostedSuccessorPredecessor();
 
 const validateControllerOperationIntent = async (
   comment: GithubIssueCommentSnapshot,
@@ -408,135 +596,167 @@ const validateControllerOperationIntent = async (
       `controller run ${runId} did not durably upload intent before reaching its mutation step.`,
     );
   }
-  const artifactName =
-    `${controllerOperationArtifactPrefix}-${operation.digest}-` +
-    `${runId}-${runAttempt}`;
-  const artifactsResponse = await fetchJson(
-    `${apiRoot}/repos/${repository}/actions/runs/${runId}/artifacts?per_page=100&name=${encodeURIComponent(artifactName)}`,
+  const intent = parseControllerOperationIntent(
+    await controllerArtifactJson(
+      runId,
+      runAttempt,
+      operation.digest!,
+      controllerOperationArtifactPrefix,
+      controllerOperationIntentFilename,
+      commitAt(runResponse.data.head_sha, "controller run head_sha"),
+    ),
   );
-  if (
-    !isObject(artifactsResponse.data) ||
-    !Array.isArray(artifactsResponse.data.artifacts) ||
-    artifactsResponse.data.artifacts.length !== 1 ||
-    !isObject(artifactsResponse.data.artifacts[0])
-  ) {
-    throw new Error(
-      `controller event ${event.sequence} lacks one immutable operation intent.`,
-    );
+  const initialization = hasReleaseInitializationReceipt(contract)
+    ? contract.initialization
+    : null;
+  if (initialization) {
+    assertExactSuccessorOperationBase(contract, intent.expectedBaseHead);
   }
-  const artifact = artifactsResponse.data.artifacts[0];
-  if (
-    artifact.name !== artifactName ||
-    artifact.expired !== false ||
-    typeof artifact.digest !== "string" ||
-    !/^sha256:[a-f0-9]{64}$/.test(artifact.digest) ||
-    typeof artifact.archive_download_url !== "string" ||
-    typeof artifact.size_in_bytes !== "number" ||
-    artifact.size_in_bytes < 1 ||
-    artifact.size_in_bytes > 1_000_000
-  ) {
-    throw new Error(
-      `controller event ${event.sequence} intent metadata drifted.`,
-    );
-  }
-  const archive = await fetchBytes(artifact.archive_download_url);
-  if (`sha256:${sha256(archive)}` !== artifact.digest) {
-    throw new Error(
-      `controller event ${event.sequence} intent archive digest drifted.`,
-    );
-  }
-  const temporaryDirectory = mkdtempSync(
-    join(tmpdir(), "veroxa-controller-intent-"),
-  );
-  const archivePath = join(temporaryDirectory, "intent.zip");
-  writeFileSync(archivePath, archive, { mode: 0o600 });
-  try {
-    const entries = execFileSync("unzip", ["-Z1", archivePath], {
-      encoding: "utf8",
-      maxBuffer: 1_000_000,
-    })
-      .trim()
-      .split(/\r?\n/u)
-      .filter(Boolean);
-    if (
-      entries.length !== 1 ||
-      entries[0] !== controllerOperationIntentFilename
-    ) {
+  if (initialization && event.sequence === 0) {
+    if (!hostedSuccessorPredecessorTail) {
       throw new Error(
-        `controller event ${event.sequence} intent archive is not canonical.`,
+        "materialized successor genesis lacks its predecessor tail readback.",
       );
     }
-    const intent = parseControllerOperationIntent(
-      JSON.parse(
-        execFileSync(
-          "unzip",
-          ["-p", archivePath, controllerOperationIntentFilename],
-          { encoding: "utf8", maxBuffer: 1_000_000 },
-        ),
+    if (
+      !isCompletedNonSkippedWorkflowRun(runResponse.data) ||
+      executeStep?.status !== "completed" ||
+      executeStep.conclusion === "skipped"
+    ) {
+      throw new Error(
+        "materialized successor genesis origin is not one terminal non-skipped controller attempt.",
+      );
+    }
+    const finalizerRunResponse = await fetchJson(
+      `${apiRoot}/repos/${repository}/actions/runs/${initialization.controllerRunId}/attempts/${initialization.controllerRunAttempt}`,
+    );
+    const finalizerRun = finalizerRunResponse.data;
+    const finalizerActor =
+      isObject(finalizerRun) && isObject(finalizerRun.actor)
+        ? finalizerRun.actor
+        : {};
+    const finalizerTriggeringActor =
+      isObject(finalizerRun) && isObject(finalizerRun.triggering_actor)
+        ? finalizerRun.triggering_actor
+        : {};
+    if (
+      !isObject(finalizerRun) ||
+      finalizerRun.id !== initialization.controllerRunId ||
+      finalizerRun.run_attempt !== initialization.controllerRunAttempt ||
+      finalizerRun.path !== contract.controllerAuthority.workflowPath ||
+      (finalizerRun.event !== "workflow_dispatch" &&
+        finalizerRun.event !== "issue_comment") ||
+      finalizerRun.head_sha !== initialization.controllerWorkflowSha ||
+      finalizerRun.status !== "completed" ||
+      finalizerRun.conclusion !== "success" ||
+      finalizerActor.login !== contract.controllerAuthority.dispatcherLogin ||
+      finalizerActor.id !== contract.controllerAuthority.dispatcherId ||
+      finalizerTriggeringActor.login !==
+        contract.controllerAuthority.dispatcherLogin
+    ) {
+      throw new Error(
+        "materialized successor finalizer run is not one successful canonical controller run.",
+      );
+    }
+    const finalizerIntent = parseControllerOperationIntent(
+      await controllerArtifactJson(
+        initialization.controllerRunId,
+        initialization.controllerRunAttempt,
+        initialization.operationId,
+        controllerOperationArtifactPrefix,
+        controllerOperationIntentFilename,
+        initialization.controllerWorkflowSha,
       ),
     );
-    const initialization = hasReleaseInitializationReceipt(contract)
-      ? contract.initialization
-      : null;
-    if (initialization && event.sequence === 0) {
-      if (
-        event.from !== null ||
-        event.to !== "planned" ||
-        event.status !== "WORKING" ||
-        event.candidateHead !== null ||
-        intent.operationId !== operation.digest ||
-        intent.operationId !== initialization.operationId ||
-        intent.requestSha256 !== initialization.requestSha256 ||
-        intent.releaseId !== contract.releaseId ||
-        intent.operation !== "initialize_release" ||
-        intent.runId !== runId ||
-        intent.runId !== initialization.controllerRunId ||
-        intent.runAttempt !== runAttempt ||
-        intent.runAttempt !== initialization.controllerRunAttempt ||
-        intent.workflowSha !== runResponse.data.head_sha ||
-        intent.workflowSha !== initialization.controllerWorkflowSha ||
-        intent.expectedCandidateHead !== initialization.seedCandidateHead ||
-        intent.expectedBaseHead !== initialization.seedBaseHead ||
-        intent.expectedLedgerTailSha256 !== initialization.predecessorTailSha256
-      ) {
-        throw new Error(
-          "materialized successor genesis does not match its immutable initialize_release receipt and intent.",
-        );
-      }
-      return;
-    }
-    if (isSeedPendingRelease(contract) && event.sequence !== 1) {
-      throw new Error(
-        "a seed-pending successor may contain only its genesis and first built transition.",
-      );
-    }
-    const eventIndex = comments.findIndex((value) => value.id === comment.id);
-    const prefixState = validateReleaseLedger(
+    validateSuccessorInitializationIntent(
       contract,
-      { ...issue, state: "open" },
-      comments.slice(0, eventIndex),
+      hostedSuccessorPredecessorTail,
+      intent,
+      finalizerIntent,
     );
-    const prefixTail = createReleaseLedgerTailCommitment(contract, prefixState);
+    assertExactTrustedInitializationResult(
+      parseTrustedVerificationDispatchResult(
+        await controllerArtifactJson(
+          initialization.controllerRunId,
+          initialization.controllerRunAttempt,
+          initialization.operationId,
+          "veroxa-controller-result-v1",
+          controllerOperationResultFilename,
+          initialization.controllerWorkflowSha,
+        ),
+      ),
+      {
+        operationId: initialization.operationId,
+        releaseId: contract.releaseId,
+        pullRequestNumber:
+          contract.connectedSystems.github.pullRequestNumber,
+        candidateHead: initialization.seedCandidateHead,
+        baseHead: initialization.seedBaseHead,
+        receipt: initialization,
+        issueNumber: issue.number,
+        issueUrl: issue.url,
+        issueBodySha256:
+          contract.mutableStateAuthority.issueBodySha256,
+        genesisCommentId: comment.id,
+        genesisEventSha256:
+          contract.mutableStateAuthority.genesisEventSha256,
+      },
+    );
     if (
+      event.from !== null ||
+      event.to !== "planned" ||
+      event.status !== "WORKING" ||
+      event.candidateHead !== null ||
       intent.operationId !== operation.digest ||
+      intent.operationId !== initialization.operationId ||
+      intent.requestSha256 !== initialization.requestSha256 ||
       intent.releaseId !== contract.releaseId ||
+      intent.operation !== "initialize_release" ||
       intent.runId !== runId ||
+      intent.runId !== initialization.genesisControllerRunId ||
       intent.runAttempt !== runAttempt ||
+      intent.runAttempt !== initialization.genesisControllerRunAttempt ||
       intent.workflowSha !== runResponse.data.head_sha ||
-      intent.expectedCandidateHead !== event.candidateHead ||
-      intent.expectedLedgerTailSha256 !== sha256(stableJson(prefixTail)) ||
-      (isSeedPendingRelease(contract) && intent.operation !== "append_event") ||
-      intent.operation !==
-        (event.from === "reviewed" && event.to === "merged"
-          ? "merge"
-          : "append_event")
+      intent.workflowSha !== initialization.genesisControllerWorkflowSha ||
+      intent.expectedCandidateHead !== initialization.seedCandidateHead ||
+      intent.expectedBaseHead !== initialization.seedBaseHead ||
+      intent.expectedLedgerTailSha256 !== initialization.predecessorTailSha256
     ) {
       throw new Error(
-        `controller event ${event.sequence} does not match its immutable operation intent.`,
+        "materialized successor genesis does not match its immutable origin and finalizer receipt.",
       );
     }
-  } finally {
-    rmSync(temporaryDirectory, { recursive: true, force: true });
+    return;
+  }
+  if (isSeedPendingRelease(contract) && event.sequence !== 1) {
+    throw new Error(
+      "a seed-pending successor may contain only its genesis and first built transition.",
+    );
+  }
+  const eventIndex = comments.findIndex((value) => value.id === comment.id);
+  const prefixState = validateReleaseLedger(
+    contract,
+    { ...issue, state: "open" },
+    comments.slice(0, eventIndex),
+  );
+  const prefixTail = createReleaseLedgerTailCommitment(contract, prefixState);
+  if (
+    intent.operationId !== operation.digest ||
+    intent.releaseId !== contract.releaseId ||
+    intent.runId !== runId ||
+    intent.runAttempt !== runAttempt ||
+    intent.workflowSha !== runResponse.data.head_sha ||
+    intent.expectedCandidateHead !== event.candidateHead ||
+    intent.expectedLedgerTailSha256 !== sha256(stableJson(prefixTail)) ||
+    (isSeedPendingRelease(contract) && intent.operation !== "append_event") ||
+    intent.operation !==
+      (event.from === "reviewed" && event.to === "merged"
+        ? "merge"
+        : "append_event")
+  ) {
+    throw new Error(
+      `controller event ${event.sequence} does not match its immutable operation intent.`,
+    );
   }
 };
 
@@ -558,8 +778,8 @@ const expectedTail = expectedTailInput
     )
   : null;
 const priorTailInput = process.env.VEROXA_PRIOR_LEDGER_CHECKPOINT_INPUT;
-const priorTail = priorTailInput
-  ? parseReleaseLedgerTailCommitment(
+const priorCheckpointContinuity = priorTailInput
+  ? parsePriorReleaseCheckpointContinuity(
       JSON.parse(readFileSync(priorTailInput, "utf8")),
     )
   : null;
@@ -568,14 +788,66 @@ const enforceExecutionContext =
 const executionContext = enforceExecutionContext
   ? await resolveExecutionContext()
   : null;
+if (executionContext?.baseCommit && hasReleaseInitializationReceipt(contract)) {
+  assertExactSuccessorOperationBase(contract, executionContext.baseCommit);
+  const operationBaseContract = parseReleaseContract(
+    JSON.parse(
+      (
+        await regularGitBlobAtCommit(
+          executionContext.baseCommit,
+          releaseContractPath,
+          "release-checkpoint base contract",
+        )
+      ).toString("utf8"),
+    ),
+  );
+  if (
+    operationBaseContract.releaseId !==
+    contract.initialization.predecessorReleaseId
+  ) {
+    throw new Error(
+      "successor checkpoint base no longer carries its direct predecessor release.",
+    );
+  }
+}
+if (priorCheckpointContinuity) {
+  validateReleaseLedger(
+    contract,
+    issue,
+    comments,
+    executionContext?.expectedCandidateHead ?? eventPullRequestHead(),
+    null,
+    priorCheckpointContinuity.durableFloor,
+  );
+}
 const state = validateReleaseLedger(
   contract,
   issue,
   comments,
   executionContext?.expectedCandidateHead ?? eventPullRequestHead(),
   expectedTail,
-  priorTail,
+  priorCheckpointContinuity?.latest ?? null,
 );
+let exactPostmergeBinding =
+  executionContext?.integrationCommit === null ||
+  state.mergeCommit === executionContext?.integrationCommit;
+let oneTimeControllerInstallDescendantBinding = false;
+if (
+  !exactPostmergeBinding &&
+  executionContext?.integrationCommit &&
+  state.mergeCommit &&
+  isOneTimeControllerInstallRelease(contract)
+) {
+  const compareResponse = await fetchJson(
+    `${apiRoot}/repos/${repository}/compare/${state.mergeCommit}...${executionContext.integrationCommit}`,
+  );
+  oneTimeControllerInstallDescendantBinding = isExactCommitAncestorCompare(
+    compareResponse.data,
+    state.mergeCommit,
+    executionContext.integrationCommit,
+  );
+  exactPostmergeBinding = oneTimeControllerInstallDescendantBinding;
+}
 const tail = createReleaseLedgerTailCommitment(contract, state);
 const checkpointOutput = process.env.VEROXA_LEDGER_CHECKPOINT_OUTPUT;
 if (checkpointOutput) {
@@ -622,7 +894,7 @@ if (executionContext) {
       releaseStages.indexOf(state.currentGate) <
         releaseStages.indexOf("merged") ||
       state.status === "BLOCKED" ||
-      state.mergeCommit !== executionContext.integrationCommit
+      !exactPostmergeBinding
     ) {
       throw new Error(
         "postmerge checkpoint requires non-blocked merged-or-later state bound to live main.",
@@ -639,7 +911,7 @@ if (executionContext) {
     throw new Error("release checkpoint must run from canonical ci.yml.");
   }
   const admission: ReleaseCheckpointAdmission = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     recordKind: "veroxa_release_checkpoint_admission",
     repository,
     workflowPath: ".github/workflows/ci.yml",
@@ -655,6 +927,20 @@ if (executionContext) {
     pullRequestNumber: executionContext.pullRequestNumber,
     requiredGate,
     admissionClass,
+    postmergeBinding:
+      admissionClass !== "postmerge_evidence"
+        ? null
+        : oneTimeControllerInstallDescendantBinding
+          ? {
+              kind: "one_time_controller_install_descendant",
+              releaseId: "release-controller-v1-20260826",
+              issueNumber: 222,
+              pullRequestNumber: 223,
+              historicalMergeCommit: state.mergeCommit!,
+              descendantCommit: executionContext.integrationCommit!,
+              ancestorVerified: true,
+            }
+          : { kind: "exact_integration" },
   };
   const admissionOutput = process.env.VEROXA_CHECKPOINT_ADMISSION_OUTPUT;
   if (!admissionOutput) {

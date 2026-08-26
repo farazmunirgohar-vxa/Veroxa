@@ -3,6 +3,8 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 
 const commitPattern = /^[a-f0-9]{40}$/;
 const digestPattern = /^[a-f0-9]{64}$/;
+export const controllerOperationResultFilename =
+  "veroxa-controller-operation-result.json" as const;
 
 interface TrustedControllerResultBase {
   schemaVersion: 1;
@@ -39,9 +41,14 @@ export interface TrustedInitializeReleaseResult
       controllerRunId: number;
       controllerRunAttempt: number;
       controllerWorkflowSha: string;
+      genesisControllerRunId: number;
+      genesisControllerRunAttempt: number;
+      genesisControllerWorkflowSha: string;
       predecessorReleaseId: string;
       predecessorIssueNumber: number;
       predecessorTailSha256: string;
+      predecessorReservationCommentId: number;
+      predecessorReservationSha256: string;
       seedCandidateHead: string;
       seedBaseHead: string;
     };
@@ -56,6 +63,66 @@ export interface TrustedInitializeReleaseResult
 export type TrustedControllerOperationResult =
   | TrustedVerificationDispatchResult
   | TrustedInitializeReleaseResult;
+
+type InitializationResultReceipt =
+  TrustedInitializeReleaseResult["initialization"]["receipt"];
+
+export interface TrustedInitializationResultExpectation {
+  operationId: string;
+  releaseId: string;
+  pullRequestNumber: number;
+  candidateHead: string;
+  baseHead: string;
+  receipt: Omit<InitializationResultReceipt, "state"> & {
+    state: "seed_pending" | "initialized";
+  };
+  issueNumber: number;
+  issueUrl: string;
+  issueBodySha256: string;
+  genesisCommentId: number;
+  genesisEventSha256: string;
+}
+
+const canonicalValue = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(canonicalValue);
+  if (!isObject(value)) return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, canonicalValue(value[key])]),
+  );
+};
+const exactValue = (left: unknown, right: unknown): boolean =>
+  JSON.stringify(canonicalValue(left)) === JSON.stringify(canonicalValue(right));
+
+export const assertExactTrustedInitializationResult = (
+  result: TrustedControllerOperationResult,
+  expected: TrustedInitializationResultExpectation,
+): TrustedInitializeReleaseResult => {
+  const expectedReceipt: InitializationResultReceipt = {
+    ...expected.receipt,
+    state: "seed_pending",
+  };
+  if (
+    result.operation !== "initialize_release" ||
+    result.operationId !== expected.operationId ||
+    result.releaseId !== expected.releaseId ||
+    result.pullRequestNumber !== expected.pullRequestNumber ||
+    result.candidateHead !== expected.candidateHead ||
+    result.baseHead !== expected.baseHead ||
+    !exactValue(result.initialization.receipt, expectedReceipt) ||
+    result.initialization.issueNumber !== expected.issueNumber ||
+    result.initialization.issueUrl !== expected.issueUrl ||
+    result.initialization.issueBodySha256 !== expected.issueBodySha256 ||
+    result.initialization.genesisCommentId !== expected.genesisCommentId ||
+    result.initialization.genesisEventSha256 !== expected.genesisEventSha256
+  ) {
+    throw new Error(
+      "initialization result artifact does not match its immutable receipt and ledger.",
+    );
+  }
+  return result;
+};
 
 export const parseTrustedVerificationDispatchResult = (
   raw: unknown,
@@ -115,6 +182,7 @@ export const parseTrustedVerificationDispatchResult = (
           "requestSha256",
           "draftSha256",
           "predecessorTailSha256",
+          "predecessorReservationSha256",
         ]
       : [];
     const receiptKeys = [
@@ -128,9 +196,14 @@ export const parseTrustedVerificationDispatchResult = (
       "controllerRunId",
       "controllerRunAttempt",
       "controllerWorkflowSha",
+      "genesisControllerRunId",
+      "genesisControllerRunAttempt",
+      "genesisControllerWorkflowSha",
       "predecessorReleaseId",
       "predecessorIssueNumber",
       "predecessorTailSha256",
+      "predecessorReservationCommentId",
+      "predecessorReservationSha256",
       "seedCandidateHead",
       "seedBaseHead",
     ];
@@ -171,11 +244,22 @@ export const parseTrustedVerificationDispatchResult = (
       receipt.controllerRunAttempt < 1 ||
       typeof receipt.controllerWorkflowSha !== "string" ||
       !commitPattern.test(receipt.controllerWorkflowSha) ||
+      typeof receipt.genesisControllerRunId !== "number" ||
+      !Number.isInteger(receipt.genesisControllerRunId) ||
+      receipt.genesisControllerRunId < 1 ||
+      typeof receipt.genesisControllerRunAttempt !== "number" ||
+      !Number.isInteger(receipt.genesisControllerRunAttempt) ||
+      receipt.genesisControllerRunAttempt < 1 ||
+      typeof receipt.genesisControllerWorkflowSha !== "string" ||
+      !commitPattern.test(receipt.genesisControllerWorkflowSha) ||
       typeof receipt.predecessorReleaseId !== "string" ||
       receipt.predecessorReleaseId.length < 3 ||
       typeof receipt.predecessorIssueNumber !== "number" ||
       !Number.isInteger(receipt.predecessorIssueNumber) ||
       receipt.predecessorIssueNumber < 1 ||
+      typeof receipt.predecessorReservationCommentId !== "number" ||
+      !Number.isInteger(receipt.predecessorReservationCommentId) ||
+      receipt.predecessorReservationCommentId < 1 ||
       typeof receipt.seedCandidateHead !== "string" ||
       !commitPattern.test(receipt.seedCandidateHead) ||
       typeof receipt.seedBaseHead !== "string" ||
