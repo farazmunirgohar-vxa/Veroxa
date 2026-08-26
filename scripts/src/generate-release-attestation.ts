@@ -6,6 +6,7 @@ import {
   resolveAttestationGitIdentity,
   type AttestationGitReader,
 } from "./release-attestation-core";
+import { parseReleaseCheckpointAdmission } from "./release-checkpoint";
 import { parseReleaseContract } from "./release-controller";
 import { parseReleaseLedgerTailCommitment } from "./release-ledger";
 
@@ -35,10 +36,17 @@ const trackedFilesAt = (commit: string, prefix: string): string[] => {
   ]);
   return output.toString("utf8").split("\0").filter(Boolean).sort();
 };
-const treeDigestAt = (commit: string, files: string[]): string => {
+const treeDigestAt = (
+  commit: string,
+  files: string[],
+  prefix: string,
+): string => {
   const hash = createHash("sha256");
   for (const path of files) {
-    hash.update(path);
+    const relativePath = path.startsWith(`${prefix}/`)
+      ? path.slice(prefix.length + 1)
+      : path;
+    hash.update(relativePath);
     hash.update("\0");
     hash.update(readAt(commit, path));
     hash.update("\0");
@@ -72,6 +80,15 @@ if (!ledgerCheckpointInput) {
 const ledgerTail = parseReleaseLedgerTailCommitment(
   JSON.parse(readFileSync(ledgerCheckpointInput, "utf8")),
 );
+const admissionInput = process.env.VEROXA_CHECKPOINT_ADMISSION_INPUT;
+if (!admissionInput) {
+  throw new Error(
+    "VEROXA_CHECKPOINT_ADMISSION_INPUT is required; gate admission must be validated before checkpoint generation.",
+  );
+}
+const admission = parseReleaseCheckpointAdmission(
+  JSON.parse(readFileSync(admissionInput, "utf8")),
+);
 if (
   ledgerTail.releaseId !== contract.releaseId ||
   ledgerTail.issueNumber !== contract.mutableStateAuthority.issueNumber
@@ -82,7 +99,7 @@ if (
 }
 if (!ledgerTail.candidateHead || ledgerTail.status === "BLOCKED") {
   throw new Error(
-    "Deployment attestation requires a non-blocked ledger with an exact candidate head.",
+    "Release checkpoint requires a non-blocked ledger with an exact candidate head.",
   );
 }
 if (
@@ -91,6 +108,35 @@ if (
 ) {
   throw new Error(
     "Validated ledger tail candidate does not match the pull-request head.",
+  );
+}
+if (
+  admission.repository !== contract.mutableStateAuthority.repository ||
+  admission.pullRequestNumber !==
+    contract.connectedSystems.github.pullRequestNumber ||
+  admission.releaseCandidateHead !== ledgerTail.candidateHead ||
+  admission.eventName !== git.eventName ||
+  admission.workflowHead !== git.candidateHead
+) {
+  throw new Error(
+    "Release checkpoint admission does not match the contract, ledger, event, or checked-out Git identity.",
+  );
+}
+if (
+  admission.admissionClass === "reviewed_candidate" &&
+  (ledgerTail.currentGate !== "reviewed" || ledgerTail.status !== "WORKING")
+) {
+  throw new Error(
+    "Reviewed candidate checkpoint requires exact reviewed/WORKING state.",
+  );
+}
+if (
+  admission.admissionClass === "postmerge_evidence" &&
+  (ledgerTail.mergeCommit !== admission.integrationCommit ||
+    admission.integrationCommit !== git.checkoutCommit)
+) {
+  throw new Error(
+    "Postmerge checkpoint does not bind live main to typed merge evidence.",
   );
 }
 const sitesFiles = trackedFilesAt(git.candidateHead, "artifacts/veroxa-sites");
@@ -118,8 +164,8 @@ if (rootMigrationTree !== sitesMigrationTree) {
 
 const status = runGit(["status", "--porcelain"]);
 const attestation = {
-  schemaVersion: 2,
-  recordKind: "veroxa_release_attestation",
+  schemaVersion: 3,
+  recordKind: "veroxa_release_checkpoint",
   generatedAt: new Date().toISOString(),
   release: {
     releaseId: contract.releaseId,
@@ -129,6 +175,7 @@ const attestation = {
     ledgerTail,
   },
   git: {
+    releaseCandidateHead: ledgerTail.candidateHead,
     candidateHead: git.candidateHead,
     candidateTree: git.candidateTree,
     baseCommit: git.baseCommit,
@@ -142,6 +189,7 @@ const attestation = {
     eventName: git.eventName,
     cleanCheckout: status.length === 0,
   },
+  admission,
   sources: {
     sites: {
       fileCount: sitesFiles.length,
@@ -149,17 +197,29 @@ const attestation = {
         "rev-parse",
         `${git.candidateHead}:artifacts/veroxa-sites`,
       ]),
-      sha256: treeDigestAt(git.candidateHead, sitesFiles),
+      sha256: treeDigestAt(
+        git.candidateHead,
+        sitesFiles,
+        "artifacts/veroxa-sites",
+      ),
     },
     rootMigrations: {
       fileCount: rootMigrationFiles.length,
       gitTree: rootMigrationTree,
-      sha256: treeDigestAt(git.candidateHead, rootMigrationFiles),
+      sha256: treeDigestAt(
+        git.candidateHead,
+        rootMigrationFiles,
+        "supabase/migrations",
+      ),
     },
     sitesMigrations: {
       fileCount: sitesMigrationFiles.length,
       gitTree: sitesMigrationTree,
-      sha256: treeDigestAt(git.candidateHead, sitesMigrationFiles),
+      sha256: treeDigestAt(
+        git.candidateHead,
+        sitesMigrationFiles,
+        "artifacts/veroxa-sites/supabase/migrations",
+      ),
     },
     supabaseMirrorsExact: true,
   },
@@ -173,7 +233,8 @@ const output = process.env.VEROXA_ATTESTATION_OUTPUT;
 if (output) {
   writeFileSync(output, serialized, { encoding: "utf8", mode: 0o600 });
   console.log(
-    `PASS: wrote candidate ${git.candidateHead} attestation with checkout ${git.checkoutCommit} to ${output}.`,
+    `PASS: wrote ${admission.admissionClass} for release candidate ${ledgerTail.candidateHead} ` +
+      `with workflow head ${git.candidateHead} and checkout ${git.checkoutCommit} to ${output}.`,
   );
 } else {
   process.stdout.write(serialized);

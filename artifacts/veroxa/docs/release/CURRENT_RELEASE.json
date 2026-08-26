@@ -10,7 +10,13 @@
     "url": "https://github.com/farazmunirgohar-vxa/Veroxa/issues/222",
     "eventMarker": "veroxa-release-transition:v1",
     "genesisCommentId": 5419765883,
-    "genesisEventSha256": "e315a47e06d322663112825898f6579901aa0643c0edf0a3a7257d53fdce736a"
+    "genesisEventSha256": "e315a47e06d322663112825898f6579901aa0643c0edf0a3a7257d53fdce736a",
+    "durablePrefixAnchor": {
+      "eventCount": 9,
+      "finalCommentId": 5420089561,
+      "finalEventSha256": "9e8551fd545fff9741689dcec5e739b9a9b921f16e5842b052d6157164094b8d",
+      "checkpointContinuityStartedAt": "2026-08-26T03:18:14Z"
+    }
   },
   "outcome": "Make each Veroxa production task advance through one durable, evidence-backed release ledger without refresh-driven reconstruction.",
   "requiredGates": [
@@ -25,7 +31,8 @@
   ],
   "acceptanceCriteria": [
     "One immutable release contract points to one mutable GitHub issue ledger.",
-    "Gate transitions are ordered and each completed gate has evidence.",
+    "Gate transitions are ordered, BLOCKED is sticky until typed recovery, and each completed gate has evidence.",
+    "Every successful canonical CI checkpoint extends the pinned durable ledger prefix and is revalidated before replacement.",
     "CI, Sites Verify, Supabase Verify, and Veroxa Verify pass on the unchanged candidate head.",
     "An independent exact-head reviewer reports no remaining critical, high, or actionable issue.",
     "GitHub main, production Supabase, and the live Sites source are reconciled before closeout.",
@@ -37,7 +44,9 @@
   "connectedSystems": {
     "github": {
       "repository": "farazmunirgohar-vxa/Veroxa",
-      "branch": "main"
+      "branch": "main",
+      "pullRequestNumber": 223,
+      "sourceBranch": "fix/release-controller-v1-20260826"
     },
     "supabase": {
       "projectId": "mwqkhsvdezeykdpqhqec",

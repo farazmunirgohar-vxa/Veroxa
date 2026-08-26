@@ -13,6 +13,7 @@
     "check-chatgpt-sites-migration-source-truth": "node --import tsx ./src/check-chatgpt-sites-migration-source-truth-dispatch.ts",
     "check-current-release": "node --import tsx ./src/check-current-release.ts",
     "check-release-ledger": "node --import tsx ./src/check-release-ledger.ts",
+    "resolve-prior-release-checkpoint": "node --import tsx ./src/resolve-prior-release-checkpoint.ts",
     "check-deployment-manifest": "node --import tsx ./src/check-deployment-manifest.ts",
     "check-docs-model-alignment": "node --import tsx ./src/check-docs-model-alignment.ts",
     "check-momo-house-readiness-tracking": "node --import tsx ./src/check-momo-house-readiness-tracking.ts",
@@ -41,6 +42,7 @@
   },
   "devDependencies": {
     "@types/node": "catalog:",
-    "tsx": "catalog:"
+    "tsx": "catalog:",
+    "yaml": "2.8.4"
   }
 }

@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { resolveAttestationGitIdentity } from "./release-attestation-core";
+import { parseReleaseCheckpointEnvelope } from "./release-checkpoint-artifact";
+import { parseReleaseCheckpointAdmission } from "./release-checkpoint";
 import {
   parseReleaseContract,
   releaseStages,
@@ -243,6 +245,42 @@ for (const marker of [
     `Release issue template is missing ledger protocol marker ${marker}.`,
   );
 }
+for (const [needle, message] of [
+  [
+    "`reviewed -> built` material-fix reset: `candidate_head`,",
+    "Release template must document reviewed reset evidence.",
+  ],
+  [
+    "`fix_validation`, `review_reset`, and a replacement candidate head",
+    "Release template must require review_reset and a replacement head.",
+  ],
+  [
+    "`live_verified` same-gate recovery: `live_readback`,",
+    "Release template must document live recovery evidence.",
+  ],
+  [
+    "`role_lock_verification`",
+    "Release template must require role/lock evidence for live recovery.",
+  ],
+  [
+    "`reviewed` same-gate recovery: `independent_review`, `hosted_workflows`",
+    "Release template must require typed reviewed-gate recovery evidence.",
+  ],
+  [
+    "`database_applied` same-gate recovery: `supabase_readback`",
+    "Release template must require typed database recovery evidence.",
+  ],
+  [
+    "`site_deployed` same-gate recovery: `sites_deployment`",
+    "Release template must require typed Sites recovery evidence.",
+  ],
+  [
+    "No `BLOCKED` gate may advance directly",
+    "Release template must document sticky BLOCKED semantics.",
+  ],
+] as const) {
+  must(template.includes(needle), message);
+}
 
 const rootPackage = JSON.parse(read("package.json")) as {
   scripts?: Record<string, string>;
@@ -311,9 +349,13 @@ for (const invalid of [
 if (contract) {
   const owner = contract.mutableStateAuthority.repository.split("/")[0] ?? "";
   const candidate = "a".repeat(40);
-  const evidence = (kind: string, description: string): ReleaseEvidence => ({
+  const evidence = (
+    kind: string,
+    description: string,
+    url = "https://github.com/farazmunirgohar-vxa/Veroxa/issues/222",
+  ): ReleaseEvidence => ({
     kind,
-    url: "https://github.com/farazmunirgohar-vxa/Veroxa/issues/222",
+    url,
     description,
     digest: null,
   });
@@ -374,6 +416,12 @@ if (contract) {
       ...contract.mutableStateAuthority,
       genesisCommentId: 9000,
       genesisEventSha256: releaseEventSha256(genesis),
+      durablePrefixAnchor: {
+        eventCount: 1,
+        finalCommentId: 9000,
+        finalEventSha256: releaseEventSha256(genesis),
+        checkpointContinuityStartedAt: contract.createdAt,
+      },
     },
   };
   const issue: GithubIssueSnapshot = {
@@ -486,6 +534,37 @@ if (contract) {
       candidate,
       validTail,
     );
+    try {
+      validateReleaseLedger(
+        testContract,
+        issue,
+        validComments,
+        candidate,
+        null,
+        validTail,
+      );
+    } catch (error) {
+      failures.push(
+        `Valid durable ledger prefix was rejected: ${String(error)}`,
+      );
+    }
+    let deletedPrefixRejected = false;
+    try {
+      validateReleaseLedger(
+        testContract,
+        issue,
+        validComments.slice(0, -1),
+        candidate,
+        null,
+        validTail,
+      );
+    } catch {
+      deletedPrefixRejected = true;
+    }
+    must(
+      deletedPrefixRejected,
+      "Ledger accepted deletion of a required prior checkpoint prefix.",
+    );
   }
 
   expectLedgerReject("unlocked issue", validComments, candidate, null, {
@@ -558,6 +637,24 @@ if (contract) {
       nextSafeAction: "Repair the fixture and bind the replacement evidence.",
     },
   };
+  const directReviewAfterBlocked: ReleaseTransitionEvent = {
+    ...reviewed,
+    sequence: 3,
+    from: "built",
+    to: "reviewed",
+    occurredAt: "2026-08-26T00:03:00Z",
+    previousEventSha256: releaseEventSha256(builtBlocked),
+  };
+  expectLedgerReject("direct blocked build advance", [
+    validComments[0]!,
+    validComments[1]!,
+    rawComment(builtBlocked, 9002, builtBlocked.occurredAt),
+    rawComment(
+      directReviewAfterBlocked,
+      9003,
+      directReviewAfterBlocked.occurredAt,
+    ),
+  ]);
   const builtRecovered: ReleaseTransitionEvent = {
     ...built,
     sequence: 3,
@@ -578,6 +675,40 @@ if (contract) {
     rawComment(builtBlocked, 9002, builtBlocked.occurredAt),
     rawComment(builtRecovered, 9003, builtRecovered.occurredAt),
   ];
+  const blockerCorrection: ReleaseTransitionEvent = {
+    ...builtBlocked,
+    sequence: 3,
+    occurredAt: "2026-08-26T00:03:00Z",
+    previousEventSha256: releaseEventSha256(builtBlocked),
+    blocker: {
+      summary: "Corrected build blocker fixture remains unresolved.",
+      nextSafeAction: "Apply the tested repair before advancing the gate.",
+    },
+  };
+  const correctionRecovery: ReleaseTransitionEvent = {
+    ...builtRecovered,
+    sequence: 4,
+    occurredAt: "2026-08-26T00:04:00Z",
+    previousEventSha256: releaseEventSha256(blockerCorrection),
+  };
+  try {
+    validateReleaseLedger(
+      testContract,
+      issue,
+      [
+        validComments[0]!,
+        validComments[1]!,
+        rawComment(builtBlocked, 9002, builtBlocked.occurredAt),
+        rawComment(blockerCorrection, 9003, blockerCorrection.occurredAt),
+        rawComment(correctionRecovery, 9004, correctionRecovery.occurredAt),
+      ],
+      candidate,
+    );
+  } catch (error) {
+    failures.push(
+      `Blocker correction/recovery fixture failed: ${String(error)}`,
+    );
+  }
   try {
     const recovered = validateReleaseLedger(
       testContract,
@@ -616,7 +747,69 @@ if (contract) {
         "Reset to built with a replacement candidate and review it again.",
     },
   };
+  const directMergeAfterReviewBlock: ReleaseTransitionEvent = {
+    ...reviewed,
+    sequence: 4,
+    from: "reviewed",
+    to: "merged",
+    occurredAt: "2026-08-26T00:04:00Z",
+    previousEventSha256: releaseEventSha256(reviewBlocked),
+    evidence: [
+      evidence(
+        "merge_commit",
+        "Improper direct merge after blocker fixture.",
+        `https://github.com/${contract.mutableStateAuthority.repository}/commit/${"d".repeat(40)}`,
+      ),
+    ],
+  };
+  expectLedgerReject("direct reviewed blocker advance", [
+    ...validComments,
+    rawComment(reviewBlocked, 9003, reviewBlocked.occurredAt),
+    rawComment(
+      directMergeAfterReviewBlock,
+      9004,
+      directMergeAfterReviewBlock.occurredAt,
+    ),
+  ]);
   const replacementCandidate = "c".repeat(40);
+  const untypedReviewRecovery: ReleaseTransitionEvent = {
+    ...reviewed,
+    sequence: 4,
+    from: "reviewed",
+    to: "reviewed",
+    occurredAt: "2026-08-26T00:04:00Z",
+    previousEventSha256: releaseEventSha256(reviewBlocked),
+    evidence: [
+      evidence("candidate_head", "Untyped reviewed recovery fixture."),
+      evidence("fix_validation", "Untyped reviewed validation fixture."),
+    ],
+  };
+  expectLedgerReject("untyped reviewed recovery", [
+    ...validComments,
+    rawComment(reviewBlocked, 9003, reviewBlocked.occurredAt),
+    rawComment(untypedReviewRecovery, 9004, untypedReviewRecovery.occurredAt),
+  ]);
+  const reviewedRecovered: ReleaseTransitionEvent = {
+    ...untypedReviewRecovery,
+    evidence: [
+      evidence("independent_review", "Fresh same-head review fixture passed."),
+      evidence("hosted_workflows", "Fresh hosted workflow fixture passed."),
+    ],
+  };
+  try {
+    validateReleaseLedger(
+      testContract,
+      issue,
+      [
+        ...validComments,
+        rawComment(reviewBlocked, 9003, reviewBlocked.occurredAt),
+        rawComment(reviewedRecovered, 9004, reviewedRecovered.occurredAt),
+      ],
+      candidate,
+    );
+  } catch (error) {
+    failures.push(`Typed reviewed recovery fixture failed: ${String(error)}`);
+  }
   const reviewReset: ReleaseTransitionEvent = {
     ...built,
     sequence: 4,
@@ -690,7 +883,13 @@ if (contract) {
     to: "merged",
     occurredAt: "2026-08-26T00:03:00Z",
     previousEventSha256: releaseEventSha256(reviewed),
-    evidence: [evidence("merge_commit", "Exact merge commit fixture.")],
+    evidence: [
+      evidence(
+        "merge_commit",
+        "Exact merge commit fixture.",
+        `https://github.com/${contract.mutableStateAuthority.repository}/commit/${"d".repeat(40)}`,
+      ),
+    ],
   };
   const databaseApplied: ReleaseTransitionEvent = {
     ...merged,
@@ -703,6 +902,63 @@ if (contract) {
       evidence("supabase_readback", "Production database readback fixture."),
     ],
   };
+  const mergedBlocked: ReleaseTransitionEvent = {
+    ...merged,
+    sequence: 4,
+    from: "merged",
+    to: "merged",
+    status: "BLOCKED",
+    occurredAt: "2026-08-26T00:04:00Z",
+    previousEventSha256: releaseEventSha256(merged),
+    evidence: [evidence("failure_record", "Merge readback blocker fixture.")],
+    blocker: {
+      summary: "Merge readback evidence is temporarily unavailable.",
+      nextSafeAction: "Re-read and bind the original exact merge commit.",
+    },
+  };
+  const mergedRecovered: ReleaseTransitionEvent = {
+    ...merged,
+    sequence: 5,
+    from: "merged",
+    to: "merged",
+    occurredAt: "2026-08-26T00:05:00Z",
+    previousEventSha256: releaseEventSha256(mergedBlocked),
+    evidence: merged.evidence,
+  };
+  try {
+    validateReleaseLedger(
+      testContract,
+      issue,
+      [
+        ...validComments,
+        rawComment(merged, 9003, merged.occurredAt),
+        rawComment(mergedBlocked, 9004, mergedBlocked.occurredAt),
+        rawComment(mergedRecovered, 9005, mergedRecovered.occurredAt),
+      ],
+      candidate,
+    );
+  } catch (error) {
+    failures.push(`Typed merge recovery fixture failed: ${String(error)}`);
+  }
+  expectLedgerReject("changed merge evidence during recovery", [
+    ...validComments,
+    rawComment(merged, 9003, merged.occurredAt),
+    rawComment(mergedBlocked, 9004, mergedBlocked.occurredAt),
+    rawComment(
+      {
+        ...mergedRecovered,
+        evidence: [
+          evidence(
+            "merge_commit",
+            "Changed merge recovery fixture must be rejected.",
+            `https://github.com/${contract.mutableStateAuthority.repository}/commit/${"e".repeat(40)}`,
+          ),
+        ],
+      },
+      9005,
+      mergedRecovered.occurredAt,
+    ),
+  ]);
   const siteDeployed: ReleaseTransitionEvent = {
     ...databaseApplied,
     sequence: 5,
@@ -744,6 +1000,32 @@ if (contract) {
       nextSafeAction: "Reconcile production and repeat the full live readback.",
     },
   };
+  const directCloseAfterBlock: ReleaseTransitionEvent = {
+    ...closeoutBlocked,
+    sequence: 8,
+    from: "live_verified",
+    to: "closed",
+    status: "CLOSED",
+    occurredAt: "2026-08-26T00:08:00Z",
+    previousEventSha256: releaseEventSha256(closeoutBlocked),
+    evidence: [evidence("closeout_summary", "Improper direct close fixture.")],
+    blocker: null,
+  };
+  expectLedgerReject(
+    "direct live blocker close",
+    [
+      ...validComments,
+      rawComment(merged, 9003, merged.occurredAt),
+      rawComment(databaseApplied, 9004, databaseApplied.occurredAt),
+      rawComment(siteDeployed, 9005, siteDeployed.occurredAt),
+      rawComment(liveVerified, 9006, liveVerified.occurredAt),
+      rawComment(closeoutBlocked, 9007, closeoutBlocked.occurredAt),
+      rawComment(directCloseAfterBlock, 9008, directCloseAfterBlock.occurredAt),
+    ],
+    candidate,
+    null,
+    { ...issue, state: "closed" },
+  );
   const closeoutRecovered: ReleaseTransitionEvent = {
     ...liveVerified,
     sequence: 8,
@@ -858,6 +1140,131 @@ try {
   );
 } catch (error) {
   failures.push(`Attestation identity fixture failed: ${String(error)}`);
+}
+
+if (contract) {
+  const candidate = "1".repeat(40);
+  const checkout = "3".repeat(40);
+  const admission = {
+    schemaVersion: 1,
+    recordKind: "veroxa_release_checkpoint_admission",
+    repository: contract.mutableStateAuthority.repository,
+    workflowPath: ".github/workflows/ci.yml",
+    workflowRef:
+      `${contract.mutableStateAuthority.repository}/.github/workflows/ci.yml@` +
+      `refs/pull/${contract.connectedSystems.github.pullRequestNumber}/merge`,
+    runId: 123,
+    runAttempt: 1,
+    eventName: "pull_request",
+    ref: `refs/pull/${contract.connectedSystems.github.pullRequestNumber}/merge`,
+    workflowHead: candidate,
+    releaseCandidateHead: candidate,
+    integrationCommit: null,
+    pullRequestNumber: contract.connectedSystems.github.pullRequestNumber,
+    requiredGate: "reviewed",
+    admissionClass: "reviewed_candidate",
+  };
+  const ledgerTail = {
+    schemaVersion: 1,
+    recordKind: "veroxa_release_ledger_tail",
+    releaseId: contract.releaseId,
+    issueNumber: contract.mutableStateAuthority.issueNumber,
+    eventCount: 9,
+    finalCommentId: 5420089561,
+    finalEventSha256: "a".repeat(64),
+    candidateHead: candidate,
+    mergeCommit: null,
+    currentGate: "reviewed",
+    status: "WORKING",
+  };
+  const migrationSource = {
+    fileCount: 1,
+    gitTree: "7".repeat(40),
+    sha256: "c".repeat(64),
+  };
+  const checkpointFixture = {
+    schemaVersion: 3,
+    recordKind: "veroxa_release_checkpoint",
+    generatedAt: "2026-08-26T00:10:00Z",
+    release: {
+      releaseId: contract.releaseId,
+      ledger: contract.mutableStateAuthority.url,
+      contractPath: "artifacts/veroxa/docs/release/CURRENT_RELEASE.json",
+      contractSha256: "b".repeat(64),
+      ledgerTail,
+    },
+    git: {
+      releaseCandidateHead: candidate,
+      candidateHead: candidate,
+      candidateTree: "5".repeat(40),
+      baseCommit: "2".repeat(40),
+      baseTree: "6".repeat(40),
+      checkoutCommit: checkout,
+      checkoutTree: "4".repeat(40),
+      integrationParentsVerified: true,
+      ref: admission.ref,
+      headRef: contract.connectedSystems.github.sourceBranch,
+      baseRef: contract.connectedSystems.github.branch,
+      eventName: admission.eventName,
+      cleanCheckout: true,
+    },
+    admission,
+    sources: {
+      sites: {
+        fileCount: 1,
+        gitTree: "8".repeat(40),
+        sha256: "d".repeat(64),
+      },
+      rootMigrations: migrationSource,
+      sitesMigrations: migrationSource,
+      supabaseMirrorsExact: true,
+    },
+    review: contract.review,
+    authorityContract: contract.authorityContract,
+    externalActionLocks: contract.externalActionLocks,
+  };
+  try {
+    parseReleaseCheckpointAdmission(admission);
+    const parsed = parseReleaseCheckpointEnvelope(checkpointFixture);
+    must(
+      parsed.admission.admissionClass === "reviewed_candidate" &&
+        parsed.ledgerTail.currentGate === "reviewed",
+      "Reviewed checkpoint fixture derived the wrong admission state.",
+    );
+  } catch (error) {
+    failures.push(`Reviewed checkpoint fixture failed: ${String(error)}`);
+  }
+  const expectCheckpointReject = (name: string, fixture: unknown): void => {
+    let rejected = false;
+    try {
+      parseReleaseCheckpointEnvelope(fixture);
+    } catch {
+      rejected = true;
+    }
+    must(rejected, `Checkpoint fixture ${name} was accepted.`);
+  };
+  expectCheckpointReject("extra top-level control", {
+    ...checkpointFixture,
+    permissions: "write",
+  });
+  expectCheckpointReject("blocked reviewed tail", {
+    ...checkpointFixture,
+    release: {
+      ...checkpointFixture.release,
+      ledgerTail: { ...ledgerTail, status: "BLOCKED" },
+    },
+  });
+  expectCheckpointReject("collapsed PR checkout", {
+    ...checkpointFixture,
+    git: { ...checkpointFixture.git, checkoutCommit: candidate },
+  });
+  expectCheckpointReject("mismatched migration mirrors", {
+    ...checkpointFixture,
+    sources: {
+      ...checkpointFixture.sources,
+      sitesMigrations: { ...migrationSource, sha256: "e".repeat(64) },
+    },
+  });
 }
 
 if (failures.length > 0) {

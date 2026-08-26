@@ -58,9 +58,18 @@ Rules:
   checks and fresh exact-head review. A closeout failure is recorded at
   `live_verified`, recovered only with new live/role/lock readback. `closed` is
   terminal; later work starts a new release.
-- CI must bind event count, final comment ID, and final event hash into the
-  candidate attestation. Immediately before merge, rerun CI after the
-  `reviewed` event and compare its tail commitment with the locked live issue.
+- A `BLOCKED` gate is sticky. It can only receive another same-gate blocker,
+  its schema-defined same-gate recovery, or the controlled
+  `reviewed/BLOCKED -> built/WORKING` replacement reset; it cannot advance.
+- CI must prove the contract prefix and latest successful canonical CI
+  checkpoint are prefixes of the final live chain. It uploads a new immutable
+  checkpoint only after all tests and a final reread. Ready PRs require exact
+  `reviewed/WORKING`; main and ledger-event checkpoints require typed merge
+  evidence bound to live `main`.
+- Immediately before merge, compare the successful reviewed checkpoint's exact
+  tail and issue lock with the live issue. Ledger comment edit/deletion and
+  issue lock/close changes trigger a fresh default-branch checkpoint after the
+  controller reaches `main`.
 - Never store credentials, bypass tokens, customer media, or private payloads
   in the ledger.
 

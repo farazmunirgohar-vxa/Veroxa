@@ -60,6 +60,7 @@ export interface ValidatedReleaseLedger {
   currentGate: ReleaseStage;
   status: ReleaseStatus;
   candidateHead: string | null;
+  mergeCommit: string | null;
   eventCount: number;
   lastEventCommentId: number;
   lastEventSha256: string;
@@ -75,6 +76,20 @@ export interface ReleaseLedgerTailCommitment {
   finalCommentId: number;
   finalEventSha256: string;
   candidateHead: string | null;
+  mergeCommit: string | null;
+  currentGate: ReleaseStage;
+  status: ReleaseStatus;
+}
+
+export interface ReleaseLedgerPrefixAnchor {
+  eventCount: number;
+  finalCommentId: number;
+  finalEventSha256: string;
+}
+
+interface ValidatedLedgerPoint extends ReleaseLedgerPrefixAnchor {
+  candidateHead: string | null;
+  mergeCommit: string | null;
   currentGate: ReleaseStage;
   status: ReleaseStatus;
 }
@@ -145,6 +160,7 @@ export function parseReleaseLedgerTailCommitment(
       "finalCommentId",
       "finalEventSha256",
       "candidateHead",
+      "mergeCommit",
       "currentGate",
       "status",
     ],
@@ -193,6 +209,15 @@ export function parseReleaseLedgerTailCommitment(
       "releaseLedgerTail.candidateHead must be null or a lowercase 40-character commit.",
     );
   }
+  if (
+    value.mergeCommit !== null &&
+    (typeof value.mergeCommit !== "string" ||
+      !commitPattern.test(value.mergeCommit))
+  ) {
+    throw new Error(
+      "releaseLedgerTail.mergeCommit must be null or a lowercase 40-character commit.",
+    );
+  }
   if (!isReleaseStage(value.currentGate)) {
     throw new Error("releaseLedgerTail.currentGate is invalid.");
   }
@@ -208,6 +233,7 @@ export function parseReleaseLedgerTailCommitment(
     finalCommentId: value.finalCommentId as number,
     finalEventSha256: value.finalEventSha256,
     candidateHead: value.candidateHead as string | null,
+    mergeCommit: value.mergeCommit as string | null,
     currentGate: value.currentGate,
     status: value.status,
   };
@@ -225,6 +251,7 @@ export const createReleaseLedgerTailCommitment = (
   finalCommentId: state.lastEventCommentId,
   finalEventSha256: state.lastEventSha256,
   candidateHead: state.candidateHead,
+  mergeCommit: state.mergeCommit,
   currentGate: state.currentGate,
   status: state.status,
 });
@@ -232,6 +259,17 @@ export const createReleaseLedgerTailCommitment = (
 const requiredEvidence: Record<ReleaseStage, readonly string[]> = {
   planned: ["release_contract", "connected_baseline"],
   built: ["candidate_head", "build_validation"],
+  reviewed: ["independent_review", "hosted_workflows"],
+  merged: ["merge_commit"],
+  database_applied: ["supabase_readback"],
+  site_deployed: ["sites_deployment"],
+  live_verified: ["live_readback", "role_lock_verification"],
+  closed: ["closeout_summary"],
+};
+
+const recoveryEvidence: Record<ReleaseStage, readonly string[]> = {
+  planned: ["recovery_validation"],
+  built: ["candidate_head", "fix_validation"],
   reviewed: ["independent_review", "hosted_workflows"],
   merged: ["merge_commit"],
   database_applied: ["supabase_readback"],
@@ -449,12 +487,104 @@ const requireEvidenceKinds = (
   }
 };
 
+const mergeCommitFromEvent = (
+  event: ReleaseTransitionEvent,
+  repository: string,
+): string => {
+  const evidence = event.evidence.find((item) => item.kind === "merge_commit");
+  if (!evidence) {
+    throw new Error(
+      `release event ${event.sequence} is missing typed merge_commit evidence.`,
+    );
+  }
+  const prefix = `https://github.com/${repository}/commit/`;
+  if (!evidence.url.startsWith(prefix)) {
+    throw new Error(
+      `release event ${event.sequence} merge_commit evidence must use the canonical commit URL.`,
+    );
+  }
+  const commit = evidence.url.slice(prefix.length);
+  if (!commitPattern.test(commit)) {
+    throw new Error(
+      `release event ${event.sequence} merge_commit evidence must bind an exact commit.`,
+    );
+  }
+  return commit;
+};
+
+const assertPrefixAnchor = (
+  points: readonly ValidatedLedgerPoint[],
+  anchor: ReleaseLedgerPrefixAnchor,
+  label: string,
+): ValidatedLedgerPoint => {
+  if (
+    !Number.isInteger(anchor.eventCount) ||
+    anchor.eventCount < 1 ||
+    !Number.isInteger(anchor.finalCommentId) ||
+    anchor.finalCommentId < 1 ||
+    !sha256Pattern.test(anchor.finalEventSha256)
+  ) {
+    throw new Error(`${label} is malformed.`);
+  }
+  const point = points[anchor.eventCount - 1];
+  if (
+    !point ||
+    point.finalCommentId !== anchor.finalCommentId ||
+    point.finalEventSha256 !== anchor.finalEventSha256
+  ) {
+    throw new Error(
+      `${label} is not an immutable prefix of the live release ledger.`,
+    );
+  }
+  return point;
+};
+
+const assertTailPrefix = (
+  contract: ReleaseContract,
+  points: readonly ValidatedLedgerPoint[],
+  value: ReleaseLedgerTailCommitment,
+): void => {
+  const tail = parseReleaseLedgerTailCommitment(value);
+  if (
+    tail.releaseId !== contract.releaseId ||
+    tail.issueNumber !== contract.mutableStateAuthority.issueNumber
+  ) {
+    throw new Error(
+      "prior release ledger checkpoint belongs to a different release authority.",
+    );
+  }
+  const point = assertPrefixAnchor(
+    points,
+    tail,
+    "prior release ledger checkpoint",
+  );
+  const expected = {
+    schemaVersion: 1,
+    recordKind: "veroxa_release_ledger_tail" as const,
+    releaseId: contract.releaseId,
+    issueNumber: contract.mutableStateAuthority.issueNumber,
+    eventCount: point.eventCount,
+    finalCommentId: point.finalCommentId,
+    finalEventSha256: point.finalEventSha256,
+    candidateHead: point.candidateHead,
+    mergeCommit: point.mergeCommit,
+    currentGate: point.currentGate,
+    status: point.status,
+  };
+  if (stableJson(tail) !== stableJson(expected)) {
+    throw new Error(
+      "prior release ledger checkpoint metadata does not match its live prefix.",
+    );
+  }
+};
+
 export function validateReleaseLedger(
   contract: ReleaseContract,
   issue: GithubIssueSnapshot,
   comments: readonly GithubIssueCommentSnapshot[],
   expectedCandidateHead: string | null = null,
   expectedTail: ReleaseLedgerTailCommitment | null = null,
+  requiredPrefixTail: ReleaseLedgerTailCommitment | null = null,
 ): ValidatedReleaseLedger {
   const authority = contract.mutableStateAuthority;
   if (authority.eventMarker !== releaseEventMarker) {
@@ -512,6 +642,8 @@ export function validateReleaseLedger(
   let previousHash: string | null = null;
   let previousCreatedAt = 0;
   let currentCandidate: string | null = null;
+  let mergeCommit: string | null = null;
+  const points: ValidatedLedgerPoint[] = [];
   for (let index = 0; index < eventComments.length; index += 1) {
     const comment = eventComments[index];
     if (!comment) throw new Error("release ledger event indexing failed.");
@@ -579,12 +711,29 @@ export function validateReleaseLedger(
         );
       }
       validateReleaseTransition(event.from, event.to, event.status);
-      if (event.from === event.to) {
-        const isBlockedRecord = event.status === "BLOCKED";
-        const isRecovery =
-          previousEvent.status === "BLOCKED" &&
-          ((event.to === "live_verified" && event.status === "LIVE_VERIFIED") ||
-            (event.to !== "live_verified" && event.status === "WORKING"));
+      const isSameGate = event.from === event.to;
+      const isBlockedRecord = isSameGate && event.status === "BLOCKED";
+      const isRecovery =
+        isSameGate &&
+        previousEvent.status === "BLOCKED" &&
+        ((event.to === "live_verified" && event.status === "LIVE_VERIFIED") ||
+          (event.to !== "live_verified" && event.status === "WORKING"));
+      const isReviewedReset =
+        previousEvent.status === "BLOCKED" &&
+        event.from === "reviewed" &&
+        event.to === "built" &&
+        event.status === "WORKING";
+      if (
+        previousEvent.status === "BLOCKED" &&
+        !isBlockedRecord &&
+        !isRecovery &&
+        !isReviewedReset
+      ) {
+        throw new Error(
+          `release event ${event.sequence} cannot advance a BLOCKED gate before its required recovery.`,
+        );
+      }
+      if (isSameGate) {
         if (!isBlockedRecord && !isRecovery) {
           throw new Error(
             `release event ${event.sequence} is an unsupported same-gate rewrite.`,
@@ -616,16 +765,27 @@ export function validateReleaseLedger(
         );
       }
     } else if (event.from === event.to) {
-      requireEvidenceKinds(
-        event,
-        event.to === "planned"
-          ? ["recovery_validation"]
-          : event.to === "live_verified"
-            ? ["live_readback", "role_lock_verification"]
-            : ["candidate_head", "fix_validation"],
-      );
+      requireEvidenceKinds(event, recoveryEvidence[event.to]);
     } else {
       requireEvidenceKinds(event, requiredEvidence[event.to]);
+    }
+
+    if (event.from === "reviewed" && event.to === "merged") {
+      mergeCommit = mergeCommitFromEvent(event, authority.repository);
+    } else if (
+      event.from === "merged" &&
+      event.to === "merged" &&
+      event.status === "WORKING"
+    ) {
+      const recoveredMergeCommit = mergeCommitFromEvent(
+        event,
+        authority.repository,
+      );
+      if (!mergeCommit || recoveredMergeCommit !== mergeCommit) {
+        throw new Error(
+          `release event ${event.sequence} changed typed merge evidence during recovery.`,
+        );
+      }
     }
 
     if (event.to === "planned") {
@@ -655,13 +815,31 @@ export function validateReleaseLedger(
     }
     if (event.candidateHead) currentCandidate = event.candidateHead;
 
+    const eventHash = releaseEventSha256(event);
+    points.push({
+      eventCount: index + 1,
+      finalCommentId: comment.id,
+      finalEventSha256: eventHash,
+      candidateHead: currentCandidate,
+      mergeCommit,
+      currentGate: event.to,
+      status: event.status,
+    });
     previousEvent = event;
-    previousHash = releaseEventSha256(event);
+    previousHash = eventHash;
     previousCreatedAt = createdAt;
   }
 
   if (!previousEvent || !previousHash)
     throw new Error("release ledger did not derive a current state.");
+  assertPrefixAnchor(
+    points,
+    authority.durablePrefixAnchor,
+    "contract durable prefix anchor",
+  );
+  if (requiredPrefixTail) {
+    assertTailPrefix(contract, points, requiredPrefixTail);
+  }
   if (expectedCandidateHead !== null) {
     if (!commitPattern.test(expectedCandidateHead)) {
       throw new Error("expected candidate head is malformed.");
@@ -684,6 +862,7 @@ export function validateReleaseLedger(
     currentGate: previousEvent.to,
     status: previousEvent.status,
     candidateHead: currentCandidate,
+    mergeCommit,
     eventCount: eventComments.length,
     lastEventCommentId: eventComments[eventComments.length - 1]!.id,
     lastEventSha256: previousHash,

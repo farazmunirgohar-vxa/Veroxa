@@ -37,7 +37,8 @@
         "url",
         "eventMarker",
         "genesisCommentId",
-        "genesisEventSha256"
+        "genesisEventSha256",
+        "durablePrefixAnchor"
       ],
       "properties": {
         "kind": { "const": "github_issue" },
@@ -49,6 +50,28 @@
         "genesisEventSha256": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "durablePrefixAnchor": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "eventCount",
+            "finalCommentId",
+            "finalEventSha256",
+            "checkpointContinuityStartedAt"
+          ],
+          "properties": {
+            "eventCount": { "type": "integer", "minimum": 1 },
+            "finalCommentId": { "type": "integer", "minimum": 1 },
+            "finalEventSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "checkpointContinuityStartedAt": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
         }
       }
     },
@@ -83,10 +106,22 @@
         "github": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["repository", "branch"],
+          "required": [
+            "repository",
+            "branch",
+            "pullRequestNumber",
+            "sourceBranch"
+          ],
           "properties": {
             "repository": { "type": "string", "minLength": 3 },
-            "branch": { "const": "main" }
+            "branch": { "const": "main" },
+            "pullRequestNumber": { "type": "integer", "minimum": 1 },
+            "sourceBranch": {
+              "type": "string",
+              "minLength": 3,
+              "pattern": "^[A-Za-z0-9._/-]+$",
+              "not": { "const": "main" }
+            }
           }
         },
         "supabase": {

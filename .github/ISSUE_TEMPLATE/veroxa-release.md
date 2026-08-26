@@ -33,18 +33,22 @@ comments. Never copy those mutable fields into this body or `CURRENT_STATE`.
    canonical `previousEventSha256` (SHA-256 of recursively key-sorted compact
    JSON encoded as UTF-8).
 3. Never edit an event comment. Corrections and failures are new events.
-4. Pin the first comment's `genesisCommentId` and `genesisEventSha256` in the
-   release contract.
+4. Pin the first comment's `genesisCommentId` and `genesisEventSha256`, plus
+   the reviewed immutable `durablePrefixAnchor`, in the release contract.
 5. Lock the issue before CI. Non-owner marker comments are ignored, never
    interpreted as ledger events.
-6. CI writes the validated event count, final comment ID, and final hash into
-   the candidate attestation. Immediately before merge, rerun CI after the
-   `reviewed` event and compare that tail commitment with the live issue.
+6. CI proves the contract anchor and latest successful canonical CI checkpoint
+   are prefixes of the live chain, then uploads a new gate-bound checkpoint
+   only after all tests and a final live reread. A ready PR must be
+   `reviewed`/`WORKING`; immediately before merge, compare the successful
+   checkpoint tail and lock state with the live issue.
 7. Advance only:
    `planned -> built -> reviewed -> merged -> database_applied -> site_deployed -> live_verified -> closed`.
    A material defect after review is recorded as `reviewed`/`BLOCKED`, then a
    replacement candidate resets `reviewed -> built` and requires fresh checks
-   and review. A failed closeout is `live_verified`/`BLOCKED`; recovery requires
+   and review. No `BLOCKED` gate may advance directly: first append another
+   same-gate blocker, its exact recovery, or the controlled reviewed-to-built
+   reset. A failed closeout is `live_verified`/`BLOCKED`; recovery requires
    fresh live and role/lock readback. `closed` is terminal.
 8. Use only `WORKING`, `BLOCKED`, `LIVE_VERIFIED`, or `CLOSED`.
 
@@ -85,15 +89,23 @@ comments. Never copy those mutable fields into this body or `CURRENT_STATE`.
 - `planned`: `release_contract`, `connected_baseline`
 - `built`: `candidate_head`, `build_validation`
 - `reviewed`: `independent_review`, `hosted_workflows`
-- `merged`: `merge_commit`
+- `merged`: `merge_commit` whose URL is the canonical exact commit URL
 - `database_applied`: `supabase_readback`
 - `site_deployed`: `sites_deployment`
 - `live_verified`: `live_readback`, `role_lock_verification`
 - `closed`: `closeout_summary`
 - same-gate `BLOCKED`: `failure_record` plus `blocker.summary` and
   `blocker.nextSafeAction`
-- same-gate recovery: `recovery_validation` at `planned`; otherwise
-  `candidate_head`, `fix_validation`
+- `planned` same-gate recovery: `recovery_validation`
+- `built` same-gate recovery: `candidate_head`, `fix_validation`
+- `reviewed` same-gate recovery: `independent_review`, `hosted_workflows`
+- `merged` same-gate recovery: the original canonical `merge_commit`
+- `database_applied` same-gate recovery: `supabase_readback`
+- `site_deployed` same-gate recovery: `sites_deployment`
+- `reviewed -> built` material-fix reset: `candidate_head`,
+  `fix_validation`, `review_reset`, and a replacement candidate head
+- `live_verified` same-gate recovery: `live_readback`,
+  `role_lock_verification`
 
 ## External-action locks
 

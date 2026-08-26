@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { parse } from "yaml";
 
 const root = resolve(import.meta.dirname, "../..");
 const read = (path: string): string =>
@@ -7,104 +8,6 @@ const read = (path: string): string =>
 const failures: string[] = [];
 const must = (condition: boolean, message: string): void => {
   if (!condition) failures.push(message);
-};
-const executableYaml = (source: string): string =>
-  source
-    .split(/\r?\n/)
-    .filter((line) => !line.trimStart().startsWith("#"))
-    .join("\n");
-
-const attestationWorkflowFailures = (source: string): string[] => {
-  const localFailures: string[] = [];
-  const code = executableYaml(source);
-  const stepBlocks = code.split(/(?=^\s*- name:)/m);
-  const ledger = stepBlocks.find((block) =>
-    /^\s*- name:\s*Validate live structured release ledger\s*$/m.test(block),
-  );
-  if (!ledger) {
-    localFailures.push("missing live ledger validation step");
-  } else {
-    if (
-      !/^\s*VEROXA_LEDGER_CHECKPOINT_OUTPUT:\s*\$\{\{ runner\.temp \}\}\/veroxa-release-ledger-tail\.json\s*$/m.test(
-        ledger,
-      )
-    ) {
-      localFailures.push("live ledger tail output path is not pinned");
-    }
-    if (
-      !/^\s*run:\s*pnpm --filter @workspace\/scripts run check-release-ledger\s*$/m.test(
-        ledger,
-      )
-    ) {
-      localFailures.push("live ledger validation step is not executable");
-    }
-  }
-  const generate = stepBlocks.find((block) =>
-    /^\s*- name:\s*Generate exact-candidate deployment attestation\s*$/m.test(
-      block,
-    ),
-  );
-  if (!generate) {
-    localFailures.push("missing named attestation generation step");
-  } else {
-    if (
-      !/^\s*VEROXA_ATTESTATION_OUTPUT:\s*\$\{\{ runner\.temp \}\}\/veroxa-deployment-attestation\.json\s*$/m.test(
-        generate,
-      )
-    ) {
-      localFailures.push("generation step output path is not pinned");
-    }
-    if (
-      !/^\s*VEROXA_LEDGER_CHECKPOINT_INPUT:\s*\$\{\{ runner\.temp \}\}\/veroxa-release-ledger-tail\.json\s*$/m.test(
-        generate,
-      )
-    ) {
-      localFailures.push(
-        "generation step does not consume the validated ledger tail",
-      );
-    }
-    if (
-      !/^\s*run:\s*pnpm --filter @workspace\/scripts run generate-deployment-attestation\s*$/m.test(
-        generate,
-      )
-    ) {
-      localFailures.push(
-        "generation step does not execute the attestation generator",
-      );
-    }
-  }
-  const upload = stepBlocks.find((block) =>
-    /^\s*- name:\s*Upload exact-candidate deployment attestation\s*$/m.test(
-      block,
-    ),
-  );
-  if (!upload) {
-    localFailures.push("missing named attestation upload step");
-  } else {
-    if (!/^\s*uses:\s*actions\/upload-artifact@v4\s*$/m.test(upload)) {
-      localFailures.push(
-        "attestation upload must use actions/upload-artifact@v4",
-      );
-    }
-    if (
-      !/^\s*name:\s*veroxa-deployment-attestation-\$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}\s*$/m.test(
-        upload,
-      )
-    ) {
-      localFailures.push("artifact name must bind the candidate head");
-    }
-    if (
-      !/^\s*path:\s*\$\{\{ runner\.temp \}\}\/veroxa-deployment-attestation\.json\s*$/m.test(
-        upload,
-      )
-    ) {
-      localFailures.push("artifact upload path is not pinned");
-    }
-    if (!/^\s*if-no-files-found:\s*error\s*$/m.test(upload)) {
-      localFailures.push("artifact upload must fail when evidence is missing");
-    }
-  }
-  return localFailures;
 };
 
 const workflows = {
@@ -152,10 +55,6 @@ for (const [name, path] of Object.entries(workflows)) {
     `${path} must not path-filter required main checks.`,
   );
   must(
-    /permissions:\s*\n\s+contents:\s*read/m.test(source),
-    `${path} must use read-only repository permissions.`,
-  );
-  must(
     !/VEROXA_AI_AUDIT_ENABLED:\s*["']?true/i.test(source),
     `${path} must not enable paid AI calls.`,
   );
@@ -178,7 +77,7 @@ for (const [name, source] of [
     `${name} must run the current release-controller guard.`,
   );
   must(
-    executableYaml(source).includes("check-release-ledger"),
+    source.includes("check-release-ledger"),
     `${name} must validate the live structured GitHub issue ledger.`,
   );
   must(
@@ -192,36 +91,415 @@ for (const [name, source] of [
     `${name} must not run the retired fingerprint manifest gate.`,
   );
 }
-for (const problem of attestationWorkflowFailures(ci)) {
-  failures.push(`CI attestation workflow: ${problem}.`);
-}
 
-const uploadStep = ci.match(
-  /^\s*- name:\s*Upload exact-candidate deployment attestation\s*$[\s\S]*?(?=^\s*- name:|\Z)/m,
-)?.[0];
-must(
-  Boolean(uploadStep),
-  "Attestation upload fixture could not locate the real upload step.",
-);
-if (uploadStep) {
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const objectAt = (value: unknown): Record<string, unknown> =>
+  isObject(value) ? value : {};
+const arrayAt = (value: unknown): unknown[] =>
+  Array.isArray(value) ? value : [];
+const sortedValue = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(sortedValue);
+  if (!isObject(value)) return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, sortedValue(value[key])]),
+  );
+};
+const same = (left: unknown, right: unknown): boolean =>
+  JSON.stringify(sortedValue(left)) === JSON.stringify(sortedValue(right));
+const exactKeys = (
+  value: Record<string, unknown>,
+  expected: readonly string[],
+): boolean => same(Object.keys(value).sort(), [...expected].sort());
+
+const parsed = Object.fromEntries(
+  Object.entries(workflows).map(([name, path]) => [
+    name,
+    objectAt(parse(read(path)) as unknown),
+  ]),
+) as Record<keyof typeof workflows, Record<string, unknown>>;
+
+for (const name of Object.keys(workflows) as (keyof typeof workflows)[]) {
+  const workflow = parsed[name];
+  const expectedPermissions =
+    name === "CI"
+      ? { actions: "read", contents: "read", issues: "read" }
+      : name === "Veroxa Verify"
+        ? { contents: "read", issues: "read" }
+        : { contents: "read" };
   must(
-    attestationWorkflowFailures(ci.replace(uploadStep, "")).length > 0,
-    "Attestation policy accepted a workflow with the upload step removed.",
+    same(objectAt(workflow.permissions), expectedPermissions),
+    name + " permissions must equal the reviewed read-only allowlist.",
+  );
+  const triggers = objectAt(workflow.on);
+  must(
+    "workflow_dispatch" in triggers &&
+      "pull_request" in triggers &&
+      "push" in triggers,
+    name +
+      " must structurally define manual, pull-request, and main-push triggers.",
+  );
+  must(
+    same(arrayAt(objectAt(triggers.pull_request).branches), ["main"]) &&
+      !("paths" in objectAt(triggers.pull_request)) &&
+      !("paths-ignore" in objectAt(triggers.pull_request)),
+    name + " pull-request trigger must target every change into main.",
+  );
+  must(
+    same(arrayAt(objectAt(triggers.push).branches), ["main"]) &&
+      exactKeys(objectAt(triggers.push), ["branches"]),
+    name + " push trigger must target every main update.",
   );
 }
-const markerOnly = ci.replace(
-  "run: pnpm --filter @workspace/scripts run generate-deployment-attestation",
-  "run: |\n          # pnpm --filter @workspace/scripts run generate-deployment-attestation\n          echo no-attestation",
-);
-must(
-  attestationWorkflowFailures(markerOnly).length > 0,
-  "Attestation policy accepted a generator marker that appeared only in a comment.",
-);
-const unboundTail = ci.replace(/^\s*VEROXA_LEDGER_CHECKPOINT_INPUT:.*$/m, "");
-must(
-  attestationWorkflowFailures(unboundTail).length > 0,
-  "Attestation policy accepted a generator without the validated ledger tail.",
-);
+
+const ciStepNames = [
+  "Checkout",
+  "Setup Node.js",
+  "Enable pnpm with Corepack",
+  "Install dependencies",
+  "Verify repository boundary and release policy",
+  "Typecheck",
+  "Build",
+  "Current Veroxa guardrails",
+  "Resolve prior durable release checkpoint",
+  "Validate final live structured release ledger",
+  "Generate gate-bound release checkpoint",
+  "Upload durable release checkpoint",
+] as const;
+
+const structuralCiFailures = (workflow: Record<string, unknown>): string[] => {
+  const problems: string[] = [];
+  const requireValue = (condition: boolean, message: string): void => {
+    if (!condition) problems.push(message);
+  };
+  const triggers = objectAt(workflow.on);
+  requireValue(
+    exactKeys(workflow, ["name", "on", "permissions", "concurrency", "jobs"]),
+    "CI top-level controls drifted",
+  );
+  requireValue(workflow.name === "CI", "CI workflow name drifted");
+  requireValue(
+    exactKeys(triggers, [
+      "workflow_dispatch",
+      "pull_request",
+      "push",
+      "issue_comment",
+      "issues",
+    ]),
+    "CI trigger allowlist drifted",
+  );
+  const pullRequest = objectAt(triggers.pull_request);
+  requireValue(
+    same(arrayAt(pullRequest.types), [
+      "opened",
+      "synchronize",
+      "reopened",
+      "converted_to_draft",
+      "ready_for_review",
+    ]),
+    "pull_request draft and ready event types drifted",
+  );
+  requireValue(
+    same(arrayAt(pullRequest.branches), ["main"]) &&
+      exactKeys(pullRequest, ["types", "branches"]),
+    "pull_request branch or controls drifted",
+  );
+  requireValue(
+    same(objectAt(triggers.push), { branches: ["main"] }),
+    "main push trigger drifted",
+  );
+  requireValue(
+    exactKeys(objectAt(triggers.issue_comment), ["types"]),
+    "issue_comment controls drifted",
+  );
+  requireValue(
+    same(arrayAt(objectAt(triggers.issue_comment).types), [
+      "created",
+      "edited",
+      "deleted",
+    ]),
+    "issue_comment checkpoint event types drifted",
+  );
+  requireValue(
+    exactKeys(objectAt(triggers.issues), ["types"]),
+    "issue controls drifted",
+  );
+  requireValue(
+    same(arrayAt(objectAt(triggers.issues).types), [
+      "closed",
+      "reopened",
+      "locked",
+      "unlocked",
+    ]),
+    "issue state checkpoint event types drifted",
+  );
+  requireValue(
+    exactKeys(objectAt(triggers.workflow_dispatch), ["inputs"]) &&
+      exactKeys(objectAt(objectAt(triggers.workflow_dispatch).inputs), [
+        "release_scope",
+        "pull_request_number",
+        "expected_head",
+      ]),
+    "manual dispatch identity inputs drifted",
+  );
+  const dispatchInputs = objectAt(objectAt(triggers.workflow_dispatch).inputs);
+  requireValue(
+    same(dispatchInputs, {
+      release_scope: {
+        description: "Exact release identity scope",
+        required: true,
+        type: "choice",
+        options: ["pull_request", "main"],
+      },
+      pull_request_number: {
+        description: "Contracted pull request number",
+        required: true,
+        type: "string",
+      },
+      expected_head: {
+        description: "Exact live pull-request or main head SHA",
+        required: true,
+        type: "string",
+      },
+    }),
+    "manual dispatch input definitions drifted",
+  );
+  requireValue(
+    same(objectAt(workflow.permissions), {
+      actions: "read",
+      contents: "read",
+      issues: "read",
+    }),
+    "CI permissions are not the exact read-only allowlist",
+  );
+  requireValue(
+    same(objectAt(workflow.concurrency), {
+      group: "veroxa-release-controller-${{ github.repository }}",
+      "cancel-in-progress": false,
+    }),
+    "CI checkpoint concurrency is not globally serialized",
+  );
+  const jobs = objectAt(workflow.jobs);
+  requireValue(exactKeys(jobs, ["checks"]), "CI must contain only checks");
+  const job = objectAt(jobs.checks);
+  requireValue(
+    exactKeys(job, ["if", "name", "runs-on", "timeout-minutes", "steps"]),
+    "CI checks job contains an unreviewed control",
+  );
+  requireValue(
+    job.if ===
+      "github.event_name != 'issue_comment' && github.event_name != 'issues' || github.event.issue.user.login == github.repository_owner && contains(github.event.issue.body, '<!-- veroxa-release-ledger:v1 -->')",
+    "issue-event authority filter drifted",
+  );
+  const steps = arrayAt(job.steps).map(objectAt);
+  requireValue(
+    same(
+      steps.map((step) => step.name),
+      ciStepNames,
+    ),
+    "critical step order or last-step upload drifted",
+  );
+  for (const [index, step] of steps.entries()) {
+    requireValue(
+      typeof step.name === "string",
+      "step " + index + " is unnamed",
+    );
+    requireValue(!("if" in step), "step " + index + " is skippable");
+    requireValue(
+      !("continue-on-error" in step),
+      "step " + index + " suppresses errors",
+    );
+  }
+  const checkout = steps[0] ?? {};
+  requireValue(
+    same(checkout, {
+      name: "Checkout",
+      uses: "actions/checkout@v4",
+      with: {
+        "fetch-depth": 0,
+        ref: "${{ github.event_name == 'workflow_dispatch' && inputs.expected_head || '' }}",
+      },
+    }),
+    "checkout identity controls drifted",
+  );
+  requireValue(
+    same(steps[1], {
+      name: "Setup Node.js",
+      uses: "actions/setup-node@v4",
+      with: { "node-version": 22 },
+    }),
+    "Node setup controls drifted",
+  );
+  requireValue(
+    same(steps[2], {
+      name: "Enable pnpm with Corepack",
+      run: "corepack enable\ncorepack prepare pnpm@10.12.1 --activate\npnpm --version\n",
+    }),
+    "package-manager setup controls drifted",
+  );
+  requireValue(
+    same(steps[3], {
+      name: "Install dependencies",
+      run: "pnpm install --frozen-lockfile",
+    }),
+    "dependency installation controls drifted",
+  );
+  requireValue(
+    same(steps[4], {
+      name: "Verify repository boundary and release policy",
+      run:
+        "pnpm --filter @workspace/scripts run check-retired-source-removed\n" +
+        "pnpm --filter @workspace/scripts run check-current-release\n" +
+        "pnpm --filter @workspace/scripts run check-release-workflow-policy\n",
+    }),
+    "release-policy test controls drifted",
+  );
+  requireValue(
+    same(steps[5], { name: "Typecheck", run: "pnpm run typecheck" }),
+    "typecheck control drifted",
+  );
+  requireValue(
+    same(steps[6], { name: "Build", run: "pnpm run build" }),
+    "build control drifted",
+  );
+  requireValue(
+    same(steps[7], {
+      name: "Current Veroxa guardrails",
+      run: "pnpm run verify:veroxa",
+    }),
+    "Veroxa guardrail control drifted",
+  );
+  const resolvePrior = steps[8] ?? {};
+  requireValue(
+    exactKeys(resolvePrior, ["name", "id", "env", "run"]),
+    "prior resolver controls drifted",
+  );
+  requireValue(
+    resolvePrior.id === "prior-checkpoint",
+    "prior resolver id drifted",
+  );
+  requireValue(
+    resolvePrior.run ===
+      "pnpm --filter @workspace/scripts run resolve-prior-release-checkpoint",
+    "prior resolver command drifted",
+  );
+  requireValue(
+    same(objectAt(resolvePrior.env), {
+      GH_TOKEN: "${{ github.token }}",
+      VEROXA_PRIOR_LEDGER_CHECKPOINT_OUTPUT:
+        "${{ runner.temp }}/veroxa-prior-ledger-tail.json",
+    }),
+    "prior resolver environment drifted",
+  );
+  const ledger = steps[9] ?? {};
+  requireValue(
+    exactKeys(ledger, ["name", "env", "run"]),
+    "final ledger controls drifted",
+  );
+  requireValue(
+    ledger.run === "pnpm --filter @workspace/scripts run check-release-ledger",
+    "final ledger command drifted",
+  );
+  requireValue(
+    same(objectAt(ledger.env), {
+      GH_TOKEN: "${{ github.token }}",
+      VEROXA_ENFORCE_RELEASE_EXECUTION_CONTEXT: "true",
+      VEROXA_PRIOR_LEDGER_CHECKPOINT_INPUT:
+        "${{ steps.prior-checkpoint.outputs.checkpoint-found == 'true' && format('{0}/veroxa-prior-ledger-tail.json', runner.temp) || '' }}",
+      VEROXA_LEDGER_CHECKPOINT_OUTPUT:
+        "${{ runner.temp }}/veroxa-release-ledger-tail.json",
+      VEROXA_CHECKPOINT_ADMISSION_OUTPUT:
+        "${{ runner.temp }}/veroxa-checkpoint-admission.json",
+    }),
+    "final ledger environment drifted",
+  );
+  const generate = steps[10] ?? {};
+  requireValue(
+    exactKeys(generate, ["name", "env", "run"]),
+    "checkpoint generator controls drifted",
+  );
+  requireValue(
+    generate.run ===
+      "pnpm --filter @workspace/scripts run generate-deployment-attestation",
+    "checkpoint generator command drifted",
+  );
+  requireValue(
+    same(objectAt(generate.env), {
+      VEROXA_ATTESTATION_OUTPUT:
+        "${{ runner.temp }}/veroxa-release-checkpoint.json",
+      VEROXA_LEDGER_CHECKPOINT_INPUT:
+        "${{ runner.temp }}/veroxa-release-ledger-tail.json",
+      VEROXA_CHECKPOINT_ADMISSION_INPUT:
+        "${{ runner.temp }}/veroxa-checkpoint-admission.json",
+    }),
+    "checkpoint generator environment drifted",
+  );
+  const upload = steps[11] ?? {};
+  requireValue(
+    exactKeys(upload, ["name", "uses", "with"]),
+    "checkpoint upload controls drifted",
+  );
+  requireValue(
+    upload.uses === "actions/upload-artifact@v4",
+    "checkpoint upload action drifted",
+  );
+  requireValue(
+    same(objectAt(upload.with), {
+      name: "veroxa-release-checkpoint-v1-${{ steps.prior-checkpoint.outputs.release-id }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}",
+      path: "${{ runner.temp }}/veroxa-release-checkpoint.json",
+      "if-no-files-found": "error",
+      "retention-days": 90,
+    }),
+    "checkpoint artifact identity, path, or retention drifted",
+  );
+  return problems;
+};
+
+for (const problem of structuralCiFailures(parsed.CI)) {
+  failures.push("CI structural policy: " + problem + ".");
+}
+
+const fixtureSteps = (
+  workflow: Record<string, unknown>,
+): Record<string, unknown>[] =>
+  arrayAt(objectAt(objectAt(workflow.jobs).checks).steps).map(objectAt);
+const expectStructuralReject = (
+  name: string,
+  mutate: (workflow: Record<string, unknown>) => void,
+): void => {
+  const fixture = structuredClone(parsed.CI);
+  mutate(fixture);
+  must(
+    structuralCiFailures(fixture).length > 0,
+    "CI structural policy accepted " + name + ".",
+  );
+};
+expectStructuralReject("continue-on-error", (workflow) => {
+  fixtureSteps(workflow)[9]!["continue-on-error"] = true;
+});
+expectStructuralReject("if false", (workflow) => {
+  fixtureSteps(workflow)[10]!.if = false;
+});
+expectStructuralReject("pre-test upload", (workflow) => {
+  const steps = fixtureSteps(workflow);
+  const upload = steps.splice(11, 1)[0];
+  steps.splice(5, 0, upload!);
+  objectAt(objectAt(workflow.jobs).checks).steps = steps;
+});
+expectStructuralReject("intervening checkpoint writer", (workflow) => {
+  const steps = fixtureSteps(workflow);
+  steps.splice(10, 0, { name: "Rewrite tail", run: "echo forged" });
+  objectAt(objectAt(workflow.jobs).checks).steps = steps;
+});
+expectStructuralReject("extra write permission", (workflow) => {
+  objectAt(workflow.permissions).checks = "write";
+});
+expectStructuralReject("missing prior checkpoint input", (workflow) => {
+  delete objectAt(fixtureSteps(workflow)[9]!.env)
+    .VEROXA_PRIOR_LEDGER_CHECKPOINT_INPUT;
+});
 
 if (failures.length > 0) {
   console.error("Release workflow policy failed:");

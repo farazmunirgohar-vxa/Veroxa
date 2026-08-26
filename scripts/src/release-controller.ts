@@ -32,12 +32,23 @@ export interface ReleaseContract {
     eventMarker: "veroxa-release-transition:v1";
     genesisCommentId: number;
     genesisEventSha256: string;
+    durablePrefixAnchor: {
+      eventCount: number;
+      finalCommentId: number;
+      finalEventSha256: string;
+      checkpointContinuityStartedAt: string;
+    };
   };
   outcome: string;
   requiredGates: ReleaseStage[];
   acceptanceCriteria: string[];
   connectedSystems: {
-    github: { repository: string; branch: string };
+    github: {
+      repository: string;
+      branch: string;
+      pullRequestNumber: number;
+      sourceBranch: string;
+    };
     supabase: { projectId: string; plan: string };
     sites: { projectId: string; liveUrl: string };
   };
@@ -179,6 +190,7 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
       "eventMarker",
       "genesisCommentId",
       "genesisEventSha256",
+      "durablePrefixAnchor",
     ],
     "release.mutableStateAuthority",
     failures,
@@ -239,6 +251,72 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
       "release.mutableStateAuthority.genesisEventSha256 must be a lowercase SHA-256 digest.",
     );
   }
+  const prefixAnchor = objectAt(
+    authority.durablePrefixAnchor,
+    "release.mutableStateAuthority.durablePrefixAnchor",
+    failures,
+  );
+  expectExactKeys(
+    prefixAnchor,
+    [
+      "eventCount",
+      "finalCommentId",
+      "finalEventSha256",
+      "checkpointContinuityStartedAt",
+    ],
+    "release.mutableStateAuthority.durablePrefixAnchor",
+    failures,
+  );
+  if (
+    typeof prefixAnchor.eventCount !== "number" ||
+    !Number.isInteger(prefixAnchor.eventCount) ||
+    prefixAnchor.eventCount < 1
+  ) {
+    failures.push(
+      "release.mutableStateAuthority.durablePrefixAnchor.eventCount must be positive.",
+    );
+  }
+  if (
+    typeof prefixAnchor.finalCommentId !== "number" ||
+    !Number.isInteger(prefixAnchor.finalCommentId) ||
+    prefixAnchor.finalCommentId < 1
+  ) {
+    failures.push(
+      "release.mutableStateAuthority.durablePrefixAnchor.finalCommentId must be positive.",
+    );
+  }
+  if (
+    typeof prefixAnchor.finalEventSha256 !== "string" ||
+    !/^[a-f0-9]{64}$/.test(prefixAnchor.finalEventSha256)
+  ) {
+    failures.push(
+      "release.mutableStateAuthority.durablePrefixAnchor.finalEventSha256 must be a lowercase SHA-256 digest.",
+    );
+  }
+  const continuityStartedAt = stringAt(
+    prefixAnchor.checkpointContinuityStartedAt,
+    "release.mutableStateAuthority.durablePrefixAnchor.checkpointContinuityStartedAt",
+    failures,
+  );
+  if (
+    Number.isNaN(Date.parse(continuityStartedAt)) ||
+    (!Number.isNaN(Date.parse(createdAt)) &&
+      Date.parse(continuityStartedAt) < Date.parse(createdAt))
+  ) {
+    failures.push(
+      "release durable checkpoint continuity start must be an ISO-8601 timestamp at or after release creation.",
+    );
+  }
+  if (
+    typeof prefixAnchor.eventCount === "number" &&
+    prefixAnchor.eventCount === 1 &&
+    (prefixAnchor.finalCommentId !== authority.genesisCommentId ||
+      prefixAnchor.finalEventSha256 !== authority.genesisEventSha256)
+  ) {
+    failures.push(
+      "a one-event durable prefix anchor must equal the pinned genesis event.",
+    );
+  }
 
   if (!Array.isArray(root.requiredGates)) {
     failures.push("release.requiredGates must be an array.");
@@ -296,7 +374,7 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
   );
   expectExactKeys(
     github,
-    ["repository", "branch"],
+    ["repository", "branch", "pullRequestNumber", "sourceBranch"],
     "release.connectedSystems.github",
     failures,
   );
@@ -315,6 +393,26 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
   if (github.repository !== repository || github.branch !== "main") {
     failures.push(
       "release GitHub system must match the ledger repository and main branch.",
+    );
+  }
+  if (
+    typeof github.pullRequestNumber !== "number" ||
+    !Number.isInteger(github.pullRequestNumber) ||
+    github.pullRequestNumber < 1
+  ) {
+    failures.push(
+      "release.connectedSystems.github.pullRequestNumber must be positive.",
+    );
+  }
+  const sourceBranch = stringAt(
+    github.sourceBranch,
+    "release.connectedSystems.github.sourceBranch",
+    failures,
+    3,
+  );
+  if (!/^[A-Za-z0-9._/-]+$/.test(sourceBranch) || sourceBranch === "main") {
+    failures.push(
+      "release.connectedSystems.github.sourceBranch must be a non-main branch name.",
     );
   }
   stringAt(

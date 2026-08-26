@@ -2,23 +2,61 @@ name: CI
 
 on:
   workflow_dispatch:
+    inputs:
+      release_scope:
+        description: Exact release identity scope
+        required: true
+        type: choice
+        options:
+          - pull_request
+          - main
+      pull_request_number:
+        description: Contracted pull request number
+        required: true
+        type: string
+      expected_head:
+        description: Exact live pull-request or main head SHA
+        required: true
+        type: string
   pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - converted_to_draft
+      - ready_for_review
     branches:
       - main
   push:
     branches:
       - main
+  issue_comment:
+    types:
+      - created
+      - edited
+      - deleted
+  issues:
+    types:
+      - closed
+      - reopened
+      - locked
+      - unlocked
 
 permissions:
+  actions: read
   contents: read
   issues: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: veroxa-release-controller-${{ github.repository }}
+  cancel-in-progress: false
 
 jobs:
   checks:
+    if: >-
+      github.event_name != 'issue_comment' && github.event_name != 'issues' ||
+      github.event.issue.user.login == github.repository_owner &&
+      contains(github.event.issue.body, '<!-- veroxa-release-ledger:v1 -->')
     name: CI Checks
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -26,8 +64,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          # Exact-commit attestations include the complete checked-out tree.
           fetch-depth: 0
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.expected_head || '' }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -49,26 +87,6 @@ jobs:
           pnpm --filter @workspace/scripts run check-current-release
           pnpm --filter @workspace/scripts run check-release-workflow-policy
 
-      - name: Validate live structured release ledger
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VEROXA_LEDGER_CHECKPOINT_OUTPUT: ${{ runner.temp }}/veroxa-release-ledger-tail.json
-        run: pnpm --filter @workspace/scripts run check-release-ledger
-
-      - name: Generate exact-candidate deployment attestation
-        env:
-          VEROXA_ATTESTATION_OUTPUT: ${{ runner.temp }}/veroxa-deployment-attestation.json
-          VEROXA_LEDGER_CHECKPOINT_INPUT: ${{ runner.temp }}/veroxa-release-ledger-tail.json
-        run: pnpm --filter @workspace/scripts run generate-deployment-attestation
-
-      - name: Upload exact-candidate deployment attestation
-        uses: actions/upload-artifact@v4
-        with:
-          name: veroxa-deployment-attestation-${{ github.event.pull_request.head.sha || github.sha }}
-          path: ${{ runner.temp }}/veroxa-deployment-attestation.json
-          if-no-files-found: error
-          retention-days: 30
-
       - name: Typecheck
         run: pnpm run typecheck
 
@@ -77,3 +95,34 @@ jobs:
 
       - name: Current Veroxa guardrails
         run: pnpm run verify:veroxa
+
+      - name: Resolve prior durable release checkpoint
+        id: prior-checkpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VEROXA_PRIOR_LEDGER_CHECKPOINT_OUTPUT: ${{ runner.temp }}/veroxa-prior-ledger-tail.json
+        run: pnpm --filter @workspace/scripts run resolve-prior-release-checkpoint
+
+      - name: Validate final live structured release ledger
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VEROXA_ENFORCE_RELEASE_EXECUTION_CONTEXT: "true"
+          VEROXA_PRIOR_LEDGER_CHECKPOINT_INPUT: ${{ steps.prior-checkpoint.outputs.checkpoint-found == 'true' && format('{0}/veroxa-prior-ledger-tail.json', runner.temp) || '' }}
+          VEROXA_LEDGER_CHECKPOINT_OUTPUT: ${{ runner.temp }}/veroxa-release-ledger-tail.json
+          VEROXA_CHECKPOINT_ADMISSION_OUTPUT: ${{ runner.temp }}/veroxa-checkpoint-admission.json
+        run: pnpm --filter @workspace/scripts run check-release-ledger
+
+      - name: Generate gate-bound release checkpoint
+        env:
+          VEROXA_ATTESTATION_OUTPUT: ${{ runner.temp }}/veroxa-release-checkpoint.json
+          VEROXA_LEDGER_CHECKPOINT_INPUT: ${{ runner.temp }}/veroxa-release-ledger-tail.json
+          VEROXA_CHECKPOINT_ADMISSION_INPUT: ${{ runner.temp }}/veroxa-checkpoint-admission.json
+        run: pnpm --filter @workspace/scripts run generate-deployment-attestation
+
+      - name: Upload durable release checkpoint
+        uses: actions/upload-artifact@v4
+        with:
+          name: veroxa-release-checkpoint-v1-${{ steps.prior-checkpoint.outputs.release-id }}-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/veroxa-release-checkpoint.json
+          if-no-files-found: error
+          retention-days: 90
