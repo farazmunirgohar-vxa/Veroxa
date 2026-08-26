@@ -13,23 +13,23 @@
     "genesisCommentId": 5419765883,
     "genesisEventSha256": "e315a47e06d322663112825898f6579901aa0643c0edf0a3a7257d53fdce736a",
     "durablePrefixAnchor": {
-      "eventCount": 11,
-      "finalCommentId": 5420433527,
-      "finalEventSha256": "8e7266a92ebac16d00d011b1d963bad317ad8fb8db0c8ec5dee23352c71ff141",
+      "eventCount": 12,
+      "finalCommentId": 5420576281,
+      "finalEventSha256": "4c4b246b6752bfbfc6a625f83b3b034ec3368e79914f5d6e5f29ef567fc0ad66",
       "checkpointContinuityStartedAt": "2026-08-26T03:18:14Z"
     },
     "durableCheckpointHighWater": {
-      "runId": 32927726199,
+      "runId": 32930071911,
       "runAttempt": 1,
-      "checkRunId": 98053854675,
-      "artifactId": 9592119196,
-      "artifactName": "veroxa-release-checkpoint-v1-release-controller-v1-20260826-b0b32cf1e3ae469eef734f3f585c6237787ebfcc-32927726199-1",
-      "artifactDigest": "sha256:92fcfcc7eb25c8bf02fed81e76128dbbfabcca0b181204654fe0995d61d0bb3e",
-      "headSha": "b0b32cf1e3ae469eef734f3f585c6237787ebfcc",
-      "contractSha256": "7a5fbda2aa049034d0feff356ff4bdbdf572bbc0ccd540f1d10b46fbc6f820e8",
-      "eventCount": 10,
-      "finalCommentId": 5420294184,
-      "finalEventSha256": "a511b499f92effd1606ca9e12157ccc7db532c0c80a2d7e7a8f4addb51221084"
+      "checkRunId": 98060481255,
+      "artifactId": 9592901228,
+      "artifactName": "veroxa-release-checkpoint-v1-release-controller-v1-20260826-8eae551a29df55f1e2caac1cee15c6d04115e8b1-32930071911-1",
+      "artifactDigest": "sha256:d6725ec8e07342df23505bd21e0cb5948ef166ff929a978c4ec07a61fa97705e",
+      "headSha": "8eae551a29df55f1e2caac1cee15c6d04115e8b1",
+      "contractSha256": "b91dd3c29f7d68145cbf1c65ba60b536c59bb5d16cfa39923a199883dec76642",
+      "eventCount": 12,
+      "finalCommentId": 5420576281,
+      "finalEventSha256": "4c4b246b6752bfbfc6a625f83b3b034ec3368e79914f5d6e5f29ef567fc0ad66"
     }
   },
   "outcome": "Make each Veroxa production task advance through one durable, evidence-backed release ledger without refresh-driven reconstruction.",
@@ -47,7 +47,7 @@
     "One immutable release contract points to one mutable GitHub issue ledger.",
     "Gate transitions are ordered, BLOCKED is sticky until typed recovery, and each completed gate has evidence.",
     "Every successful canonical CI checkpoint extends the pinned durable ledger prefix and is revalidated before replacement.",
-    "A main-sourced owner-only serialized controller revalidates the exact live head, base, issue, ledger, checkpoint, checks, and review threads before merge.",
+    "A main-sourced owner-triggered serialized controller uploads immutable intent, revalidates exact live identity and attestations, advances main by expected-base ref compare-and-swap, and reconciles partial success idempotently.",
     "CI, Sites Verify, Supabase Verify, and Veroxa Verify pass on the unchanged candidate head.",
     "An independent exact-head reviewer reports no remaining critical, high, or actionable issue.",
     "GitHub main, production Supabase, and the live Sites source are reconciled before closeout.",
@@ -78,6 +78,20 @@
     "copilotQuotaAvailable": false,
     "exactHeadRequired": true,
     "materialFixRequiresFreshReview": true
+  },
+  "controllerAuthority": {
+    "workflowPath": ".github/workflows/release-controller.yml",
+    "workflowName": "Release Controller",
+    "dispatcherLogin": "farazmunirgohar-vxa",
+    "dispatcherId": 287048686,
+    "commentAuthorLogin": "github-actions[bot]",
+    "commentAuthorId": 41898282,
+    "commentAuthorType": "Bot",
+    "requestMarker": "veroxa-controller-request:v1",
+    "provenanceEvidenceKind": "controller_operation",
+    "provenanceArtifactPrefix": "veroxa-controller-operation-v1",
+    "bootstrapOwnerEventsAllowedThroughMerge": true,
+    "controllerRequiredAfterMerge": true
   },
   "authorityContract": {
     "momoOwnerAccount": "faraz.munir.gohar@icloud.com",

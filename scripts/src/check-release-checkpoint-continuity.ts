@@ -2,6 +2,8 @@ import {
   assertPinnedCheckRun,
   assertPinnedWorkflowRun,
   loadEarlierSuccessfulAttempts,
+  loadSuccessfulAttemptsForRun,
+  normalizeCompletedWorkflowRunIdentity,
   normalizeSuccessfulWorkflowRun,
   orderUniqueCheckpointRuns,
   validateCheckpointArtifactMetadata,
@@ -72,6 +74,42 @@ if (
   earlier[0]?.runAttempt !== 1
 ) {
   throw new Error("attempt-2 continuity did not require successful attempt 1.");
+}
+
+const crossRunRequests: string[] = [];
+const crossRun = await loadSuccessfulAttemptsForRun(
+  110,
+  2,
+  (attempt) => `run-110/attempt/${attempt}`,
+  async (url) => {
+    crossRunRequests.push(url);
+    return url.endsWith("/2")
+      ? rawRun(110, 2, "failure")
+      : rawRun(110, 1, "success");
+  },
+);
+if (
+  crossRunRequests.join(",") !== "run-110/attempt/2,run-110/attempt/1" ||
+  crossRun.length !== 1 ||
+  crossRun[0]?.id !== 110 ||
+  crossRun[0]?.runAttempt !== 1
+) {
+  throw new Error(
+    "a successful earlier attempt was lost after a later failed rerun.",
+  );
+}
+const completedIdentity = normalizeCompletedWorkflowRunIdentity(
+  rawRun(110, 2, "failure"),
+);
+if (completedIdentity.id !== 110 || completedIdentity.latestAttempt !== 2) {
+  throw new Error("completed-run attempt high-water was not preserved.");
+}
+const associationFreeRun = rawRun(111, 1);
+delete associationFreeRun.pull_requests;
+if (normalizeSuccessfulWorkflowRun(associationFreeRun).id !== 111) {
+  throw new Error(
+    "immutable run identity incorrectly depended on mutable PR association metadata.",
+  );
 }
 
 const ordered = orderUniqueCheckpointRuns([
@@ -158,5 +196,5 @@ await expectReject("attempt identity drift", () =>
 );
 
 console.log(
-  "PASS: rerun attempts extend the exact prior attempt; recorded run/check/artifact deletion, expiry, identity drift, and digest mismatch fail closed; suffix replacement ordering is deterministic.",
+  "PASS: every completed run is expanded across attempts without mutable PR association, including success followed by failed rerun; recorded run/check/artifact deletion, expiry, identity drift, and digest mismatch fail closed; suffix replacement ordering is deterministic.",
 );

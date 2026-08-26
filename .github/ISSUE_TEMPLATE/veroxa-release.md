@@ -47,9 +47,15 @@ comments. Never copy those mutable fields into this body or `CURRENT_STATE`.
    recorded run/check/artifact fails closed.
 7. After the trusted controller reaches `main`, add every event and perform
    every merge through `.github/workflows/release-controller.yml`. Direct
-   issue-event writes and merges are prohibited. The controller revalidates the
-   exact live head/base, mergeability, issue lock/body, tail, checkpoint,
-   hosted checks, and review threads immediately before exact-SHA merge.
+   issue-event writes and merges are prohibited. Each owner-triggered request
+   uploads a commit-bound immutable intent before mutation; the pinned
+   `github-actions[bot]` event binds that operation and run. The controller
+   revalidates exact head/base, issue lock/body, tail, artifact digests,
+   integration parents/trees, immutable hosted attestations, and authoritative
+   review threads immediately before expected-base ref compare-and-swap. It
+   explicitly reruns or dispatches verification because its bot events do not
+   recursively trigger workflows, and it reconciles partial success
+   idempotently on retry.
 8. Advance only:
    `planned -> built -> reviewed -> merged -> database_applied -> site_deployed -> live_verified -> closed`.
    A material defect after review is recorded as `reviewed`/`BLOCKED`, then a

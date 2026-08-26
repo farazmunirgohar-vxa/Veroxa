@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build-trusted-controller-bundles": "node ./trusted/build-controller-bundles.mjs --write",
+    "check-trusted-controller-bundles": "node ./trusted/build-controller-bundles.mjs --check",
     "check-api-security": "node --import tsx ./src/check-api-security.ts",
     "check-approved-momo-client-identity-provisioning": "node --import tsx ./src/check-approved-momo-client-identity-provisioning.ts",
     "check-approved-team-identity-provisioning": "node --import tsx ./src/check-approved-team-identity-provisioning.ts",
@@ -24,6 +26,7 @@
     "check-post-pr120-source-truth-operating-lock": "node --import tsx ./src/check-post-pr120-source-truth-operating-lock.ts",
     "check-release-workflow-policy": "node --import tsx ./src/check-release-workflow-policy.ts",
     "check-trusted-release-controller": "node --import tsx ./src/check-trusted-release-controller.ts",
+    "check-web-target-lock": "node --import tsx ./src/check-web-target-lock.ts",
     "check-restaurant-audit-center-v1": "node --import tsx ./src/check-restaurant-audit-center-v1.ts",
     "check-retired-source-removed": "node --import tsx ./src/check-retired-source-removed.ts",
     "check-rr-release-checkpoint": "node --import tsx ./src/check-rr-release-checkpoint-dispatch.ts",
@@ -45,6 +48,7 @@
   },
   "devDependencies": {
     "@types/node": "catalog:",
+    "esbuild": "0.27.3",
     "tsx": "catalog:",
     "yaml": "2.8.4"
   }

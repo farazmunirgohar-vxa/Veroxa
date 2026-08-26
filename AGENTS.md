@@ -72,13 +72,28 @@ Rules:
   and strict envelope self-validation. Ready PRs require exact
   `reviewed/WORKING`; manual CI dispatch is main-only.
 - Once `.github/workflows/release-controller.yml` exists on `main`, every
-  authoritative ledger append and every merge must use that owner-only,
+  authoritative ledger append and every merge must use that owner-triggered,
   main-sourced, globally serialized controller. Direct issue-event writes and
-  direct UI/API merges are prohibited. Its merge request re-fetches the exact
-  PR head and live base, mergeability, locked/open issue, pinned issue body,
-  immutable ledger tail, current unexpired checkpoint artifact/digest, all four
-  exact-head checks, and review threads immediately before an exact-SHA merge.
-  The controller records the resulting merge commit as the next ledger event.
+  direct UI/API merges are prohibited. The controller runs only committed
+  bundles and commit-pinned actions. Before any mutation it uploads an
+  immutable operation-intent artifact; its ledger event is authored by the
+  pinned `github-actions[bot]` ID and binds the exact controller run and
+  operation digest. Owner comments remain a one-release bootstrap exception
+  only through `merged`; all later events require that bot provenance.
+- A controller request is either an owner `workflow_dispatch` input or an exact
+  owner comment containing only the `veroxa-controller-request:v1` envelope.
+  Because `GITHUB_TOKEN` events do not recursively start ordinary workflows,
+  the controller explicitly reruns all four candidate checks or dispatches
+  exact-main verification after a successful mutation. Do not rely on an
+  issue-comment or ref-write side effect to start verification.
+- Immediately before merge, the controller independently verifies the PR head,
+  expected live base, locked/open issue and immutable body, ledger tail,
+  unexpired artifact digests, immutable hosted attestations, integration
+  parents/trees, and authoritative review threads. It then advances `main` to
+  the reviewed two-parent integration commit with an expected-base Git ref
+  compare-and-swap. A rerun must reconcile a posted comment, completed ref
+  update, merge event, or terminal issue close idempotently; it must never
+  duplicate or skip the durable ledger event.
 - The one release that installs the trusted controller is a trust-on-first-use
   bootstrap: the independently approved controller tree must be merged with the
   same exact final read set and expected-head API guard. No later release may
@@ -135,8 +150,9 @@ stable head.
 Merge only through the trusted release-controller workflow, when all four
 hosted workflows pass, the exact reviewed head/base are unchanged and
 mergeable, the successful reviewed checkpoint equals the live ledger tail, no
-actionable thread remains, and no known actionable defect remains. Merge and
-production deployment are separate gates.
+authoritative actionable thread remains, every hosted run has an immutable
+candidate/base/integration attestation, and no known actionable defect remains.
+Merge and production deployment are separate gates.
 
 ## Deployment order
 

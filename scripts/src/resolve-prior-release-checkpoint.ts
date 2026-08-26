@@ -10,7 +10,8 @@ import {
   assertPinnedCheckRun,
   assertPinnedWorkflowRun,
   loadEarlierSuccessfulAttempts,
-  normalizeSuccessfulWorkflowRun,
+  loadSuccessfulAttemptsForRun,
+  normalizeCompletedWorkflowRunIdentity,
   orderUniqueCheckpointRuns,
   validateCheckpointArtifactMetadata,
   type CanonicalWorkflowRun,
@@ -130,19 +131,28 @@ successfulRuns.push(
 );
 for (let page = 1; ; page += 1) {
   const value = await fetchJson(
-    `${apiRoot}/repos/${repository}/actions/workflows/ci.yml/runs?status=success&per_page=100&page=${page}`,
+    `${apiRoot}/repos/${repository}/actions/workflows/ci.yml/runs?status=completed&per_page=100&page=${page}`,
   );
   if (!isObject(value) || !Array.isArray(value.workflow_runs)) {
     throw new Error("GitHub workflow-run collection is malformed.");
   }
-  const pageRuns = value.workflow_runs.map(normalizeSuccessfulWorkflowRun);
-  successfulRuns.push(
-    ...pageRuns.filter(
-      (run) =>
-        !(run.id === currentRunId && run.runAttempt === currentRunAttempt) &&
-        Date.parse(run.createdAt) >= cutoff,
-    ),
+  const pageRuns = value.workflow_runs.map(
+    normalizeCompletedWorkflowRunIdentity,
   );
+  for (const run of pageRuns) {
+    if (run.id === currentRunId || Date.parse(run.createdAt) < cutoff) {
+      continue;
+    }
+    successfulRuns.push(
+      ...(await loadSuccessfulAttemptsForRun(
+        run.id,
+        run.latestAttempt,
+        (attempt) =>
+          `${apiRoot}/repos/${repository}/actions/runs/${run.id}/attempts/${attempt}`,
+        fetchJson,
+      )),
+    );
+  }
   if (
     pageRuns.length < 100 ||
     pageRuns.every((run) => Date.parse(run.createdAt) < cutoff)
@@ -274,10 +284,6 @@ if (
   checkpoint.admission.workflowHead !== priorRun.headSha ||
   checkpoint.admission.pullRequestNumber !==
     contract.connectedSystems.github.pullRequestNumber ||
-  (priorRun.event === "pull_request" &&
-    !priorRun.pullRequestNumbers.includes(
-      contract.connectedSystems.github.pullRequestNumber,
-    )) ||
   stableJson(checkpoint.review) !== stableJson(contract.review) ||
   stableJson(checkpoint.authorityContract) !==
     stableJson(contract.authorityContract) ||

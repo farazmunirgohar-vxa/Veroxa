@@ -1,10 +1,21 @@
-import { readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { parseReleaseContract, releaseStages } from "./release-controller";
 import type { ReleaseCheckpointAdmission } from "./release-checkpoint";
 import {
+  controllerOperationArtifactPrefix,
+  controllerOperationIntentFilename,
+  parseControllerOperationIntent,
+} from "./controller-operation-provenance";
+import {
+  controllerOperationEvidence,
   createReleaseLedgerTailCommitment,
+  parseReleaseEventComment,
   parseReleaseLedgerTailCommitment,
+  stableJson,
   validateReleaseLedger,
   type GithubIssueCommentSnapshot,
   type GithubIssueSnapshot,
@@ -63,6 +74,19 @@ const fetchJson = async (
   return { data: await response.json(), headers: response.headers };
 };
 
+const fetchBytes = async (url: string): Promise<Buffer> => {
+  const response = await fetch(url, {
+    headers: githubHeaders(),
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!response.ok) {
+    throw new Error(
+      `GitHub controller provenance readback failed with HTTP ${response.status}.`,
+    );
+  }
+  return Buffer.from(await response.arrayBuffer());
+};
+
 const normalizeIssue = (value: unknown): GithubIssueSnapshot => {
   if (!isObject(value))
     throw new Error("GitHub issue response must be an object.");
@@ -94,6 +118,8 @@ const normalizeComment = (value: unknown): GithubIssueCommentSnapshot => {
     createdAt: requiredString(value.created_at, "comment.created_at"),
     updatedAt: requiredString(value.updated_at, "comment.updated_at"),
     authorLogin: requiredString(user.login, "comment.user.login"),
+    authorId: requiredNumber(user.id, "comment.user.id"),
+    authorType: requiredString(user.type, "comment.user.type"),
   };
 };
 
@@ -310,6 +336,188 @@ for (let page = 1; ; page += 1) {
     throw new Error("GitHub comments response must be an array.");
   comments.push(...response.data.map(normalizeComment));
   if (response.data.length < 100) break;
+}
+
+const sha256 = (value: Buffer | string): string =>
+  createHash("sha256").update(value).digest("hex");
+
+const validateControllerOperationIntent = async (
+  comment: GithubIssueCommentSnapshot,
+): Promise<void> => {
+  const event = parseReleaseEventComment(comment.body);
+  const operation = controllerOperationEvidence(contract, event);
+  const match = operation.url.match(
+    /^https:\/\/github\.com\/farazmunirgohar-vxa\/Veroxa\/actions\/runs\/([1-9][0-9]*)\/attempts\/([1-9][0-9]*)$/u,
+  );
+  if (!match) {
+    throw new Error(
+      `controller event ${event.sequence} has a malformed workflow-run URL.`,
+    );
+  }
+  const runId = Number(match[1]);
+  const runAttempt = Number(match[2]);
+  const runResponse = await fetchJson(
+    `${apiRoot}/repos/${repository}/actions/runs/${runId}/attempts/${runAttempt}`,
+  );
+  if (!isObject(runResponse.data)) {
+    throw new Error(`controller run ${runId} is malformed.`);
+  }
+  const actor = isObject(runResponse.data.actor) ? runResponse.data.actor : {};
+  const triggeringActor = isObject(runResponse.data.triggering_actor)
+    ? runResponse.data.triggering_actor
+    : {};
+  if (
+    runResponse.data.id !== runId ||
+    runResponse.data.run_attempt !== runAttempt ||
+    runResponse.data.path !== contract.controllerAuthority.workflowPath ||
+    (runResponse.data.event !== "workflow_dispatch" &&
+      runResponse.data.event !== "issue_comment") ||
+    actor.login !== contract.controllerAuthority.dispatcherLogin ||
+    actor.id !== contract.controllerAuthority.dispatcherId ||
+    triggeringActor.login !== contract.controllerAuthority.dispatcherLogin
+  ) {
+    throw new Error(
+      `controller event ${event.sequence} is not backed by one owner-triggered controller run.`,
+    );
+  }
+  const jobsResponse = await fetchJson(
+    `${apiRoot}/repos/${repository}/actions/runs/${runId}/attempts/${runAttempt}/jobs?per_page=100`,
+  );
+  if (!isObject(jobsResponse.data) || !Array.isArray(jobsResponse.data.jobs)) {
+    throw new Error(`controller run ${runId} jobs are malformed.`);
+  }
+  const jobs = jobsResponse.data.jobs.filter(isObject);
+  if (jobs.length !== 1 || !Array.isArray(jobs[0]?.steps)) {
+    throw new Error(`controller run ${runId} must contain one canonical job.`);
+  }
+  const stepNames = jobs[0].steps.filter(isObject).map((step) => step.name);
+  const uploadIndex = stepNames.indexOf("Upload immutable operation intent");
+  const executeIndex = stepNames.indexOf("Execute serialized operation");
+  const uploadStep = jobs[0].steps
+    .filter(isObject)
+    .find((step) => step.name === "Upload immutable operation intent");
+  const executeStep = jobs[0].steps
+    .filter(isObject)
+    .find((step) => step.name === "Execute serialized operation");
+  if (
+    uploadIndex < 0 ||
+    executeIndex < 0 ||
+    uploadIndex >= executeIndex ||
+    uploadStep?.status !== "completed" ||
+    uploadStep.conclusion !== "success" ||
+    (executeStep?.status !== "in_progress" &&
+      executeStep?.status !== "completed") ||
+    executeStep.conclusion === "skipped"
+  ) {
+    throw new Error(
+      `controller run ${runId} did not durably upload intent before reaching its mutation step.`,
+    );
+  }
+  const artifactName =
+    `${controllerOperationArtifactPrefix}-${operation.digest}-` +
+    `${runId}-${runAttempt}`;
+  const artifactsResponse = await fetchJson(
+    `${apiRoot}/repos/${repository}/actions/runs/${runId}/artifacts?per_page=100&name=${encodeURIComponent(artifactName)}`,
+  );
+  if (
+    !isObject(artifactsResponse.data) ||
+    !Array.isArray(artifactsResponse.data.artifacts) ||
+    artifactsResponse.data.artifacts.length !== 1 ||
+    !isObject(artifactsResponse.data.artifacts[0])
+  ) {
+    throw new Error(
+      `controller event ${event.sequence} lacks one immutable operation intent.`,
+    );
+  }
+  const artifact = artifactsResponse.data.artifacts[0];
+  if (
+    artifact.name !== artifactName ||
+    artifact.expired !== false ||
+    typeof artifact.digest !== "string" ||
+    !/^sha256:[a-f0-9]{64}$/.test(artifact.digest) ||
+    typeof artifact.archive_download_url !== "string" ||
+    typeof artifact.size_in_bytes !== "number" ||
+    artifact.size_in_bytes < 1 ||
+    artifact.size_in_bytes > 1_000_000
+  ) {
+    throw new Error(
+      `controller event ${event.sequence} intent metadata drifted.`,
+    );
+  }
+  const archive = await fetchBytes(artifact.archive_download_url);
+  if (`sha256:${sha256(archive)}` !== artifact.digest) {
+    throw new Error(
+      `controller event ${event.sequence} intent archive digest drifted.`,
+    );
+  }
+  const temporaryDirectory = mkdtempSync(
+    join(tmpdir(), "veroxa-controller-intent-"),
+  );
+  const archivePath = join(temporaryDirectory, "intent.zip");
+  writeFileSync(archivePath, archive, { mode: 0o600 });
+  try {
+    const entries = execFileSync("unzip", ["-Z1", archivePath], {
+      encoding: "utf8",
+      maxBuffer: 1_000_000,
+    })
+      .trim()
+      .split(/\r?\n/u)
+      .filter(Boolean);
+    if (
+      entries.length !== 1 ||
+      entries[0] !== controllerOperationIntentFilename
+    ) {
+      throw new Error(
+        `controller event ${event.sequence} intent archive is not canonical.`,
+      );
+    }
+    const intent = parseControllerOperationIntent(
+      JSON.parse(
+        execFileSync(
+          "unzip",
+          ["-p", archivePath, controllerOperationIntentFilename],
+          { encoding: "utf8", maxBuffer: 1_000_000 },
+        ),
+      ),
+    );
+    const eventIndex = comments.findIndex((value) => value.id === comment.id);
+    const prefixState = validateReleaseLedger(
+      contract,
+      { ...issue, state: "open" },
+      comments.slice(0, eventIndex),
+    );
+    const prefixTail = createReleaseLedgerTailCommitment(contract, prefixState);
+    if (
+      intent.operationId !== operation.digest ||
+      intent.releaseId !== contract.releaseId ||
+      intent.runId !== runId ||
+      intent.runAttempt !== runAttempt ||
+      intent.workflowSha !== runResponse.data.head_sha ||
+      intent.expectedCandidateHead !== event.candidateHead ||
+      intent.expectedLedgerTailSha256 !== sha256(stableJson(prefixTail)) ||
+      intent.operation !==
+        (event.from === "reviewed" && event.to === "merged"
+          ? "merge"
+          : "append_event")
+    ) {
+      throw new Error(
+        `controller event ${event.sequence} does not match its immutable operation intent.`,
+      );
+    }
+  } finally {
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+};
+
+for (const comment of comments) {
+  if (
+    comment.authorLogin === contract.controllerAuthority.commentAuthorLogin &&
+    comment.authorId === contract.controllerAuthority.commentAuthorId &&
+    comment.authorType === contract.controllerAuthority.commentAuthorType &&
+    comment.body.includes(contract.mutableStateAuthority.eventMarker)
+  ) {
+    await validateControllerOperationIntent(comment);
+  }
 }
 
 const expectedTailInput = process.env.VEROXA_EXPECTED_LEDGER_TAIL_INPUT;

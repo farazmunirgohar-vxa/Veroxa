@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import {
   parseReleaseCheckpointEnvelope,
   type ReleaseCheckpointEnvelope,
 } from "./release-checkpoint-artifact";
 import {
   parseReleaseContract,
+  releaseStages,
   type ReleaseContract,
 } from "./release-controller";
 import {
@@ -21,6 +23,9 @@ import {
 
 const commitPattern = /^[a-f0-9]{40}$/;
 const sha256Pattern = /^[a-f0-9]{64}$/;
+const controllerRunUrlPattern =
+  /^https:\/\/github\.com\/farazmunirgohar-vxa\/Veroxa\/actions\/runs\/[1-9][0-9]*\/attempts\/[1-9][0-9]*$/u;
+
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -79,6 +84,7 @@ interface TrustedControllerRequestBase {
   expectedCandidateHead: string;
   expectedBaseHead: string;
   expectedLedgerTail: ReleaseLedgerTailCommitment;
+  operationId: string;
 }
 
 export interface TrustedAppendRequest extends TrustedControllerRequestBase {
@@ -96,6 +102,35 @@ export interface TrustedMergeRequest extends TrustedControllerRequestBase {
 export type TrustedControllerRequest =
   | TrustedAppendRequest
   | TrustedMergeRequest;
+
+export function trustedControllerOperationId(
+  request: Omit<TrustedControllerRequest, "operationId"> & {
+    operationId?: string;
+  },
+): string {
+  const event = request.event
+    ? {
+        ...request.event,
+        occurredAt: "controller-stamped",
+        evidence: request.event.evidence.filter(
+          (item) => item.kind !== "controller_operation",
+        ),
+      }
+    : null;
+  const canonical = {
+    schemaVersion: request.schemaVersion,
+    recordKind: request.recordKind,
+    operation: request.operation,
+    releaseId: request.releaseId,
+    pullRequestNumber: request.pullRequestNumber,
+    expectedCandidateHead: request.expectedCandidateHead,
+    expectedBaseHead: request.expectedBaseHead,
+    expectedLedgerTail: request.expectedLedgerTail,
+    checkpoint: request.checkpoint,
+    event,
+  };
+  return createHash("sha256").update(stableJson(canonical)).digest("hex");
+}
 
 const parseCheckpointIdentity = (value: unknown): TrustedCheckpointIdentity => {
   if (!isObject(value)) throw new Error("controller checkpoint is required.");
@@ -165,6 +200,7 @@ export function parseTrustedControllerRequest(
       "expectedCandidateHead",
       "expectedBaseHead",
       "expectedLedgerTail",
+      "operationId",
       "checkpoint",
       "event",
     ],
@@ -176,6 +212,12 @@ export function parseTrustedControllerRequest(
     (value.operation !== "append_event" && value.operation !== "merge")
   ) {
     throw new Error("controller request identity is invalid.");
+  }
+  const operationId = stringAt(value.operationId, "controller.operationId");
+  if (!sha256Pattern.test(operationId)) {
+    throw new Error(
+      "controller.operationId must be a lowercase SHA-256 digest.",
+    );
   }
   const base = {
     schemaVersion: 1 as const,
@@ -196,6 +238,7 @@ export function parseTrustedControllerRequest(
     expectedLedgerTail: parseReleaseLedgerTailCommitment(
       value.expectedLedgerTail,
     ),
+    operationId,
   };
   if (value.operation === "append_event") {
     if (value.checkpoint !== null || !isObject(value.event)) {
@@ -208,7 +251,24 @@ export function parseTrustedControllerRequest(
         value.event as unknown as ReleaseTransitionEvent,
       ),
     );
-    return { ...base, operation: "append_event", checkpoint: null, event };
+    const provenance = event.evidence.filter(
+      (item) => item.kind === "controller_operation",
+    );
+    if (provenance.length !== 1 || provenance[0]?.digest !== operationId) {
+      throw new Error(
+        "trusted append event must bind its exact controller operation digest.",
+      );
+    }
+    const parsed: TrustedAppendRequest = {
+      ...base,
+      operation: "append_event",
+      checkpoint: null,
+      event,
+    };
+    if (trustedControllerOperationId(parsed) !== operationId) {
+      throw new Error("trusted append operationId is not canonical.");
+    }
+    return parsed;
   }
   if (value.event !== null) {
     throw new Error("merge requests must not provide a ledger event.");
@@ -222,19 +282,29 @@ export function parseTrustedControllerRequest(
       "trusted merge checkpoint artifact name does not match its exact release, candidate, run, and attempt.",
     );
   }
-  return {
+  const parsed: TrustedMergeRequest = {
     ...base,
     operation: "merge",
     checkpoint,
     event: null,
   };
+  if (trustedControllerOperationId(parsed) !== operationId) {
+    throw new Error("trusted merge operationId is not canonical.");
+  }
+  return parsed;
 }
 
 export interface TrustedPullRequestSnapshot {
   number: number;
   state: "open" | "closed";
   draft: boolean;
-  mergeable: boolean;
+  mergeable: boolean | null;
+  merged: boolean;
+  mergedAt: string | null;
+  mergeCommitSha: string | null;
+  mergeCommitParents: readonly string[] | null;
+  mergeCommitTree: string | null;
+  mergeCommitOnBase: boolean;
   headSha: string;
   headRef: string;
   headRepository: string;
@@ -255,7 +325,19 @@ export interface TrustedCheckRunSnapshot {
   runId: number;
   runAttempt: number;
   pullRequestNumber: number;
-  pullRequestBaseSha: string;
+  baseCommit: string;
+  integrationCommit: string;
+  integrationTree: string;
+  attestationArtifactId: number;
+}
+
+export interface TrustedReviewThreadSnapshot {
+  isResolved: boolean;
+  isOutdated: boolean;
+  authors: readonly {
+    login: string;
+    association: string;
+  }[];
 }
 
 export interface TrustedControllerSnapshot {
@@ -265,7 +347,7 @@ export interface TrustedControllerSnapshot {
   pullRequest: TrustedPullRequestSnapshot;
 }
 
-const validateCommonSnapshot = (
+const validateSnapshotIdentity = (
   request: TrustedControllerRequest,
   snapshot: TrustedControllerSnapshot,
 ) => {
@@ -275,59 +357,188 @@ const validateCommonSnapshot = (
     contract.connectedSystems.github.pullRequestNumber !==
       request.pullRequestNumber ||
     pullRequest.number !== request.pullRequestNumber ||
-    pullRequest.state !== "open" ||
     pullRequest.headSha !== request.expectedCandidateHead ||
     pullRequest.headRef !== contract.connectedSystems.github.sourceBranch ||
     pullRequest.headRepository !== contract.mutableStateAuthority.repository ||
-    pullRequest.baseSha !== request.expectedBaseHead ||
     pullRequest.baseRef !== contract.connectedSystems.github.branch ||
     pullRequest.baseRepository !== contract.mutableStateAuthority.repository
   ) {
     throw new Error(
-      "trusted controller PR, branch, base, head, or contract identity drifted.",
+      "trusted controller PR, branch, head, or contract identity drifted.",
     );
   }
   return validateReleaseLedger(
     contract,
     snapshot.issue,
     snapshot.comments,
-    request.expectedCandidateHead,
+    null,
     request.expectedLedgerTail,
   );
 };
 
+const assertPremergePullRequest = (
+  request: TrustedControllerRequest,
+  snapshot: TrustedControllerSnapshot,
+): void => {
+  const pull = snapshot.pullRequest;
+  if (
+    pull.state !== "open" ||
+    pull.merged ||
+    pull.baseSha !== request.expectedBaseHead ||
+    pull.mergeCommitSha !== null ||
+    pull.mergedAt !== null
+  ) {
+    throw new Error(
+      "trusted premerge operation requires the exact open, unmerged PR and base.",
+    );
+  }
+};
+
+const assertPostmergePullRequest = (
+  request: TrustedControllerRequest,
+  snapshot: TrustedControllerSnapshot,
+  expectedMergeCommit: string | null,
+  expectedTree: string | null = null,
+): void => {
+  const pull = snapshot.pullRequest;
+  if (
+    pull.state !== "closed" ||
+    !pull.merged ||
+    !pull.mergedAt ||
+    !pull.mergeCommitSha ||
+    pull.mergeCommitSha !== expectedMergeCommit ||
+    !pull.mergeCommitParents ||
+    pull.mergeCommitParents.length !== 2 ||
+    pull.mergeCommitParents[0] !== request.expectedBaseHead ||
+    pull.mergeCommitParents[1] !== request.expectedCandidateHead ||
+    !pull.mergeCommitOnBase ||
+    (expectedTree !== null && pull.mergeCommitTree !== expectedTree)
+  ) {
+    throw new Error(
+      "trusted postmerge operation requires the exact merged PR, two parents, tree, and live-main ancestry.",
+    );
+  }
+};
+
+const semanticEvent = (event: ReleaseTransitionEvent): unknown => ({
+  ...event,
+  occurredAt: "controller-stamped",
+  evidence: event.evidence.map((item) =>
+    item.kind === "controller_operation"
+      ? { ...item, url: "controller-run" }
+      : item,
+  ),
+});
+
+export function materializeTrustedAppendEvent(
+  request: TrustedAppendRequest,
+  controllerRunUrl: string,
+  occurredAt: string,
+): ReleaseTransitionEvent {
+  if (
+    Number.isNaN(Date.parse(occurredAt)) ||
+    !controllerRunUrlPattern.test(controllerRunUrl)
+  ) {
+    throw new Error("trusted append materialization identity is malformed.");
+  }
+  return {
+    ...request.event,
+    occurredAt,
+    evidence: request.event.evidence.map((item) =>
+      item.kind === "controller_operation"
+        ? { ...item, url: controllerRunUrl, digest: request.operationId }
+        : item,
+    ),
+  };
+}
+
+export interface TrustedAppendAppliedState {
+  applied: boolean;
+  needsIssueClose: boolean;
+  event: ReleaseTransitionEvent | null;
+}
+
+export function trustedAppendAppliedState(
+  request: TrustedAppendRequest,
+  snapshot: TrustedControllerSnapshot,
+): TrustedAppendAppliedState {
+  let state;
+  try {
+    state = validateReleaseLedger(
+      snapshot.contract,
+      request.event.to === "closed"
+        ? { ...snapshot.issue, state: "closed" }
+        : snapshot.issue,
+      snapshot.comments,
+    );
+  } catch {
+    return { applied: false, needsIssueClose: false, event: null };
+  }
+  const last = state.lastEvent;
+  const operation = last.evidence.find(
+    (item) => item.kind === "controller_operation",
+  );
+  const applied =
+    operation?.digest === request.operationId &&
+    stableJson(semanticEvent(last)) ===
+      stableJson(semanticEvent(request.event));
+  return {
+    applied,
+    needsIssueClose:
+      applied &&
+      request.event.to === "closed" &&
+      snapshot.issue.state === "open",
+    event: applied ? last : null,
+  };
+}
+
 export function validateTrustedAppendRequest(
   request: TrustedAppendRequest,
   snapshot: TrustedControllerSnapshot,
+  event: ReleaseTransitionEvent = request.event,
+  commentCreatedAt: string = event.occurredAt,
 ): string {
-  const state = validateCommonSnapshot(request, snapshot);
+  const state = validateSnapshotIdentity(request, snapshot);
   if (
-    request.event.releaseId !== request.releaseId ||
-    request.event.sequence !== state.eventCount ||
-    request.event.from !== state.currentGate ||
-    request.event.previousEventSha256 !== state.lastEventSha256
+    releaseStages.indexOf(state.currentGate) < releaseStages.indexOf("merged")
+  ) {
+    assertPremergePullRequest(request, snapshot);
+  } else {
+    assertPostmergePullRequest(request, snapshot, state.mergeCommit);
+  }
+  if (
+    event.releaseId !== request.releaseId ||
+    event.sequence !== state.eventCount ||
+    event.from !== state.currentGate ||
+    event.previousEventSha256 !== state.lastEventSha256 ||
+    (event.candidateHead !== null &&
+      event.candidateHead !== request.expectedCandidateHead) ||
+    Number.isNaN(Date.parse(commentCreatedAt)) ||
+    Math.abs(Date.parse(event.occurredAt) - Date.parse(commentCreatedAt)) >
+      60_000
   ) {
     throw new Error(
-      "trusted append event does not extend the exact live ledger tail.",
+      "trusted append event does not extend the exact live ledger tail and phase identity.",
     );
   }
   const syntheticComment: GithubIssueCommentSnapshot = {
     id: state.lastEventCommentId + 1,
-    body: formatReleaseEventComment(request.event),
-    createdAt: request.event.occurredAt,
-    updatedAt: request.event.occurredAt,
-    authorLogin:
-      snapshot.contract.mutableStateAuthority.repository.split("/")[0]!,
+    body: formatReleaseEventComment(event),
+    createdAt: commentCreatedAt,
+    updatedAt: commentCreatedAt,
+    authorLogin: snapshot.contract.controllerAuthority.commentAuthorLogin,
+    authorId: snapshot.contract.controllerAuthority.commentAuthorId,
+    authorType: snapshot.contract.controllerAuthority.commentAuthorType,
   };
   validateReleaseLedger(
     snapshot.contract,
-    request.event.to === "closed"
+    event.to === "closed"
       ? { ...snapshot.issue, state: "closed" }
       : snapshot.issue,
     [...snapshot.comments, syntheticComment],
-    request.event.candidateHead,
+    event.candidateHead,
   );
-  return formatReleaseEventComment(request.event);
+  return formatReleaseEventComment(event);
 }
 
 const requiredChecks = {
@@ -337,25 +548,40 @@ const requiredChecks = {
   "Veroxa Verify": ".github/workflows/veroxa-verify.yml",
 } as const;
 
-export function validateTrustedMergeRequest(
+const authoritativeUnresolvedThreadCount = (
+  contract: ReleaseContract,
+  reviewThreads: readonly TrustedReviewThreadSnapshot[],
+): number => {
+  const trustedAssociations = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+  return reviewThreads.filter(
+    (thread) =>
+      !thread.isResolved &&
+      !thread.isOutdated &&
+      thread.authors.some(
+        (author) =>
+          author.login === contract.controllerAuthority.dispatcherLogin ||
+          trustedAssociations.has(author.association),
+      ),
+  ).length;
+};
+
+const validateMergeEvidence = (
   request: TrustedMergeRequest,
   snapshot: TrustedControllerSnapshot,
   checkpointValue: unknown,
   checkRuns: readonly TrustedCheckRunSnapshot[],
-  unresolvedReviewThreads: number,
-): ReleaseCheckpointEnvelope {
-  const state = validateCommonSnapshot(request, snapshot);
+  reviewThreads: readonly TrustedReviewThreadSnapshot[],
+): ReleaseCheckpointEnvelope => {
+  const state = validateSnapshotIdentity(request, snapshot);
   if (
-    snapshot.pullRequest.draft ||
-    snapshot.pullRequest.mergeable !== true ||
     state.currentGate !== "reviewed" ||
     state.status !== "WORKING" ||
     state.candidateHead !== request.expectedCandidateHead ||
     state.mergeCommit !== null ||
-    unresolvedReviewThreads !== 0
+    authoritativeUnresolvedThreadCount(snapshot.contract, reviewThreads) !== 0
   ) {
     throw new Error(
-      "trusted merge requires an exact mergeable ready PR, reviewed/WORKING ledger, and zero unresolved review threads.",
+      "trusted merge requires reviewed/WORKING state and zero authoritative unresolved review threads.",
     );
   }
   const checkpoint = parseReleaseCheckpointEnvelope(checkpointValue);
@@ -389,7 +615,9 @@ export function validateTrustedMergeRequest(
         check.detailsUrl.includes(`/actions/runs/${check.runId}/`) &&
         check.workflowPath === workflowPath &&
         check.pullRequestNumber === request.pullRequestNumber &&
-        check.pullRequestBaseSha === request.expectedBaseHead,
+        check.baseCommit === request.expectedBaseHead &&
+        check.integrationTree === checkpoint.git.checkoutTree &&
+        check.attestationArtifactId > 0,
     );
     if (matching.length !== 1) {
       throw new Error(`trusted merge requires one exact successful ${name}.`);
@@ -410,16 +638,61 @@ export function validateTrustedMergeRequest(
     );
   }
   return checkpoint;
+};
+
+export function validateTrustedMergeRequest(
+  request: TrustedMergeRequest,
+  snapshot: TrustedControllerSnapshot,
+  checkpointValue: unknown,
+  checkRuns: readonly TrustedCheckRunSnapshot[],
+  reviewThreads: readonly TrustedReviewThreadSnapshot[],
+): ReleaseCheckpointEnvelope {
+  assertPremergePullRequest(request, snapshot);
+  if (snapshot.pullRequest.draft || snapshot.pullRequest.mergeable !== true) {
+    throw new Error("trusted merge requires an exact mergeable ready PR.");
+  }
+  return validateMergeEvidence(
+    request,
+    snapshot,
+    checkpointValue,
+    checkRuns,
+    reviewThreads,
+  );
+}
+
+export function validateTrustedMergeRecovery(
+  request: TrustedMergeRequest,
+  snapshot: TrustedControllerSnapshot,
+  checkpointValue: unknown,
+  checkRuns: readonly TrustedCheckRunSnapshot[],
+  reviewThreads: readonly TrustedReviewThreadSnapshot[],
+): ReleaseCheckpointEnvelope {
+  const checkpoint = validateMergeEvidence(
+    request,
+    snapshot,
+    checkpointValue,
+    checkRuns,
+    reviewThreads,
+  );
+  assertPostmergePullRequest(
+    request,
+    snapshot,
+    checkpoint.git.checkoutCommit,
+    checkpoint.git.checkoutTree,
+  );
+  return checkpoint;
 }
 
 export function mergeEventFor(
   request: TrustedMergeRequest,
   mergeCommit: string,
   occurredAt: string,
+  controllerRunUrl: string,
 ): ReleaseTransitionEvent {
   if (
     !commitPattern.test(mergeCommit) ||
-    Number.isNaN(Date.parse(occurredAt))
+    Number.isNaN(Date.parse(occurredAt)) ||
+    !controllerRunUrlPattern.test(controllerRunUrl)
   ) {
     throw new Error("trusted merge result identity is malformed.");
   }
@@ -439,13 +712,110 @@ export function mergeEventFor(
         kind: "merge_commit",
         url: `https://github.com/farazmunirgohar-vxa/Veroxa/commit/${mergeCommit}`,
         description:
-          `Trusted serialized controller merged exact reviewed candidate ` +
-          `${request.expectedCandidateHead} at base ${request.expectedBaseHead}.`,
+          `Trusted serialized controller atomically advanced exact base ` +
+          `${request.expectedBaseHead} to reviewed candidate ${request.expectedCandidateHead}.`,
         digest: null,
+      },
+      {
+        kind: "controller_operation",
+        url: controllerRunUrl,
+        description: `Pinned controller operation ${request.operationId} performed the exact-base merge.`,
+        digest: request.operationId,
       },
     ],
     blocker: null,
   };
+}
+
+export function validateTrustedMergeEventAppend(
+  request: TrustedMergeRequest,
+  snapshot: TrustedControllerSnapshot,
+  event: ReleaseTransitionEvent,
+  commentCreatedAt: string = event.occurredAt,
+): string {
+  const state = validateSnapshotIdentity(request, snapshot);
+  assertPostmergePullRequest(
+    request,
+    snapshot,
+    snapshot.pullRequest.mergeCommitSha,
+  );
+  if (
+    state.currentGate !== "reviewed" ||
+    state.status !== "WORKING" ||
+    event.releaseId !== request.releaseId ||
+    event.sequence !== state.eventCount ||
+    event.from !== "reviewed" ||
+    event.to !== "merged" ||
+    event.status !== "WORKING" ||
+    event.candidateHead !== request.expectedCandidateHead ||
+    event.previousEventSha256 !== state.lastEventSha256 ||
+    Number.isNaN(Date.parse(commentCreatedAt)) ||
+    Math.abs(Date.parse(event.occurredAt) - Date.parse(commentCreatedAt)) >
+      60_000
+  ) {
+    throw new Error(
+      "trusted merge event does not extend the exact reviewed live tail.",
+    );
+  }
+  const syntheticComment: GithubIssueCommentSnapshot = {
+    id: state.lastEventCommentId + 1,
+    body: formatReleaseEventComment(event),
+    createdAt: commentCreatedAt,
+    updatedAt: commentCreatedAt,
+    authorLogin: snapshot.contract.controllerAuthority.commentAuthorLogin,
+    authorId: snapshot.contract.controllerAuthority.commentAuthorId,
+    authorType: snapshot.contract.controllerAuthority.commentAuthorType,
+  };
+  validateReleaseLedger(
+    snapshot.contract,
+    snapshot.issue,
+    [...snapshot.comments, syntheticComment],
+    request.expectedCandidateHead,
+  );
+  return syntheticComment.body;
+}
+
+export function trustedMergeAppliedEvent(
+  request: TrustedMergeRequest,
+  snapshot: TrustedControllerSnapshot,
+): ReleaseTransitionEvent | null {
+  let state;
+  try {
+    state = validateReleaseLedger(
+      snapshot.contract,
+      snapshot.issue,
+      snapshot.comments,
+    );
+  } catch {
+    return null;
+  }
+  const last = state.lastEvent;
+  const operation = last.evidence.find(
+    (item) => item.kind === "controller_operation",
+  );
+  if (
+    last.from !== "reviewed" ||
+    last.to !== "merged" ||
+    last.status !== "WORKING" ||
+    last.sequence !== request.expectedLedgerTail.eventCount ||
+    last.previousEventSha256 !== request.expectedLedgerTail.finalEventSha256 ||
+    last.candidateHead !== request.expectedCandidateHead ||
+    operation?.digest !== request.operationId ||
+    !state.mergeCommit
+  ) {
+    return null;
+  }
+  try {
+    assertPostmergePullRequest(
+      request,
+      snapshot,
+      state.mergeCommit,
+      snapshot.pullRequest.mergeCommitTree,
+    );
+  } catch {
+    return null;
+  }
+  return last;
 }
 
 export const trustedEventSha256 = releaseEventSha256;

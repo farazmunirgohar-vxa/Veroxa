@@ -54,6 +54,8 @@ export interface GithubIssueCommentSnapshot {
   createdAt: string;
   updatedAt: string;
   authorLogin: string;
+  authorId?: number;
+  authorType?: string;
 }
 
 export interface ValidatedReleaseLedger {
@@ -64,6 +66,8 @@ export interface ValidatedReleaseLedger {
   eventCount: number;
   lastEventCommentId: number;
   lastEventSha256: string;
+  lastEvent: ReleaseTransitionEvent;
+  lastEventAuthorLogin: string;
   ignoredUntrustedMarkerComments: number;
 }
 
@@ -143,6 +147,38 @@ export const stableJson = (value: unknown): string =>
 
 export const releaseEventSha256 = (event: ReleaseTransitionEvent): string =>
   createHash("sha256").update(stableJson(event)).digest("hex");
+
+export function controllerOperationEvidence(
+  contract: ReleaseContract,
+  event: ReleaseTransitionEvent,
+): ReleaseEvidence {
+  const matching = event.evidence.filter(
+    (item) => item.kind === contract.controllerAuthority.provenanceEvidenceKind,
+  );
+  if (matching.length !== 1) {
+    throw new Error(
+      `release event ${event.sequence} must contain exactly one controller provenance record.`,
+    );
+  }
+  const evidence = matching[0]!;
+  const escapedRepository = contract.mutableStateAuthority.repository.replace(
+    /[.*+?^${}()|[\]\\]/gu,
+    "\\$&",
+  );
+  if (
+    !evidence.digest ||
+    !sha256Pattern.test(evidence.digest) ||
+    !new RegExp(
+      `^https://github\\.com/${escapedRepository}/actions/runs/[1-9][0-9]*/attempts/[1-9][0-9]*$`,
+      "u",
+    ).test(evidence.url)
+  ) {
+    throw new Error(
+      `release event ${event.sequence} controller provenance is malformed.`,
+    );
+  }
+  return evidence;
+}
 
 export function parseReleaseLedgerTailCommitment(
   value: unknown,
@@ -639,10 +675,37 @@ export function validateReleaseLedger(
   const markerComments = comments.filter((comment) =>
     comment.body.includes(releaseEventMarker),
   );
-  const eventComments = markerComments
-    .filter((comment) => comment.authorLogin === expectedOwner)
-    .slice()
-    .sort((left, right) => left.id - right.id);
+  const eventComments: GithubIssueCommentSnapshot[] = [];
+  for (const comment of markerComments) {
+    const isOwner = comment.authorLogin === expectedOwner;
+    const isController =
+      comment.authorLogin === authority.repository.split("/")[0]
+        ? false
+        : comment.authorLogin ===
+            contract.controllerAuthority.commentAuthorLogin &&
+          comment.authorId === contract.controllerAuthority.commentAuthorId &&
+          comment.authorType === contract.controllerAuthority.commentAuthorType;
+    if (!isOwner && !isController) continue;
+    const event = parseReleaseEventComment(comment.body);
+    if (isOwner) {
+      const ownerBootstrapAllowed =
+        !contract.controllerAuthority.controllerRequiredAfterMerge ||
+        (contract.controllerAuthority.bootstrapOwnerEventsAllowedThroughMerge &&
+          releaseStages.indexOf(event.to) <= releaseStages.indexOf("merged") &&
+          (event.from === null ||
+            releaseStages.indexOf(event.from) <
+              releaseStages.indexOf("merged")));
+      if (!ownerBootstrapAllowed) {
+        throw new Error(
+          `release event ${event.sequence} requires the pinned post-merge controller identity.`,
+        );
+      }
+    } else {
+      controllerOperationEvidence(contract, event);
+    }
+    eventComments.push(comment);
+  }
+  eventComments.sort((left, right) => left.id - right.id);
   if (eventComments.length === 0)
     throw new Error("release ledger has no transition events.");
 
@@ -874,6 +937,8 @@ export function validateReleaseLedger(
     eventCount: eventComments.length,
     lastEventCommentId: eventComments[eventComments.length - 1]!.id,
     lastEventSha256: previousHash,
+    lastEvent: previousEvent,
+    lastEventAuthorLogin: eventComments[eventComments.length - 1]!.authorLogin,
     ignoredUntrustedMarkerComments:
       markerComments.length - eventComments.length,
   };

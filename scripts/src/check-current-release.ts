@@ -299,6 +299,11 @@ must(
   preverify.includes("check-release-workflow-policy"),
   "preverify:veroxa must run workflow policy.",
 );
+must(
+  preverify.includes("check-web-target-lock") &&
+    verify.includes("check-web-target-lock"),
+  "active verification must retain the date-independent web-target lock.",
+);
 for (const retiredGate of [
   "check-deployment-manifest",
   "check-rr-release-checkpoint",
@@ -417,6 +422,10 @@ if (contract) {
   const issueBody = `<!-- ${releaseLedgerMarker} -->\nRelease ID: \`${contract.releaseId}\``;
   const testContract = {
     ...contract,
+    controllerAuthority: {
+      ...contract.controllerAuthority,
+      controllerRequiredAfterMerge: false,
+    },
     mutableStateAuthority: {
       ...contract.mutableStateAuthority,
       genesisCommentId: 9000,

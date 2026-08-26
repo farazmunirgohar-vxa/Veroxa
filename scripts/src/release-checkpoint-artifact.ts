@@ -24,8 +24,14 @@ export interface ReleaseCheckpointEnvelope {
   git: {
     releaseCandidateHead: string;
     candidateHead: string;
+    candidateTree: string;
     baseCommit: string | null;
+    baseTree: string | null;
     checkoutCommit: string;
+    checkoutTree: string;
+    ref: string;
+    headRef: string;
+    baseRef: string;
     eventName: string;
     integrationParentsVerified: boolean;
     cleanCheckout: boolean;
@@ -176,14 +182,29 @@ export function parseReleaseCheckpointEnvelope(
       value.git.candidateHead,
       "checkpoint.git.candidateHead",
     ),
+    candidateTree: stringAt(
+      value.git.candidateTree,
+      "checkpoint.git.candidateTree",
+    ),
     baseCommit:
       value.git.baseCommit === null
         ? null
         : stringAt(value.git.baseCommit, "checkpoint.git.baseCommit"),
+    baseTree:
+      value.git.baseTree === null
+        ? null
+        : stringAt(value.git.baseTree, "checkpoint.git.baseTree"),
     checkoutCommit: stringAt(
       value.git.checkoutCommit,
       "checkpoint.git.checkoutCommit",
     ),
+    checkoutTree: stringAt(
+      value.git.checkoutTree,
+      "checkpoint.git.checkoutTree",
+    ),
+    ref: stringAt(value.git.ref, "checkpoint.git.ref"),
+    headRef: stringAt(value.git.headRef, "checkpoint.git.headRef"),
+    baseRef: stringAt(value.git.baseRef, "checkpoint.git.baseRef"),
     eventName: stringAt(value.git.eventName, "checkpoint.git.eventName"),
     integrationParentsVerified: value.git.integrationParentsVerified,
     cleanCheckout: true as const,
@@ -198,8 +219,8 @@ export function parseReleaseCheckpointEnvelope(
     }
   }
   for (const [path, commit] of [
-    ["candidateTree", value.git.candidateTree],
-    ["checkoutTree", value.git.checkoutTree],
+    ["candidateTree", git.candidateTree],
+    ["checkoutTree", git.checkoutTree],
   ] as const) {
     if (typeof commit !== "string" || !commitPattern.test(commit)) {
       throw new Error(`release checkpoint git.${path} is malformed.`);
@@ -207,7 +228,7 @@ export function parseReleaseCheckpointEnvelope(
   }
   for (const [path, commit] of [
     ["baseCommit", value.git.baseCommit],
-    ["baseTree", value.git.baseTree],
+    ["baseTree", git.baseTree],
   ] as const) {
     if (
       commit !== null &&

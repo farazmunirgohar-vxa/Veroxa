@@ -73,6 +73,20 @@ export interface ReleaseContract {
     exactHeadRequired: boolean;
     materialFixRequiresFreshReview: boolean;
   };
+  controllerAuthority: {
+    workflowPath: ".github/workflows/release-controller.yml";
+    workflowName: "Release Controller";
+    dispatcherLogin: "farazmunirgohar-vxa";
+    dispatcherId: number;
+    commentAuthorLogin: "github-actions[bot]";
+    commentAuthorId: number;
+    commentAuthorType: "Bot";
+    requestMarker: "veroxa-controller-request:v1";
+    provenanceEvidenceKind: "controller_operation";
+    provenanceArtifactPrefix: "veroxa-controller-operation-v1";
+    bootstrapOwnerEventsAllowedThroughMerge: boolean;
+    controllerRequiredAfterMerge: boolean;
+  };
   authorityContract: {
     momoOwnerAccount: string;
     momoOwnerEvidenceClass: string;
@@ -165,6 +179,7 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
     "acceptanceCriteria",
     "connectedSystems",
     "review",
+    "controllerAuthority",
     "authorityContract",
     "externalActionLocks",
     "evidencePolicy",
@@ -603,6 +618,49 @@ export function parseReleaseContract(value: unknown): ReleaseContract {
   ) {
     failures.push(
       "release.review route must match the recorded Copilot quota state.",
+    );
+  }
+
+  const controller = objectAt(
+    root.controllerAuthority,
+    "release.controllerAuthority",
+    failures,
+  );
+  expectExactKeys(
+    controller,
+    [
+      "workflowPath",
+      "workflowName",
+      "dispatcherLogin",
+      "dispatcherId",
+      "commentAuthorLogin",
+      "commentAuthorId",
+      "commentAuthorType",
+      "requestMarker",
+      "provenanceEvidenceKind",
+      "provenanceArtifactPrefix",
+      "bootstrapOwnerEventsAllowedThroughMerge",
+      "controllerRequiredAfterMerge",
+    ],
+    "release.controllerAuthority",
+    failures,
+  );
+  if (
+    controller.workflowPath !== ".github/workflows/release-controller.yml" ||
+    controller.workflowName !== "Release Controller" ||
+    controller.dispatcherLogin !== "farazmunirgohar-vxa" ||
+    controller.dispatcherId !== 287048686 ||
+    controller.commentAuthorLogin !== "github-actions[bot]" ||
+    controller.commentAuthorId !== 41898282 ||
+    controller.commentAuthorType !== "Bot" ||
+    controller.requestMarker !== "veroxa-controller-request:v1" ||
+    controller.provenanceEvidenceKind !== "controller_operation" ||
+    controller.provenanceArtifactPrefix !== "veroxa-controller-operation-v1" ||
+    controller.bootstrapOwnerEventsAllowedThroughMerge !== true ||
+    controller.controllerRequiredAfterMerge !== true
+  ) {
+    failures.push(
+      "release.controllerAuthority must pin the reviewed owner-dispatched GitHub Actions controller and post-merge cutover.",
     );
   }
 

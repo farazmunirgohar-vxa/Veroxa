@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseReleaseContract } from "./release-controller";
+import { parseControllerOperationIntent } from "./controller-operation-provenance";
+import { parseHostedCheckAttestation } from "./hosted-check-attestation";
 import {
   createReleaseLedgerTailCommitment,
   formatReleaseEventComment,
@@ -14,13 +16,22 @@ import {
   type ReleaseTransitionEvent,
 } from "./release-ledger";
 import {
+  materializeTrustedAppendEvent,
   mergeEventFor,
   parseTrustedControllerRequest,
+  trustedAppendAppliedState,
+  trustedControllerOperationId,
+  trustedMergeAppliedEvent,
   validateTrustedAppendRequest,
+  validateTrustedMergeEventAppend,
+  validateTrustedMergeRecovery,
   validateTrustedMergeRequest,
+  type TrustedAppendRequest,
   type TrustedCheckRunSnapshot,
+  type TrustedControllerRequest,
   type TrustedControllerSnapshot,
   type TrustedMergeRequest,
+  type TrustedReviewThreadSnapshot,
 } from "./trusted-release-controller-core";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -34,8 +45,12 @@ const currentContract = parseReleaseContract(
 );
 const owner = currentContract.mutableStateAuthority.repository.split("/")[0]!;
 const candidate = "1".repeat(40);
+const replacement = "d".repeat(40);
 const base = "2".repeat(40);
 const checkout = "3".repeat(40);
+const candidateTree = "8".repeat(40);
+const controllerUrl =
+  "https://github.com/farazmunirgohar-vxa/Veroxa/actions/runs/9000/attempts/1";
 const issueBody =
   `<!-- ${releaseLedgerMarker} -->\n` +
   `Release ID: \`${currentContract.releaseId}\``;
@@ -87,7 +102,7 @@ const reviewed: ReleaseTransitionEvent = {
     evidence("hosted_workflows", "Hosted workflows fixture passed."),
   ],
 };
-const rawComment = (
+const ownerComment = (
   event: ReleaseTransitionEvent,
   id: number,
 ): GithubIssueCommentSnapshot => ({
@@ -96,11 +111,25 @@ const rawComment = (
   createdAt: event.occurredAt,
   updatedAt: event.occurredAt,
   authorLogin: owner,
+  authorId: currentContract.controllerAuthority.dispatcherId,
+  authorType: "User",
+});
+const botComment = (
+  event: ReleaseTransitionEvent,
+  id: number,
+): GithubIssueCommentSnapshot => ({
+  id,
+  body: formatReleaseEventComment(event),
+  createdAt: event.occurredAt,
+  updatedAt: event.occurredAt,
+  authorLogin: currentContract.controllerAuthority.commentAuthorLogin,
+  authorId: currentContract.controllerAuthority.commentAuthorId,
+  authorType: currentContract.controllerAuthority.commentAuthorType,
 });
 const comments = [
-  rawComment(genesis, 7000),
-  rawComment(built, 7001),
-  rawComment(reviewed, 7002),
+  ownerComment(genesis, 7000),
+  ownerComment(built, 7001),
+  ownerComment(reviewed, 7002),
 ];
 const contract = {
   ...currentContract,
@@ -127,12 +156,66 @@ const issue: GithubIssueSnapshot = {
   body: issueBody,
   authorLogin: owner,
 };
+const premergePull = {
+  number: contract.connectedSystems.github.pullRequestNumber,
+  state: "open" as const,
+  draft: false,
+  mergeable: true,
+  merged: false,
+  mergedAt: null,
+  mergeCommitSha: null,
+  mergeCommitParents: null,
+  mergeCommitTree: null,
+  mergeCommitOnBase: false,
+  headSha: candidate,
+  headRef: contract.connectedSystems.github.sourceBranch,
+  headRepository: contract.mutableStateAuthority.repository,
+  baseSha: base,
+  baseRef: contract.connectedSystems.github.branch,
+  baseRepository: contract.mutableStateAuthority.repository,
+};
+const snapshot: TrustedControllerSnapshot = {
+  contract,
+  issue,
+  comments,
+  pullRequest: premergePull,
+};
 const state = validateReleaseLedger(contract, issue, comments, candidate);
 const tail = createReleaseLedgerTailCommitment(contract, state);
-const rawRequest = {
-  schemaVersion: 1,
-  recordKind: "veroxa_trusted_release_request",
-  operation: "merge",
+
+const finalizeRequest = (
+  raw: Omit<TrustedControllerRequest, "operationId">,
+): TrustedControllerRequest => {
+  const operationId = trustedControllerOperationId(raw);
+  if (raw.operation === "append_event" && raw.event === null) {
+    throw new Error("append fixture requires an event.");
+  }
+  const withEvidence =
+    raw.operation === "append_event"
+      ? {
+          ...raw,
+          operationId,
+          event: {
+            ...raw.event,
+            evidence: [
+              ...raw.event!.evidence,
+              {
+                kind: "controller_operation",
+                url: controllerUrl,
+                description: `Pinned controller operation ${operationId}.`,
+                digest: operationId,
+              },
+            ],
+          },
+        }
+      : { ...raw, operationId };
+  return parseTrustedControllerRequest(withEvidence);
+};
+
+const rawMerge = {
+  schemaVersion: 1 as const,
+  recordKind: "veroxa_trusted_release_request" as const,
+  operation: "merge" as const,
   releaseId: contract.releaseId,
   pullRequestNumber: contract.connectedSystems.github.pullRequestNumber,
   expectedCandidateHead: candidate,
@@ -151,26 +234,7 @@ const rawRequest = {
   },
   event: null,
 };
-const request = parseTrustedControllerRequest(
-  rawRequest,
-) as TrustedMergeRequest;
-const snapshot: TrustedControllerSnapshot = {
-  contract,
-  issue,
-  comments,
-  pullRequest: {
-    number: request.pullRequestNumber,
-    state: "open",
-    draft: false,
-    mergeable: true,
-    headSha: candidate,
-    headRef: contract.connectedSystems.github.sourceBranch,
-    headRepository: contract.mutableStateAuthority.repository,
-    baseSha: base,
-    baseRef: contract.connectedSystems.github.branch,
-    baseRepository: contract.mutableStateAuthority.repository,
-  },
-};
+const request = finalizeRequest(rawMerge) as TrustedMergeRequest;
 const migration = {
   fileCount: 1,
   gitTree: "6".repeat(40),
@@ -190,11 +254,11 @@ const checkpoint = {
   git: {
     releaseCandidateHead: candidate,
     candidateHead: candidate,
-    candidateTree: "8".repeat(40),
+    candidateTree,
     baseCommit: base,
     baseTree: "9".repeat(40),
     checkoutCommit: checkout,
-    checkoutTree: "8".repeat(40),
+    checkoutTree: candidateTree,
     integrationParentsVerified: true,
     ref: `refs/pull/${request.pullRequestNumber}/merge`,
     headRef: contract.connectedSystems.github.sourceBranch,
@@ -241,34 +305,41 @@ const checks: TrustedCheckRunSnapshot[] = [
   [8100, "Sites Verify"],
   [8101, "Supabase Verify"],
   [8102, "Veroxa Verify"],
-].map(([id, name]) => ({
-  id: id as number,
-  name: name as string,
-  headSha: candidate,
-  status: "completed",
-  conclusion: "success",
-  appSlug: "github-actions",
-  detailsUrl:
-    `https://github.com/${contract.mutableStateAuthority.repository}/actions/runs/` +
-    `${id === request.checkpoint.checkRunId ? request.checkpoint.runId : id}/job/${id}`,
-  workflowPath:
-    name === "CI Checks"
-      ? ".github/workflows/ci.yml"
-      : name === "Sites Verify"
-        ? ".github/workflows/sites-verify.yml"
-        : name === "Supabase Verify"
-          ? ".github/workflows/supabase-verify.yml"
-          : ".github/workflows/veroxa-verify.yml",
-  runId:
-    id === request.checkpoint.checkRunId
-      ? request.checkpoint.runId
-      : (id as number),
-  runAttempt: 1,
-  pullRequestNumber: request.pullRequestNumber,
-  pullRequestBaseSha: base,
-}));
-
-validateTrustedMergeRequest(request, snapshot, checkpoint, checks, 0);
+].map(([idValue, nameValue]) => {
+  const id = idValue as number;
+  const name = nameValue as string;
+  const runId =
+    id === request.checkpoint.checkRunId ? request.checkpoint.runId : id;
+  return {
+    id,
+    name,
+    headSha: candidate,
+    status: "completed",
+    conclusion: "success",
+    appSlug: "github-actions",
+    detailsUrl:
+      `https://github.com/${contract.mutableStateAuthority.repository}/actions/runs/` +
+      `${runId}/job/${id}`,
+    workflowPath:
+      name === "CI Checks"
+        ? ".github/workflows/ci.yml"
+        : name === "Sites Verify"
+          ? ".github/workflows/sites-verify.yml"
+          : name === "Supabase Verify"
+            ? ".github/workflows/supabase-verify.yml"
+            : ".github/workflows/veroxa-verify.yml",
+    runId,
+    runAttempt: 1,
+    pullRequestNumber: request.pullRequestNumber,
+    baseCommit: base,
+    integrationCommit: checkout,
+    integrationTree: candidateTree,
+    attestationArtifactId:
+      name === "CI Checks" ? request.checkpoint.artifactId : id + 100,
+  };
+});
+const noThreads: TrustedReviewThreadSnapshot[] = [];
+validateTrustedMergeRequest(request, snapshot, checkpoint, checks, noThreads);
 
 const expectReject = (name: string, action: () => unknown): void => {
   let rejected = false;
@@ -279,8 +350,17 @@ const expectReject = (name: string, action: () => unknown): void => {
   }
   if (!rejected) throw new Error(`trusted controller fixture ${name} passed.`);
 };
+const expectAccept = (name: string, action: () => unknown): void => {
+  try {
+    action();
+  } catch (error) {
+    throw new Error(`trusted controller fixture ${name} failed.`, {
+      cause: error,
+    });
+  }
+};
 
-const blocker: ReleaseTransitionEvent = {
+const blockerBase: ReleaseTransitionEvent = {
   ...reviewed,
   sequence: 3,
   from: "reviewed",
@@ -294,18 +374,109 @@ const blocker: ReleaseTransitionEvent = {
     nextSafeAction: "Repair and obtain fresh review.",
   },
 };
-expectReject("post-green blocker", () =>
-  validateTrustedMergeRequest(
-    request,
-    { ...snapshot, comments: [...comments, rawComment(blocker, 7003)] },
-    checkpoint,
-    checks,
-    0,
+const appendRequest = finalizeRequest({
+  ...rawMerge,
+  operation: "append_event",
+  checkpoint: null,
+  event: blockerBase,
+}) as TrustedAppendRequest;
+const materializedBlocker = materializeTrustedAppendEvent(
+  appendRequest,
+  controllerUrl,
+  blockerBase.occurredAt,
+);
+validateTrustedAppendRequest(
+  appendRequest,
+  snapshot,
+  materializedBlocker,
+  blockerBase.occurredAt,
+);
+expectReject("append with stale predecessor", () =>
+  validateTrustedAppendRequest(
+    appendRequest,
+    snapshot,
+    { ...materializedBlocker, previousEventSha256: "f".repeat(64) },
+    blockerBase.occurredAt,
   ),
 );
-expectReject("edited tail", () =>
-  validateTrustedMergeRequest(
-    request,
+expectReject("append timestamp drift", () =>
+  validateTrustedAppendRequest(
+    appendRequest,
+    snapshot,
+    materializedBlocker,
+    "2026-08-26T00:10:00Z",
+  ),
+);
+const appliedBlockerSnapshot = {
+  ...snapshot,
+  comments: [...comments, botComment(materializedBlocker, 7003)],
+};
+if (!trustedAppendAppliedState(appendRequest, appliedBlockerSnapshot).applied) {
+  throw new Error("trusted append idempotency did not recover posted comment.");
+}
+
+const genesisState = validateReleaseLedger(
+  contract,
+  issue,
+  comments.slice(0, 1),
+);
+const plannedAppend = finalizeRequest({
+  ...rawMerge,
+  operation: "append_event",
+  checkpoint: null,
+  expectedLedgerTail: createReleaseLedgerTailCommitment(contract, genesisState),
+  event: built,
+}) as TrustedAppendRequest;
+expectAccept("planned-to-built append", () =>
+  validateTrustedAppendRequest(plannedAppend, {
+    ...snapshot,
+    comments: comments.slice(0, 1),
+  }),
+);
+
+const blockerTailState = validateReleaseLedger(
+  contract,
+  issue,
+  appliedBlockerSnapshot.comments,
+  candidate,
+);
+const resetBase: ReleaseTransitionEvent = {
+  ...materializedBlocker,
+  sequence: 4,
+  from: "reviewed",
+  to: "built",
+  status: "WORKING",
+  candidateHead: replacement,
+  occurredAt: "2026-08-26T00:04:00Z",
+  previousEventSha256: releaseEventSha256(materializedBlocker),
+  evidence: [
+    evidence("candidate_head", "Replacement candidate fixture."),
+    evidence("fix_validation", "All blocker fixes passed."),
+    evidence("review_reset", "Fresh review is required."),
+  ],
+  blocker: null,
+};
+const resetRequest = finalizeRequest({
+  ...rawMerge,
+  operation: "append_event",
+  expectedCandidateHead: replacement,
+  expectedLedgerTail: createReleaseLedgerTailCommitment(
+    contract,
+    blockerTailState,
+  ),
+  checkpoint: null,
+  event: resetBase,
+}) as TrustedAppendRequest;
+expectAccept("blocked replacement recovery", () =>
+  validateTrustedAppendRequest(resetRequest, {
+    ...appliedBlockerSnapshot,
+    pullRequest: { ...premergePull, headSha: replacement },
+  }),
+);
+
+for (const [name, brokenSnapshot] of [
+  [
+    "edited tail",
     {
       ...snapshot,
       comments: [
@@ -314,59 +485,35 @@ expectReject("edited tail", () =>
         { ...comments[2]!, updatedAt: "2026-08-26T00:04:00Z" },
       ],
     },
-    checkpoint,
-    checks,
-    0,
-  ),
-);
-expectReject("deleted tail", () =>
-  validateTrustedMergeRequest(
-    request,
-    { ...snapshot, comments: comments.slice(0, 2) },
-    checkpoint,
-    checks,
-    0,
-  ),
-);
-expectReject("unlocked issue", () =>
-  validateTrustedMergeRequest(
-    request,
-    { ...snapshot, issue: { ...issue, locked: false } },
-    checkpoint,
-    checks,
-    0,
-  ),
-);
-expectReject("closed issue", () =>
-  validateTrustedMergeRequest(
-    request,
-    { ...snapshot, issue: { ...issue, state: "closed" } },
-    checkpoint,
-    checks,
-    0,
-  ),
-);
-expectReject("mutated issue body", () =>
-  validateTrustedMergeRequest(
-    request,
+  ],
+  ["deleted tail", { ...snapshot, comments: comments.slice(0, 2) }],
+  ["unlocked issue", { ...snapshot, issue: { ...issue, locked: false } }],
+  [
+    "closed issue",
+    { ...snapshot, issue: { ...issue, state: "closed" as const } },
+  ],
+  [
+    "mutated issue body",
     { ...snapshot, issue: { ...issue, body: `${issue.body}\nmutation` } },
-    checkpoint,
-    checks,
-    0,
-  ),
-);
-expectReject("stale live base", () =>
-  validateTrustedMergeRequest(
-    request,
+  ],
+  [
+    "stale live base",
     {
       ...snapshot,
-      pullRequest: { ...snapshot.pullRequest, baseSha: "f".repeat(40) },
+      pullRequest: { ...premergePull, baseSha: "f".repeat(40) },
     },
-    checkpoint,
-    checks,
-    0,
-  ),
-);
+  ],
+] as const) {
+  expectReject(name, () =>
+    validateTrustedMergeRequest(
+      request,
+      brokenSnapshot,
+      checkpoint,
+      checks,
+      noThreads,
+    ),
+  );
+}
 expectReject("stale checkpoint base", () =>
   validateTrustedMergeRequest(
     request,
@@ -376,22 +523,31 @@ expectReject("stale checkpoint base", () =>
       admission: { ...checkpoint.admission, baseCommit: "f".repeat(40) },
     },
     checks,
-    0,
+    noThreads,
   ),
 );
-expectReject("stale hosted-check base", () =>
+expectReject("forged candidate tree", () =>
+  validateTrustedMergeRequest(
+    request,
+    snapshot,
+    {
+      ...checkpoint,
+      git: { ...checkpoint.git, checkoutTree: "f".repeat(40) },
+    },
+    checks,
+    noThreads,
+  ),
+);
+expectReject("stale hosted attestation tree", () =>
   validateTrustedMergeRequest(
     request,
     snapshot,
     checkpoint,
     checks.map((check, index) =>
-      index === 1 ? { ...check, pullRequestBaseSha: "f".repeat(40) } : check,
+      index === 1 ? { ...check, integrationTree: "f".repeat(40) } : check,
     ),
-    0,
+    noThreads,
   ),
-);
-expectReject("unresolved review thread", () =>
-  validateTrustedMergeRequest(request, snapshot, checkpoint, checks, 1),
 );
 expectReject("missing exact hosted check", () =>
   validateTrustedMergeRequest(
@@ -399,45 +555,327 @@ expectReject("missing exact hosted check", () =>
     snapshot,
     checkpoint,
     checks.slice(0, 3),
-    0,
+    noThreads,
   ),
 );
-
-const appendEvent: ReleaseTransitionEvent = blocker;
-const appendRequest = parseTrustedControllerRequest({
-  ...rawRequest,
-  operation: "append_event",
-  checkpoint: null,
-  event: appendEvent,
-});
-if (appendRequest.operation !== "append_event") {
-  throw new Error("trusted append request parsed as the wrong operation.");
-}
-validateTrustedAppendRequest(appendRequest, snapshot);
-expectReject("append with stale predecessor", () =>
-  validateTrustedAppendRequest(
+expectReject("authoritative unresolved thread", () =>
+  validateTrustedMergeRequest(request, snapshot, checkpoint, checks, [
     {
-      ...appendRequest,
-      event: { ...appendRequest.event, previousEventSha256: "f".repeat(64) },
+      isResolved: false,
+      isOutdated: false,
+      authors: [{ login: owner, association: "OWNER" }],
     },
-    snapshot,
+  ]),
+);
+expectAccept("outsider unresolved thread ignored", () =>
+  validateTrustedMergeRequest(request, snapshot, checkpoint, checks, [
+    {
+      isResolved: false,
+      isOutdated: false,
+      authors: [{ login: "outside-reviewer", association: "NONE" }],
+    },
+  ]),
+);
+expectReject("post-green blocker", () =>
+  validateTrustedMergeRequest(
+    request,
+    appliedBlockerSnapshot,
+    checkpoint,
+    checks,
+    noThreads,
   ),
 );
 
+const mergedPull = {
+  ...premergePull,
+  state: "closed" as const,
+  merged: true,
+  mergedAt: "2026-08-26T00:04:00Z",
+  mergeCommitSha: checkout,
+  mergeCommitParents: [base, candidate],
+  mergeCommitTree: candidateTree,
+  mergeCommitOnBase: true,
+};
+const recoverySnapshot = { ...snapshot, pullRequest: mergedPull };
+validateTrustedMergeRecovery(
+  request,
+  recoverySnapshot,
+  checkpoint,
+  checks,
+  noThreads,
+);
+expectReject("closed unmerged recovery", () =>
+  validateTrustedMergeRecovery(
+    request,
+    { ...snapshot, pullRequest: { ...mergedPull, merged: false } },
+    checkpoint,
+    checks,
+    noThreads,
+  ),
+);
+expectReject("wrong merge parents", () =>
+  validateTrustedMergeRecovery(
+    request,
+    {
+      ...snapshot,
+      pullRequest: { ...mergedPull, mergeCommitParents: [base, replacement] },
+    },
+    checkpoint,
+    checks,
+    noThreads,
+  ),
+);
 const mergeEvent = mergeEventFor(
   request,
-  "e".repeat(40),
+  checkout,
   "2026-08-26T00:04:00Z",
+  controllerUrl,
 );
-if (
-  mergeEvent.sequence !== tail.eventCount ||
-  mergeEvent.previousEventSha256 !== tail.finalEventSha256
-) {
+validateTrustedMergeEventAppend(
+  request,
+  recoverySnapshot,
+  mergeEvent,
+  mergeEvent.occurredAt,
+);
+expectReject("merge event on stale tail", () =>
+  validateTrustedMergeEventAppend(
+    request,
+    { ...recoverySnapshot, comments: appliedBlockerSnapshot.comments },
+    mergeEvent,
+    mergeEvent.occurredAt,
+  ),
+);
+const mergedSnapshot = {
+  ...recoverySnapshot,
+  comments: [...comments, botComment(mergeEvent, 7003)],
+};
+if (!trustedMergeAppliedEvent(request, mergedSnapshot)) {
+  throw new Error("trusted merge idempotency did not recover applied merge.");
+}
+
+const mergedState = validateReleaseLedger(
+  contract,
+  issue,
+  mergedSnapshot.comments,
+  candidate,
+);
+const databaseBase: ReleaseTransitionEvent = {
+  ...mergeEvent,
+  sequence: 4,
+  from: "merged",
+  to: "database_applied",
+  occurredAt: "2026-08-26T00:05:00Z",
+  previousEventSha256: releaseEventSha256(mergeEvent),
+  evidence: [evidence("supabase_readback", "Exact Supabase readback passed.")],
+};
+const databaseRequest = finalizeRequest({
+  ...rawMerge,
+  operation: "append_event",
+  expectedLedgerTail: createReleaseLedgerTailCommitment(contract, mergedState),
+  checkpoint: null,
+  event: databaseBase,
+}) as TrustedAppendRequest;
+expectAccept("postmerge controller append", () =>
+  validateTrustedAppendRequest(databaseRequest, mergedSnapshot),
+);
+const databaseEvent = materializeTrustedAppendEvent(
+  databaseRequest,
+  controllerUrl,
+  databaseBase.occurredAt,
+);
+expectAccept("pinned bot postmerge provenance", () =>
+  validateReleaseLedger(
+    contract,
+    issue,
+    [...mergedSnapshot.comments, botComment(databaseEvent, 7004)],
+    candidate,
+  ),
+);
+expectReject("owner postmerge mutation", () =>
+  validateReleaseLedger(
+    contract,
+    issue,
+    [...mergedSnapshot.comments, ownerComment(databaseEvent, 7004)],
+    candidate,
+  ),
+);
+const databaseSnapshot = {
+  ...mergedSnapshot,
+  comments: [...mergedSnapshot.comments, botComment(databaseEvent, 7004)],
+};
+const databaseState = validateReleaseLedger(
+  contract,
+  issue,
+  databaseSnapshot.comments,
+  candidate,
+);
+const siteBase: ReleaseTransitionEvent = {
+  ...databaseEvent,
+  sequence: 5,
+  from: "database_applied",
+  to: "site_deployed",
+  occurredAt: "2026-08-26T00:06:00Z",
+  previousEventSha256: releaseEventSha256(databaseEvent),
+  evidence: [evidence("sites_deployment", "Exact Sites deployment passed.")],
+};
+const siteRequest = finalizeRequest({
+  ...rawMerge,
+  operation: "append_event",
+  expectedLedgerTail: createReleaseLedgerTailCommitment(
+    contract,
+    databaseState,
+  ),
+  checkpoint: null,
+  event: siteBase,
+}) as TrustedAppendRequest;
+const siteEvent = materializeTrustedAppendEvent(
+  siteRequest,
+  controllerUrl,
+  siteBase.occurredAt,
+);
+const siteSnapshot = {
+  ...databaseSnapshot,
+  comments: [...databaseSnapshot.comments, botComment(siteEvent, 7005)],
+};
+const siteState = validateReleaseLedger(
+  contract,
+  issue,
+  siteSnapshot.comments,
+  candidate,
+);
+const liveBase: ReleaseTransitionEvent = {
+  ...siteEvent,
+  sequence: 6,
+  from: "site_deployed",
+  to: "live_verified",
+  status: "LIVE_VERIFIED",
+  occurredAt: "2026-08-26T00:07:00Z",
+  previousEventSha256: releaseEventSha256(siteEvent),
+  evidence: [
+    evidence("live_readback", "Exact live readback passed."),
+    evidence("role_lock_verification", "Exact role and lock readback passed."),
+  ],
+};
+const liveRequest = finalizeRequest({
+  ...rawMerge,
+  operation: "append_event",
+  expectedLedgerTail: createReleaseLedgerTailCommitment(contract, siteState),
+  checkpoint: null,
+  event: liveBase,
+}) as TrustedAppendRequest;
+const liveEvent = materializeTrustedAppendEvent(
+  liveRequest,
+  controllerUrl,
+  liveBase.occurredAt,
+);
+const liveSnapshot = {
+  ...siteSnapshot,
+  comments: [...siteSnapshot.comments, botComment(liveEvent, 7006)],
+};
+const liveState = validateReleaseLedger(
+  contract,
+  issue,
+  liveSnapshot.comments,
+  candidate,
+);
+const closeBase: ReleaseTransitionEvent = {
+  ...liveEvent,
+  sequence: 7,
+  from: "live_verified",
+  to: "closed",
+  status: "CLOSED",
+  occurredAt: "2026-08-26T00:08:00Z",
+  previousEventSha256: releaseEventSha256(liveEvent),
+  evidence: [evidence("closeout_summary", "Exact closeout readback passed.")],
+};
+const closeRequest = finalizeRequest({
+  ...rawMerge,
+  operation: "append_event",
+  expectedLedgerTail: createReleaseLedgerTailCommitment(contract, liveState),
+  checkpoint: null,
+  event: closeBase,
+}) as TrustedAppendRequest;
+const closeEvent = materializeTrustedAppendEvent(
+  closeRequest,
+  controllerUrl,
+  closeBase.occurredAt,
+);
+validateTrustedAppendRequest(
+  closeRequest,
+  liveSnapshot,
+  closeEvent,
+  closeEvent.occurredAt,
+);
+const closeCommentAppliedIssueOpen = {
+  ...liveSnapshot,
+  comments: [...liveSnapshot.comments, botComment(closeEvent, 7007)],
+};
+const closeApplied = trustedAppendAppliedState(
+  closeRequest,
+  closeCommentAppliedIssueOpen,
+);
+if (!closeApplied.applied || !closeApplied.needsIssueClose) {
   throw new Error(
-    "trusted merge event did not extend the exact reviewed tail.",
+    "trusted close recovery did not reconcile comment-before-issue-close.",
   );
 }
 
+const intentFixture = parseControllerOperationIntent({
+  schemaVersion: 1,
+  recordKind: "veroxa_controller_operation_intent",
+  operationId: databaseRequest.operationId,
+  requestSha256: "a".repeat(64),
+  releaseId: contract.releaseId,
+  operation: "append_event",
+  runId: 9000,
+  runAttempt: 1,
+  workflowSha: "b".repeat(40),
+  actorLogin: "farazmunirgohar-vxa",
+  actorId: 287048686,
+  triggeringActorLogin: "farazmunirgohar-vxa",
+  expectedCandidateHead: candidate,
+  expectedBaseHead: base,
+  expectedLedgerTailSha256: "c".repeat(64),
+});
+if (intentFixture.operationId !== databaseRequest.operationId) {
+  throw new Error("controller intent parser changed its operation identity.");
+}
+expectReject("forged controller intent actor", () =>
+  parseControllerOperationIntent({
+    ...intentFixture,
+    actorId: 1,
+  }),
+);
+const hostedFixture = {
+  schemaVersion: 1,
+  recordKind: "veroxa_hosted_check_attestation",
+  generatedAt: "2026-08-26T00:03:00Z",
+  repository: "farazmunirgohar-vxa/Veroxa",
+  workflowName: "Sites Verify",
+  workflowPath: ".github/workflows/sites-verify.yml",
+  workflowRef:
+    "farazmunirgohar-vxa/Veroxa/.github/workflows/sites-verify.yml@refs/pull/223/merge",
+  runId: 8100,
+  runAttempt: 1,
+  eventName: "pull_request",
+  pullRequestNumber: 223,
+  candidateHead: candidate,
+  candidateTree,
+  baseCommit: base,
+  baseTree: "9".repeat(40),
+  integrationCommit: checkout,
+  integrationTree: candidateTree,
+  integrationParentsVerified: true,
+  cleanCheckout: true,
+};
+parseHostedCheckAttestation(hostedFixture);
+expectReject("forged hosted integration tree", () =>
+  parseHostedCheckAttestation({
+    ...hostedFixture,
+    integrationTree: "f".repeat(40),
+  }),
+);
+
 console.log(
-  "PASS: trusted main-only controller rejects post-green blockers, edited/deleted tails, unlock/close/body mutation, stale base, unresolved review, and missing checks before exact-head merge.",
+  "PASS: trusted controller accepts planned build, blocked replacement, idempotent append/merge recovery, exact post-merge advancement, and outsider review noise while rejecting stale tails, timestamps, bases, trees, authoritative review blockers, malformed recovery, and incomplete hosted evidence.",
 );

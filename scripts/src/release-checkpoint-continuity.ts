@@ -7,7 +7,12 @@ export interface CanonicalWorkflowRun {
   path: string;
   repository: string;
   headRepository: string;
-  pullRequestNumbers: number[];
+}
+
+export interface CompletedWorkflowRunIdentity {
+  id: number;
+  latestAttempt: number;
+  createdAt: string;
 }
 
 export interface DurableCheckpointPin {
@@ -27,6 +32,30 @@ export interface DurableCheckpointPin {
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+export function normalizeCompletedWorkflowRunIdentity(
+  value: unknown,
+): CompletedWorkflowRunIdentity {
+  if (
+    !isObject(value) ||
+    typeof value.id !== "number" ||
+    !Number.isInteger(value.id) ||
+    value.id < 1 ||
+    typeof value.run_attempt !== "number" ||
+    !Number.isInteger(value.run_attempt) ||
+    value.run_attempt < 1 ||
+    typeof value.created_at !== "string" ||
+    Number.isNaN(Date.parse(value.created_at)) ||
+    value.status !== "completed"
+  ) {
+    throw new Error("completed workflow run identity is malformed.");
+  }
+  return {
+    id: value.id,
+    latestAttempt: value.run_attempt,
+    createdAt: value.created_at,
+  };
+}
+
 export function normalizeSuccessfulWorkflowRun(
   value: unknown,
 ): CanonicalWorkflowRun {
@@ -45,17 +74,10 @@ export function normalizeSuccessfulWorkflowRun(
     value.status !== "completed" ||
     value.conclusion !== "success" ||
     typeof runRepository.full_name !== "string" ||
-    typeof headRepository.full_name !== "string" ||
-    !Array.isArray(value.pull_requests)
+    typeof headRepository.full_name !== "string"
   ) {
     throw new Error("successful workflow run metadata is malformed.");
   }
-  const pullRequestNumbers = value.pull_requests.map((entry) => {
-    if (!isObject(entry) || typeof entry.number !== "number") {
-      throw new Error("workflow run pull-request metadata is malformed.");
-    }
-    return entry.number;
-  });
   return {
     id: value.id,
     runAttempt: value.run_attempt,
@@ -65,7 +87,6 @@ export function normalizeSuccessfulWorkflowRun(
     path: value.path,
     repository: runRepository.full_name,
     headRepository: headRepository.full_name,
-    pullRequestNumbers,
   };
 }
 
@@ -75,22 +96,44 @@ export async function loadEarlierSuccessfulAttempts(
   runAttemptUrl: (attempt: number) => string,
   fetchJson: (url: string) => Promise<unknown>,
 ): Promise<CanonicalWorkflowRun[]> {
+  return loadSuccessfulAttemptsForRun(
+    currentRunId,
+    currentRunAttempt - 1,
+    runAttemptUrl,
+    fetchJson,
+  );
+}
+
+export async function loadSuccessfulAttemptsForRun(
+  runId: number,
+  latestAttempt: number,
+  runAttemptUrl: (attempt: number) => string,
+  fetchJson: (url: string) => Promise<unknown>,
+): Promise<CanonicalWorkflowRun[]> {
+  if (
+    !Number.isInteger(runId) ||
+    runId < 1 ||
+    !Number.isInteger(latestAttempt) ||
+    latestAttempt < 0
+  ) {
+    throw new Error("workflow run attempt range is malformed.");
+  }
   const successful: CanonicalWorkflowRun[] = [];
-  for (let attempt = currentRunAttempt - 1; attempt >= 1; attempt -= 1) {
+  for (let attempt = latestAttempt; attempt >= 1; attempt -= 1) {
     const value = await fetchJson(runAttemptUrl(attempt));
     if (!isObject(value)) {
       throw new Error(
-        `workflow run ${currentRunId} attempt ${attempt} metadata is malformed.`,
+        `workflow run ${runId} attempt ${attempt} metadata is malformed.`,
       );
     }
-    if (value.id !== currentRunId || value.run_attempt !== attempt) {
+    if (value.id !== runId || value.run_attempt !== attempt) {
       throw new Error(
-        `workflow run ${currentRunId} attempt ${attempt} identity drifted.`,
+        `workflow run ${runId} attempt ${attempt} identity drifted.`,
       );
     }
     if (value.status !== "completed") {
       throw new Error(
-        `workflow run ${currentRunId} attempt ${attempt} is not terminal.`,
+        `workflow run ${runId} attempt ${attempt} is not terminal.`,
       );
     }
     if (value.conclusion === "success") {

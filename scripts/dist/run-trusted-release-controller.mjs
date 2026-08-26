@@ -1,0 +1,3334 @@
+// scripts/src/run-trusted-release-controller.ts
+import { execFileSync } from "node:child_process";
+import { createHash as createHash3 } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+// scripts/src/release-checkpoint-continuity.ts
+var isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+function normalizeSuccessfulWorkflowRun(value) {
+  if (!isObject(value)) throw new Error("workflow run must be an object.");
+  const runRepository = isObject(value.repository) ? value.repository : {};
+  const headRepository = isObject(value.head_repository) ? value.head_repository : {};
+  if (typeof value.id !== "number" || typeof value.run_attempt !== "number" || typeof value.created_at !== "string" || typeof value.event !== "string" || typeof value.head_sha !== "string" || typeof value.path !== "string" || value.status !== "completed" || value.conclusion !== "success" || typeof runRepository.full_name !== "string" || typeof headRepository.full_name !== "string") {
+    throw new Error("successful workflow run metadata is malformed.");
+  }
+  return {
+    id: value.id,
+    runAttempt: value.run_attempt,
+    createdAt: value.created_at,
+    event: value.event,
+    headSha: value.head_sha,
+    path: value.path,
+    repository: runRepository.full_name,
+    headRepository: headRepository.full_name
+  };
+}
+function validateCheckpointArtifactMetadata(value, run, expectedName, pin) {
+  if (!isObject(value) || !isObject(value.workflow_run)) {
+    throw new Error(
+      "durable release checkpoint artifact metadata is malformed."
+    );
+  }
+  if (value.name !== expectedName || value.expired !== false || value.workflow_run.id !== run.id || value.workflow_run.head_sha !== run.headSha || typeof value.archive_download_url !== "string" || typeof value.digest !== "string" || !/^sha256:[a-f0-9]{64}$/.test(value.digest) || typeof value.size_in_bytes !== "number" || value.size_in_bytes < 1 || value.size_in_bytes > 1e6 || pin !== null && (value.id !== pin.artifactId || value.digest !== pin.artifactDigest)) {
+    throw new Error(
+      "durable release checkpoint artifact identity, digest, expiry, or size is invalid."
+    );
+  }
+  return {
+    archiveDownloadUrl: value.archive_download_url,
+    digest: value.digest
+  };
+}
+
+// scripts/src/controller-operation-provenance.ts
+var commitPattern = /^[a-f0-9]{40}$/;
+var digestPattern = /^[a-f0-9]{64}$/;
+var isObject2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var exactKeys = (value, keys) => {
+  const allowed = new Set(keys);
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key))
+      throw new Error(`controllerIntent.${key} is unsupported.`);
+  }
+  for (const key of keys) {
+    if (!(key in value))
+      throw new Error(`controllerIntent.${key} is required.`);
+  }
+};
+var positiveInteger = (value, path) => {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+    throw new Error(`${path} must be a positive integer.`);
+  }
+  return value;
+};
+var digestAt = (value, path) => {
+  if (typeof value !== "string" || !digestPattern.test(value)) {
+    throw new Error(`${path} must be a lowercase SHA-256 digest.`);
+  }
+  return value;
+};
+var commitAt = (value, path) => {
+  if (typeof value !== "string" || !commitPattern.test(value)) {
+    throw new Error(`${path} must be a lowercase Git commit.`);
+  }
+  return value;
+};
+function parseControllerOperationIntent(value) {
+  if (!isObject2(value)) {
+    throw new Error("controller operation intent must be an object.");
+  }
+  exactKeys(value, [
+    "schemaVersion",
+    "recordKind",
+    "operationId",
+    "requestSha256",
+    "releaseId",
+    "operation",
+    "runId",
+    "runAttempt",
+    "workflowSha",
+    "actorLogin",
+    "actorId",
+    "triggeringActorLogin",
+    "expectedCandidateHead",
+    "expectedBaseHead",
+    "expectedLedgerTailSha256"
+  ]);
+  if (value.schemaVersion !== 1 || value.recordKind !== "veroxa_controller_operation_intent" || value.operation !== "append_event" && value.operation !== "merge" || value.actorLogin !== "farazmunirgohar-vxa" || value.actorId !== 287048686 || value.triggeringActorLogin !== "farazmunirgohar-vxa" || typeof value.releaseId !== "string" || value.releaseId.length < 3) {
+    throw new Error("controller operation intent identity is invalid.");
+  }
+  return {
+    schemaVersion: 1,
+    recordKind: "veroxa_controller_operation_intent",
+    operationId: digestAt(value.operationId, "controllerIntent.operationId"),
+    requestSha256: digestAt(
+      value.requestSha256,
+      "controllerIntent.requestSha256"
+    ),
+    releaseId: value.releaseId,
+    operation: value.operation,
+    runId: positiveInteger(value.runId, "controllerIntent.runId"),
+    runAttempt: positiveInteger(
+      value.runAttempt,
+      "controllerIntent.runAttempt"
+    ),
+    workflowSha: commitAt(value.workflowSha, "controllerIntent.workflowSha"),
+    actorLogin: "farazmunirgohar-vxa",
+    actorId: 287048686,
+    triggeringActorLogin: "farazmunirgohar-vxa",
+    expectedCandidateHead: commitAt(
+      value.expectedCandidateHead,
+      "controllerIntent.expectedCandidateHead"
+    ),
+    expectedBaseHead: commitAt(
+      value.expectedBaseHead,
+      "controllerIntent.expectedBaseHead"
+    ),
+    expectedLedgerTailSha256: digestAt(
+      value.expectedLedgerTailSha256,
+      "controllerIntent.expectedLedgerTailSha256"
+    )
+  };
+}
+
+// scripts/src/hosted-check-attestation.ts
+var hostedCheckArtifactPrefix = "veroxa-hosted-check-attestation-v1";
+var commitPattern2 = /^[a-f0-9]{40}$/;
+var isObject3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var exactKeys2 = (value, expected, path) => {
+  const allowed = new Set(expected);
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) throw new Error(`${path}.${key} is unsupported.`);
+  }
+  for (const key of expected) {
+    if (!(key in value)) throw new Error(`${path}.${key} is required.`);
+  }
+};
+var positiveInteger2 = (value, path) => {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+    throw new Error(`${path} must be a positive integer.`);
+  }
+  return value;
+};
+var stringAt = (value, path) => {
+  if (typeof value !== "string" || value.length === 0) {
+    throw new Error(`${path} must be a non-empty string.`);
+  }
+  return value;
+};
+var commitAt2 = (value, path) => {
+  const valueString = stringAt(value, path);
+  if (!commitPattern2.test(valueString)) {
+    throw new Error(`${path} must be a lowercase Git commit.`);
+  }
+  return valueString;
+};
+var workflowPaths = {
+  "Sites Verify": ".github/workflows/sites-verify.yml",
+  "Supabase Verify": ".github/workflows/supabase-verify.yml",
+  "Veroxa Verify": ".github/workflows/veroxa-verify.yml"
+};
+function parseHostedCheckAttestation(value) {
+  if (!isObject3(value)) {
+    throw new Error("hosted check attestation must be an object.");
+  }
+  exactKeys2(
+    value,
+    [
+      "schemaVersion",
+      "recordKind",
+      "generatedAt",
+      "repository",
+      "workflowName",
+      "workflowPath",
+      "workflowRef",
+      "runId",
+      "runAttempt",
+      "eventName",
+      "pullRequestNumber",
+      "candidateHead",
+      "candidateTree",
+      "baseCommit",
+      "baseTree",
+      "integrationCommit",
+      "integrationTree",
+      "integrationParentsVerified",
+      "cleanCheckout"
+    ],
+    "hostedCheck"
+  );
+  if (value.schemaVersion !== 1 || value.recordKind !== "veroxa_hosted_check_attestation" || value.repository !== "farazmunirgohar-vxa/Veroxa" || value.eventName !== "pull_request" || value.integrationParentsVerified !== true || value.cleanCheckout !== true || typeof value.workflowName !== "string" || !(value.workflowName in workflowPaths)) {
+    throw new Error("hosted check attestation identity is invalid.");
+  }
+  const workflowName = value.workflowName;
+  const workflowPath2 = workflowPaths[workflowName];
+  if (value.workflowPath !== workflowPath2 || typeof value.workflowRef !== "string" || !value.workflowRef.startsWith(`farazmunirgohar-vxa/Veroxa/${workflowPath2}@`)) {
+    throw new Error("hosted check workflow identity is invalid.");
+  }
+  const generatedAt = stringAt(value.generatedAt, "hostedCheck.generatedAt");
+  if (Number.isNaN(Date.parse(generatedAt))) {
+    throw new Error("hosted check generatedAt is invalid.");
+  }
+  const parsed = {
+    schemaVersion: 1,
+    recordKind: "veroxa_hosted_check_attestation",
+    generatedAt,
+    repository: "farazmunirgohar-vxa/Veroxa",
+    workflowName,
+    workflowPath: workflowPath2,
+    workflowRef: value.workflowRef,
+    runId: positiveInteger2(value.runId, "hostedCheck.runId"),
+    runAttempt: positiveInteger2(value.runAttempt, "hostedCheck.runAttempt"),
+    eventName: "pull_request",
+    pullRequestNumber: positiveInteger2(
+      value.pullRequestNumber,
+      "hostedCheck.pullRequestNumber"
+    ),
+    candidateHead: commitAt2(value.candidateHead, "hostedCheck.candidateHead"),
+    candidateTree: commitAt2(value.candidateTree, "hostedCheck.candidateTree"),
+    baseCommit: commitAt2(value.baseCommit, "hostedCheck.baseCommit"),
+    baseTree: commitAt2(value.baseTree, "hostedCheck.baseTree"),
+    integrationCommit: commitAt2(
+      value.integrationCommit,
+      "hostedCheck.integrationCommit"
+    ),
+    integrationTree: commitAt2(
+      value.integrationTree,
+      "hostedCheck.integrationTree"
+    ),
+    integrationParentsVerified: true,
+    cleanCheckout: true
+  };
+  if (parsed.integrationTree !== parsed.candidateTree) {
+    throw new Error(
+      "hosted check synthetic integration tree differs from the candidate tree."
+    );
+  }
+  return parsed;
+}
+
+// scripts/src/release-controller.ts
+var releaseStages = [
+  "planned",
+  "built",
+  "reviewed",
+  "merged",
+  "database_applied",
+  "site_deployed",
+  "live_verified",
+  "closed"
+];
+var releaseStatuses = [
+  "WORKING",
+  "BLOCKED",
+  "LIVE_VERIFIED",
+  "CLOSED"
+];
+var isObject4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var objectAt = (value, path, failures) => {
+  if (!isObject4(value)) {
+    failures.push(`${path} must be an object.`);
+    return {};
+  }
+  return value;
+};
+var stringAt2 = (value, path, failures, minLength = 1) => {
+  if (typeof value !== "string" || value.trim().length < minLength) {
+    failures.push(
+      `${path} must be a string of at least ${minLength} characters.`
+    );
+    return "";
+  }
+  return value;
+};
+var booleanAt = (value, path, failures) => {
+  if (typeof value !== "boolean") {
+    failures.push(`${path} must be a boolean.`);
+    return false;
+  }
+  return value;
+};
+var expectExactKeys = (object, expected, path, failures) => {
+  const expectedSet = new Set(expected);
+  for (const key of Object.keys(object)) {
+    if (!expectedSet.has(key))
+      failures.push(`${path}.${key} is not supported.`);
+  }
+  for (const key of expected) {
+    if (!(key in object)) failures.push(`${path}.${key} is required.`);
+  }
+};
+var isReleaseStage = (value) => typeof value === "string" && releaseStages.includes(value);
+var isReleaseStatus = (value) => typeof value === "string" && releaseStatuses.includes(value);
+function parseReleaseContract(value) {
+  const failures = [];
+  const root2 = objectAt(value, "release", failures);
+  const topLevelKeys = [
+    "schemaVersion",
+    "recordKind",
+    "releaseId",
+    "createdAt",
+    "mutableStateAuthority",
+    "outcome",
+    "requiredGates",
+    "acceptanceCriteria",
+    "connectedSystems",
+    "review",
+    "controllerAuthority",
+    "authorityContract",
+    "externalActionLocks",
+    "evidencePolicy"
+  ];
+  expectExactKeys(root2, topLevelKeys, "release", failures);
+  if (root2.schemaVersion !== 1)
+    failures.push("release.schemaVersion must be 1.");
+  if (root2.recordKind !== "veroxa_release_contract") {
+    failures.push("release.recordKind must be veroxa_release_contract.");
+  }
+  const releaseId = stringAt2(root2.releaseId, "release.releaseId", failures, 3);
+  if (!/^[a-z0-9][a-z0-9-]{2,80}$/.test(releaseId)) {
+    failures.push(
+      "release.releaseId must be a lowercase kebab-case identifier."
+    );
+  }
+  const createdAt = stringAt2(root2.createdAt, "release.createdAt", failures);
+  if (Number.isNaN(Date.parse(createdAt))) {
+    failures.push("release.createdAt must be an ISO-8601 timestamp.");
+  }
+  stringAt2(root2.outcome, "release.outcome", failures, 20);
+  const authority = objectAt(
+    root2.mutableStateAuthority,
+    "release.mutableStateAuthority",
+    failures
+  );
+  expectExactKeys(
+    authority,
+    [
+      "kind",
+      "repository",
+      "issueNumber",
+      "url",
+      "eventMarker",
+      "issueBodySha256",
+      "genesisCommentId",
+      "genesisEventSha256",
+      "durablePrefixAnchor",
+      "durableCheckpointHighWater"
+    ],
+    "release.mutableStateAuthority",
+    failures
+  );
+  if (authority.kind !== "github_issue") {
+    failures.push("release.mutableStateAuthority.kind must be github_issue.");
+  }
+  const repository2 = stringAt2(
+    authority.repository,
+    "release.mutableStateAuthority.repository",
+    failures,
+    3
+  );
+  if (repository2 !== "farazmunirgohar-vxa/Veroxa") {
+    failures.push(
+      "release ledger must remain in the canonical Veroxa repository."
+    );
+  }
+  if (typeof authority.issueNumber !== "number" || !Number.isInteger(authority.issueNumber) || authority.issueNumber < 1) {
+    failures.push(
+      "release.mutableStateAuthority.issueNumber must be positive."
+    );
+  }
+  const issueUrl = stringAt2(
+    authority.url,
+    "release.mutableStateAuthority.url",
+    failures
+  );
+  const expectedIssueUrl = `https://github.com/${repository2}/issues/${String(authority.issueNumber)}`;
+  if (issueUrl !== expectedIssueUrl) {
+    failures.push(
+      "release.mutableStateAuthority.url must match its repository and issue number."
+    );
+  }
+  if (authority.eventMarker !== "veroxa-release-transition:v1") {
+    failures.push(
+      "release.mutableStateAuthority.eventMarker must be veroxa-release-transition:v1."
+    );
+  }
+  if (typeof authority.issueBodySha256 !== "string" || !/^[a-f0-9]{64}$/.test(authority.issueBodySha256)) {
+    failures.push(
+      "release.mutableStateAuthority.issueBodySha256 must be a lowercase SHA-256 digest."
+    );
+  }
+  if (typeof authority.genesisCommentId !== "number" || !Number.isInteger(authority.genesisCommentId) || authority.genesisCommentId < 1) {
+    failures.push(
+      "release.mutableStateAuthority.genesisCommentId must be positive."
+    );
+  }
+  const checkpointHighWater = objectAt(
+    authority.durableCheckpointHighWater,
+    "release.mutableStateAuthority.durableCheckpointHighWater",
+    failures
+  );
+  expectExactKeys(
+    checkpointHighWater,
+    [
+      "runId",
+      "runAttempt",
+      "checkRunId",
+      "artifactId",
+      "artifactName",
+      "artifactDigest",
+      "headSha",
+      "contractSha256",
+      "eventCount",
+      "finalCommentId",
+      "finalEventSha256"
+    ],
+    "release.mutableStateAuthority.durableCheckpointHighWater",
+    failures
+  );
+  for (const key of [
+    "runId",
+    "runAttempt",
+    "checkRunId",
+    "artifactId",
+    "eventCount",
+    "finalCommentId"
+  ]) {
+    if (typeof checkpointHighWater[key] !== "number" || !Number.isInteger(checkpointHighWater[key]) || checkpointHighWater[key] < 1) {
+      failures.push(
+        `release.mutableStateAuthority.durableCheckpointHighWater.${key} must be positive.`
+      );
+    }
+  }
+  if (typeof checkpointHighWater.headSha !== "string" || !/^[a-f0-9]{40}$/.test(checkpointHighWater.headSha)) {
+    failures.push(
+      "release.mutableStateAuthority.durableCheckpointHighWater.headSha must be a lowercase commit."
+    );
+  }
+  for (const key of ["contractSha256", "finalEventSha256"]) {
+    if (typeof checkpointHighWater[key] !== "string" || !/^[a-f0-9]{64}$/.test(checkpointHighWater[key])) {
+      failures.push(
+        `release.mutableStateAuthority.durableCheckpointHighWater.${key} must be a lowercase SHA-256 digest.`
+      );
+    }
+  }
+  if (typeof checkpointHighWater.artifactDigest !== "string" || !/^sha256:[a-f0-9]{64}$/.test(checkpointHighWater.artifactDigest)) {
+    failures.push(
+      "release.mutableStateAuthority.durableCheckpointHighWater.artifactDigest must be a GitHub SHA-256 digest."
+    );
+  }
+  const expectedCheckpointArtifactName = `veroxa-release-checkpoint-v1-${releaseId}-${String(checkpointHighWater.headSha)}-${String(checkpointHighWater.runId)}-${String(checkpointHighWater.runAttempt)}`;
+  if (checkpointHighWater.artifactName !== expectedCheckpointArtifactName) {
+    failures.push(
+      "release durable checkpoint artifact name does not match its release, head, run, and attempt."
+    );
+  }
+  if (typeof authority.genesisEventSha256 !== "string" || !/^[a-f0-9]{64}$/.test(authority.genesisEventSha256)) {
+    failures.push(
+      "release.mutableStateAuthority.genesisEventSha256 must be a lowercase SHA-256 digest."
+    );
+  }
+  const prefixAnchor = objectAt(
+    authority.durablePrefixAnchor,
+    "release.mutableStateAuthority.durablePrefixAnchor",
+    failures
+  );
+  expectExactKeys(
+    prefixAnchor,
+    [
+      "eventCount",
+      "finalCommentId",
+      "finalEventSha256",
+      "checkpointContinuityStartedAt"
+    ],
+    "release.mutableStateAuthority.durablePrefixAnchor",
+    failures
+  );
+  if (typeof prefixAnchor.eventCount !== "number" || !Number.isInteger(prefixAnchor.eventCount) || prefixAnchor.eventCount < 1) {
+    failures.push(
+      "release.mutableStateAuthority.durablePrefixAnchor.eventCount must be positive."
+    );
+  }
+  if (typeof prefixAnchor.finalCommentId !== "number" || !Number.isInteger(prefixAnchor.finalCommentId) || prefixAnchor.finalCommentId < 1) {
+    failures.push(
+      "release.mutableStateAuthority.durablePrefixAnchor.finalCommentId must be positive."
+    );
+  }
+  if (typeof prefixAnchor.finalEventSha256 !== "string" || !/^[a-f0-9]{64}$/.test(prefixAnchor.finalEventSha256)) {
+    failures.push(
+      "release.mutableStateAuthority.durablePrefixAnchor.finalEventSha256 must be a lowercase SHA-256 digest."
+    );
+  }
+  const continuityStartedAt = stringAt2(
+    prefixAnchor.checkpointContinuityStartedAt,
+    "release.mutableStateAuthority.durablePrefixAnchor.checkpointContinuityStartedAt",
+    failures
+  );
+  if (Number.isNaN(Date.parse(continuityStartedAt)) || !Number.isNaN(Date.parse(createdAt)) && Date.parse(continuityStartedAt) < Date.parse(createdAt)) {
+    failures.push(
+      "release durable checkpoint continuity start must be an ISO-8601 timestamp at or after release creation."
+    );
+  }
+  if (typeof prefixAnchor.eventCount === "number" && prefixAnchor.eventCount === 1 && (prefixAnchor.finalCommentId !== authority.genesisCommentId || prefixAnchor.finalEventSha256 !== authority.genesisEventSha256)) {
+    failures.push(
+      "a one-event durable prefix anchor must equal the pinned genesis event."
+    );
+  }
+  if (typeof prefixAnchor.eventCount === "number" && typeof checkpointHighWater.eventCount === "number" && checkpointHighWater.eventCount > prefixAnchor.eventCount) {
+    failures.push(
+      "release durable checkpoint high-water cannot exceed the pinned ledger prefix."
+    );
+  }
+  if (!Array.isArray(root2.requiredGates)) {
+    failures.push("release.requiredGates must be an array.");
+  } else if (root2.requiredGates.length !== releaseStages.length || root2.requiredGates.some((gate, index) => gate !== releaseStages[index])) {
+    failures.push(
+      "release.requiredGates must contain the complete ordered v1 gate sequence."
+    );
+  }
+  if (!Array.isArray(root2.acceptanceCriteria) || root2.acceptanceCriteria.length < 3 || root2.acceptanceCriteria.some(
+    (criterion) => typeof criterion !== "string" || criterion.trim().length < 10
+  )) {
+    failures.push(
+      "release.acceptanceCriteria must contain at least three measurable strings."
+    );
+  } else if (new Set(root2.acceptanceCriteria).size !== root2.acceptanceCriteria.length) {
+    failures.push("release.acceptanceCriteria must not contain duplicates.");
+  }
+  const systems = objectAt(
+    root2.connectedSystems,
+    "release.connectedSystems",
+    failures
+  );
+  expectExactKeys(
+    systems,
+    ["github", "supabase", "sites"],
+    "release.connectedSystems",
+    failures
+  );
+  const github = objectAt(
+    systems.github,
+    "release.connectedSystems.github",
+    failures
+  );
+  const supabase = objectAt(
+    systems.supabase,
+    "release.connectedSystems.supabase",
+    failures
+  );
+  const sites = objectAt(
+    systems.sites,
+    "release.connectedSystems.sites",
+    failures
+  );
+  expectExactKeys(
+    github,
+    ["repository", "branch", "pullRequestNumber", "sourceBranch"],
+    "release.connectedSystems.github",
+    failures
+  );
+  expectExactKeys(
+    supabase,
+    ["projectId", "plan"],
+    "release.connectedSystems.supabase",
+    failures
+  );
+  expectExactKeys(
+    sites,
+    ["projectId", "liveUrl"],
+    "release.connectedSystems.sites",
+    failures
+  );
+  if (github.repository !== repository2 || github.branch !== "main") {
+    failures.push(
+      "release GitHub system must match the ledger repository and main branch."
+    );
+  }
+  if (typeof github.pullRequestNumber !== "number" || !Number.isInteger(github.pullRequestNumber) || github.pullRequestNumber < 1) {
+    failures.push(
+      "release.connectedSystems.github.pullRequestNumber must be positive."
+    );
+  }
+  const sourceBranch = stringAt2(
+    github.sourceBranch,
+    "release.connectedSystems.github.sourceBranch",
+    failures,
+    3
+  );
+  if (!/^[A-Za-z0-9._/-]+$/.test(sourceBranch) || sourceBranch === "main") {
+    failures.push(
+      "release.connectedSystems.github.sourceBranch must be a non-main branch name."
+    );
+  }
+  stringAt2(
+    supabase.projectId,
+    "release.connectedSystems.supabase.projectId",
+    failures,
+    10
+  );
+  if (supabase.projectId !== "mwqkhsvdezeykdpqhqec") {
+    failures.push(
+      "release Supabase projectId drifted from connected production."
+    );
+  }
+  if (supabase.plan !== "pro")
+    failures.push("release Supabase plan must remain pro.");
+  const liveUrl = stringAt2(
+    sites.liveUrl,
+    "release.connectedSystems.sites.liveUrl",
+    failures
+  );
+  if (!liveUrl.startsWith("https://")) {
+    failures.push("release Sites liveUrl must use HTTPS.");
+  }
+  stringAt2(
+    sites.projectId,
+    "release.connectedSystems.sites.projectId",
+    failures,
+    10
+  );
+  if (sites.projectId !== "appgprj_6a53d07c7c28819182801cf35dfd30de" || liveUrl !== "https://veroxasystems.com") {
+    failures.push(
+      "release Sites project or live URL drifted from connected production."
+    );
+  }
+  const review = objectAt(root2.review, "release.review", failures);
+  expectExactKeys(
+    review,
+    [
+      "required",
+      "route",
+      "copilotQuotaAvailable",
+      "exactHeadRequired",
+      "materialFixRequiresFreshReview"
+    ],
+    "release.review",
+    failures
+  );
+  const copilotQuotaAvailable = booleanAt(
+    review.copilotQuotaAvailable,
+    "release.review.copilotQuotaAvailable",
+    failures
+  );
+  if (booleanAt(review.required, "release.review.required", failures) !== true || review.route !== "independent_agent" && review.route !== "copilot" || booleanAt(
+    review.exactHeadRequired,
+    "release.review.exactHeadRequired",
+    failures
+  ) !== true || booleanAt(
+    review.materialFixRequiresFreshReview,
+    "release.review.materialFixRequiresFreshReview",
+    failures
+  ) !== true) {
+    failures.push(
+      "release.review must preserve an approved exact-head review route."
+    );
+  }
+  if (copilotQuotaAvailable === false && review.route !== "independent_agent" || copilotQuotaAvailable === true && review.route !== "copilot") {
+    failures.push(
+      "release.review route must match the recorded Copilot quota state."
+    );
+  }
+  const controller = objectAt(
+    root2.controllerAuthority,
+    "release.controllerAuthority",
+    failures
+  );
+  expectExactKeys(
+    controller,
+    [
+      "workflowPath",
+      "workflowName",
+      "dispatcherLogin",
+      "dispatcherId",
+      "commentAuthorLogin",
+      "commentAuthorId",
+      "commentAuthorType",
+      "requestMarker",
+      "provenanceEvidenceKind",
+      "provenanceArtifactPrefix",
+      "bootstrapOwnerEventsAllowedThroughMerge",
+      "controllerRequiredAfterMerge"
+    ],
+    "release.controllerAuthority",
+    failures
+  );
+  if (controller.workflowPath !== ".github/workflows/release-controller.yml" || controller.workflowName !== "Release Controller" || controller.dispatcherLogin !== "farazmunirgohar-vxa" || controller.dispatcherId !== 287048686 || controller.commentAuthorLogin !== "github-actions[bot]" || controller.commentAuthorId !== 41898282 || controller.commentAuthorType !== "Bot" || controller.requestMarker !== "veroxa-controller-request:v1" || controller.provenanceEvidenceKind !== "controller_operation" || controller.provenanceArtifactPrefix !== "veroxa-controller-operation-v1" || controller.bootstrapOwnerEventsAllowedThroughMerge !== true || controller.controllerRequiredAfterMerge !== true) {
+    failures.push(
+      "release.controllerAuthority must pin the reviewed owner-dispatched GitHub Actions controller and post-merge cutover."
+    );
+  }
+  const roles = objectAt(
+    root2.authorityContract,
+    "release.authorityContract",
+    failures
+  );
+  expectExactKeys(
+    roles,
+    [
+      "momoOwnerAccount",
+      "momoOwnerEvidenceClass",
+      "clientCanConfirmRestaurantTruth",
+      "teamCanConfirmRestaurantTruth",
+      "adminUiAuthorized",
+      "mediaUploadDependsOnConnectedPlatforms"
+    ],
+    "release.authorityContract",
+    failures
+  );
+  if (roles.momoOwnerAccount !== "faraz.munir.gohar@icloud.com" || roles.momoOwnerEvidenceClass !== "real_owner" || roles.clientCanConfirmRestaurantTruth !== true || roles.teamCanConfirmRestaurantTruth !== false || roles.adminUiAuthorized !== false || roles.mediaUploadDependsOnConnectedPlatforms !== false) {
+    failures.push(
+      "release.authorityContract weakens or misstates the active role boundary."
+    );
+  }
+  const locks = objectAt(
+    root2.externalActionLocks,
+    "release.externalActionLocks",
+    failures
+  );
+  expectExactKeys(
+    locks,
+    [
+      "providerConnections",
+      "providerWrites",
+      "externalScheduling",
+      "posting",
+      "publishing",
+      "messaging",
+      "reviewReplies",
+      "websiteWrites",
+      "advertising"
+    ],
+    "release.externalActionLocks",
+    failures
+  );
+  for (const [name, allowed] of Object.entries(locks)) {
+    if (allowed !== false)
+      failures.push(`release.externalActionLocks.${name} must remain false.`);
+  }
+  const evidence = objectAt(
+    root2.evidencePolicy,
+    "release.evidencePolicy",
+    failures
+  );
+  expectExactKeys(
+    evidence,
+    [
+      "connectedReadbackOutranksRepositorySnapshots",
+      "sourceIntentIsNotProductionEvidence",
+      "failedAttemptsRemainInLedger",
+      "unchangedPlatformsRequireReadback",
+      "secretsAndPrivatePayloadsForbidden",
+      "ledgerTailBoundIntoAttestation"
+    ],
+    "release.evidencePolicy",
+    failures
+  );
+  for (const [name, enabled] of Object.entries(evidence)) {
+    if (enabled !== true)
+      failures.push(`release.evidencePolicy.${name} must remain true.`);
+  }
+  if (failures.length > 0) {
+    throw new Error(`Invalid release contract:
+- ${failures.join("\n- ")}`);
+  }
+  return value;
+}
+function validateReleaseTransition(from, to, status) {
+  if (!isReleaseStage(from)) {
+    throw new Error(`Invalid release stage: ${String(from)}.`);
+  }
+  if (!isReleaseStage(to)) {
+    throw new Error(`Invalid release stage: ${String(to)}.`);
+  }
+  if (!isReleaseStatus(status)) {
+    throw new Error(`Invalid release status: ${String(status)}.`);
+  }
+  const fromIndex = releaseStages.indexOf(from);
+  const toIndex = releaseStages.indexOf(to);
+  const isReviewedReset = from === "reviewed" && to === "built" && status === "WORKING";
+  if (!isReviewedReset && (toIndex < fromIndex || toIndex > fromIndex + 1)) {
+    throw new Error(`Invalid release transition: ${from} -> ${to}.`);
+  }
+  if (status === "BLOCKED" && to !== from) {
+    throw new Error(
+      "BLOCKED status must record a failure at the current gate."
+    );
+  }
+  if (to === "live_verified" && !(from === "live_verified" && (status === "BLOCKED" || status === "LIVE_VERIFIED") || from !== "live_verified" && status === "LIVE_VERIFIED")) {
+    throw new Error(
+      "The live_verified gate requires LIVE_VERIFIED status except for a same-gate blocker."
+    );
+  }
+  if (to === "closed" && status !== "CLOSED") {
+    throw new Error("The closed gate requires CLOSED status.");
+  }
+  if (toIndex < releaseStages.indexOf("live_verified") && (status === "LIVE_VERIFIED" || status === "CLOSED")) {
+    throw new Error(`${status} cannot be used before the live_verified gate.`);
+  }
+}
+
+// scripts/src/release-checkpoint.ts
+var checkpointAdmissionClasses = [
+  "draft_checkpoint",
+  "reviewed_candidate",
+  "postmerge_evidence"
+];
+var commitPattern3 = /^[a-f0-9]{40}$/;
+var isObject5 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var exactKeys3 = (value, expected, path) => {
+  const keys = new Set(expected);
+  for (const key of Object.keys(value)) {
+    if (!keys.has(key)) throw new Error(`${path}.${key} is not supported.`);
+  }
+  for (const key of expected) {
+    if (!(key in value)) throw new Error(`${path}.${key} is required.`);
+  }
+};
+var stringAt3 = (value, path) => {
+  if (typeof value !== "string" || value.length === 0) {
+    throw new Error(`${path} must be a non-empty string.`);
+  }
+  return value;
+};
+var positiveIntegerAt = (value, path) => {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+    throw new Error(`${path} must be a positive integer.`);
+  }
+  return value;
+};
+var commitAt3 = (value, path) => {
+  const commit = stringAt3(value, path);
+  if (!commitPattern3.test(commit)) {
+    throw new Error(`${path} must be a lowercase 40-character commit.`);
+  }
+  return commit;
+};
+function parseReleaseCheckpointAdmission(value) {
+  if (!isObject5(value)) {
+    throw new Error("release checkpoint admission must be an object.");
+  }
+  const commonKeys = [
+    "schemaVersion",
+    "recordKind",
+    "repository",
+    "workflowPath",
+    "workflowRef",
+    "runId",
+    "runAttempt",
+    "eventName",
+    "ref",
+    "workflowHead",
+    "releaseCandidateHead",
+    "pullRequestNumber",
+    "requiredGate",
+    "admissionClass"
+  ];
+  if (value.schemaVersion !== 1 && value.schemaVersion !== 2) {
+    throw new Error("releaseCheckpointAdmission.schemaVersion must be 1 or 2.");
+  }
+  exactKeys3(
+    value,
+    value.schemaVersion === 2 ? [...commonKeys, "baseCommit", "integrationCommit"] : [...commonKeys, "integrationCommit"],
+    "releaseCheckpointAdmission"
+  );
+  if (value.recordKind !== "veroxa_release_checkpoint_admission") {
+    throw new Error(
+      "releaseCheckpointAdmission.recordKind must be veroxa_release_checkpoint_admission."
+    );
+  }
+  const eventNames = [
+    "pull_request",
+    "push",
+    "issue_comment",
+    "issues",
+    "workflow_dispatch"
+  ];
+  if (!eventNames.includes(value.eventName)) {
+    throw new Error("releaseCheckpointAdmission.eventName is invalid.");
+  }
+  if (!checkpointAdmissionClasses.includes(
+    value.admissionClass
+  )) {
+    throw new Error("releaseCheckpointAdmission.admissionClass is invalid.");
+  }
+  if (!isReleaseStage(value.requiredGate)) {
+    throw new Error("releaseCheckpointAdmission.requiredGate is invalid.");
+  }
+  const integrationCommit = value.integrationCommit === null ? null : commitAt3(
+    value.integrationCommit,
+    "releaseCheckpointAdmission.integrationCommit"
+  );
+  const baseCommit = value.schemaVersion === 1 ? null : value.baseCommit === null ? null : commitAt3(value.baseCommit, "releaseCheckpointAdmission.baseCommit");
+  const parsed = {
+    schemaVersion: value.schemaVersion,
+    recordKind: "veroxa_release_checkpoint_admission",
+    repository: stringAt3(
+      value.repository,
+      "releaseCheckpointAdmission.repository"
+    ),
+    workflowPath: stringAt3(
+      value.workflowPath,
+      "releaseCheckpointAdmission.workflowPath"
+    ),
+    workflowRef: stringAt3(
+      value.workflowRef,
+      "releaseCheckpointAdmission.workflowRef"
+    ),
+    runId: positiveIntegerAt(value.runId, "releaseCheckpointAdmission.runId"),
+    runAttempt: positiveIntegerAt(
+      value.runAttempt,
+      "releaseCheckpointAdmission.runAttempt"
+    ),
+    eventName: value.eventName,
+    ref: stringAt3(value.ref, "releaseCheckpointAdmission.ref"),
+    workflowHead: commitAt3(
+      value.workflowHead,
+      "releaseCheckpointAdmission.workflowHead"
+    ),
+    releaseCandidateHead: commitAt3(
+      value.releaseCandidateHead,
+      "releaseCheckpointAdmission.releaseCandidateHead"
+    ),
+    baseCommit,
+    integrationCommit,
+    pullRequestNumber: positiveIntegerAt(
+      value.pullRequestNumber,
+      "releaseCheckpointAdmission.pullRequestNumber"
+    ),
+    requiredGate: value.requiredGate,
+    admissionClass: value.admissionClass
+  };
+  if (parsed.repository !== "farazmunirgohar-vxa/Veroxa") {
+    throw new Error("release checkpoint repository is not canonical.");
+  }
+  if (parsed.workflowPath !== ".github/workflows/ci.yml") {
+    throw new Error("release checkpoint workflow path is not canonical CI.");
+  }
+  if (!parsed.workflowRef.startsWith(
+    `${parsed.repository}/${parsed.workflowPath}@`
+  )) {
+    throw new Error("release checkpoint workflow ref is not canonical CI.");
+  }
+  if (parsed.eventName === "pull_request" && parsed.ref !== `refs/pull/${parsed.pullRequestNumber}/merge` || parsed.eventName !== "pull_request" && parsed.ref !== "refs/heads/main") {
+    throw new Error("release checkpoint Git ref does not match its event.");
+  }
+  if (parsed.schemaVersion === 2 && (parsed.eventName === "pull_request" && parsed.baseCommit === null || parsed.eventName !== "pull_request" && parsed.baseCommit !== null)) {
+    throw new Error(
+      "release checkpoint base commit does not match its event scope."
+    );
+  }
+  if (parsed.admissionClass === "draft_checkpoint" && parsed.requiredGate !== "built") {
+    throw new Error("draft checkpoints must require the built gate.");
+  }
+  if (parsed.admissionClass === "reviewed_candidate" && parsed.requiredGate !== "reviewed") {
+    throw new Error("reviewed candidates must require the reviewed gate.");
+  }
+  if (parsed.admissionClass === "postmerge_evidence" && parsed.requiredGate !== "merged") {
+    throw new Error("postmerge evidence must require the merged gate.");
+  }
+  if (parsed.admissionClass === "postmerge_evidence" && parsed.integrationCommit === null) {
+    throw new Error("postmerge evidence must bind the integration commit.");
+  }
+  if (parsed.admissionClass !== "postmerge_evidence" && parsed.integrationCommit !== null) {
+    throw new Error(
+      "premerge checkpoints must not claim an integration commit."
+    );
+  }
+  if (parsed.admissionClass === "postmerge_evidence" && parsed.eventName === "pull_request" || parsed.admissionClass !== "postmerge_evidence" && parsed.eventName !== "pull_request") {
+    throw new Error(
+      "release checkpoint admission class does not match its trusted event scope."
+    );
+  }
+  return parsed;
+}
+
+// scripts/src/release-ledger.ts
+import { createHash } from "node:crypto";
+var releaseEventMarker = "veroxa-release-transition:v1";
+var releaseLedgerMarker = "veroxa-release-ledger:v1";
+var isObject6 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var exactKeys4 = (object, expected, path) => {
+  const expectedSet = new Set(expected);
+  for (const key of Object.keys(object)) {
+    if (!expectedSet.has(key))
+      throw new Error(`${path}.${key} is not supported.`);
+  }
+  for (const key of expected) {
+    if (!(key in object)) throw new Error(`${path}.${key} is required.`);
+  }
+};
+var requiredString = (value, path, minLength = 1) => {
+  if (typeof value !== "string" || value.trim().length < minLength) {
+    throw new Error(
+      `${path} must be a string of at least ${minLength} characters.`
+    );
+  }
+  return value;
+};
+var sha256Pattern = /^[a-f0-9]{64}$/;
+var commitPattern4 = /^[a-f0-9]{40}$/;
+var stableJsonValue = (value) => {
+  if (Array.isArray(value)) return value.map(stableJsonValue);
+  if (!isObject6(value)) return value;
+  return Object.fromEntries(
+    Object.keys(value).sort().map((key) => [key, stableJsonValue(value[key])])
+  );
+};
+var stableJson = (value) => JSON.stringify(stableJsonValue(value));
+var releaseEventSha256 = (event) => createHash("sha256").update(stableJson(event)).digest("hex");
+function controllerOperationEvidence(contract, event) {
+  const matching = event.evidence.filter(
+    (item) => item.kind === contract.controllerAuthority.provenanceEvidenceKind
+  );
+  if (matching.length !== 1) {
+    throw new Error(
+      `release event ${event.sequence} must contain exactly one controller provenance record.`
+    );
+  }
+  const evidence = matching[0];
+  const escapedRepository = contract.mutableStateAuthority.repository.replace(
+    /[.*+?^${}()|[\]\\]/gu,
+    "\\$&"
+  );
+  if (!evidence.digest || !sha256Pattern.test(evidence.digest) || !new RegExp(
+    `^https://github\\.com/${escapedRepository}/actions/runs/[1-9][0-9]*/attempts/[1-9][0-9]*$`,
+    "u"
+  ).test(evidence.url)) {
+    throw new Error(
+      `release event ${event.sequence} controller provenance is malformed.`
+    );
+  }
+  return evidence;
+}
+function parseReleaseLedgerTailCommitment(value) {
+  if (!isObject6(value))
+    throw new Error("release ledger tail must be an object.");
+  exactKeys4(
+    value,
+    [
+      "schemaVersion",
+      "recordKind",
+      "releaseId",
+      "issueNumber",
+      "eventCount",
+      "finalCommentId",
+      "finalEventSha256",
+      "candidateHead",
+      "mergeCommit",
+      "currentGate",
+      "status"
+    ],
+    "releaseLedgerTail"
+  );
+  if (value.schemaVersion !== 1) {
+    throw new Error("releaseLedgerTail.schemaVersion must be 1.");
+  }
+  if (value.recordKind !== "veroxa_release_ledger_tail") {
+    throw new Error(
+      "releaseLedgerTail.recordKind must be veroxa_release_ledger_tail."
+    );
+  }
+  const releaseId = requiredString(
+    value.releaseId,
+    "releaseLedgerTail.releaseId",
+    3
+  );
+  for (const [field, fieldValue] of [
+    ["issueNumber", value.issueNumber],
+    ["eventCount", value.eventCount],
+    ["finalCommentId", value.finalCommentId]
+  ]) {
+    if (typeof fieldValue !== "number" || !Number.isInteger(fieldValue) || fieldValue < 1) {
+      throw new Error(`releaseLedgerTail.${field} must be a positive integer.`);
+    }
+  }
+  if (typeof value.finalEventSha256 !== "string" || !sha256Pattern.test(value.finalEventSha256)) {
+    throw new Error(
+      "releaseLedgerTail.finalEventSha256 must be a lowercase SHA-256 digest."
+    );
+  }
+  if (value.candidateHead !== null && (typeof value.candidateHead !== "string" || !commitPattern4.test(value.candidateHead))) {
+    throw new Error(
+      "releaseLedgerTail.candidateHead must be null or a lowercase 40-character commit."
+    );
+  }
+  if (value.mergeCommit !== null && (typeof value.mergeCommit !== "string" || !commitPattern4.test(value.mergeCommit))) {
+    throw new Error(
+      "releaseLedgerTail.mergeCommit must be null or a lowercase 40-character commit."
+    );
+  }
+  if (!isReleaseStage(value.currentGate)) {
+    throw new Error("releaseLedgerTail.currentGate is invalid.");
+  }
+  if (!isReleaseStatus(value.status)) {
+    throw new Error("releaseLedgerTail.status is invalid.");
+  }
+  return {
+    schemaVersion: 1,
+    recordKind: "veroxa_release_ledger_tail",
+    releaseId,
+    issueNumber: value.issueNumber,
+    eventCount: value.eventCount,
+    finalCommentId: value.finalCommentId,
+    finalEventSha256: value.finalEventSha256,
+    candidateHead: value.candidateHead,
+    mergeCommit: value.mergeCommit,
+    currentGate: value.currentGate,
+    status: value.status
+  };
+}
+var createReleaseLedgerTailCommitment = (contract, state) => ({
+  schemaVersion: 1,
+  recordKind: "veroxa_release_ledger_tail",
+  releaseId: contract.releaseId,
+  issueNumber: contract.mutableStateAuthority.issueNumber,
+  eventCount: state.eventCount,
+  finalCommentId: state.lastEventCommentId,
+  finalEventSha256: state.lastEventSha256,
+  candidateHead: state.candidateHead,
+  mergeCommit: state.mergeCommit,
+  currentGate: state.currentGate,
+  status: state.status
+});
+var requiredEvidence = {
+  planned: ["release_contract", "connected_baseline"],
+  built: ["candidate_head", "build_validation"],
+  reviewed: ["independent_review", "hosted_workflows"],
+  merged: ["merge_commit"],
+  database_applied: ["supabase_readback"],
+  site_deployed: ["sites_deployment"],
+  live_verified: ["live_readback", "role_lock_verification"],
+  closed: ["closeout_summary"]
+};
+var recoveryEvidence = {
+  planned: ["recovery_validation"],
+  built: ["candidate_head", "fix_validation"],
+  reviewed: ["independent_review", "hosted_workflows"],
+  merged: ["merge_commit"],
+  database_applied: ["supabase_readback"],
+  site_deployed: ["sites_deployment"],
+  live_verified: ["live_readback", "role_lock_verification"],
+  closed: ["closeout_summary"]
+};
+function parseReleaseEvent(value) {
+  if (!isObject6(value)) throw new Error("release event must be an object.");
+  exactKeys4(
+    value,
+    [
+      "schemaVersion",
+      "recordKind",
+      "releaseId",
+      "sequence",
+      "from",
+      "to",
+      "status",
+      "candidateHead",
+      "occurredAt",
+      "previousEventSha256",
+      "evidence",
+      "blocker"
+    ],
+    "releaseEvent"
+  );
+  if (value.schemaVersion !== 1)
+    throw new Error("releaseEvent.schemaVersion must be 1.");
+  if (value.recordKind !== "veroxa_release_transition") {
+    throw new Error(
+      "releaseEvent.recordKind must be veroxa_release_transition."
+    );
+  }
+  const releaseId = requiredString(
+    value.releaseId,
+    "releaseEvent.releaseId",
+    3
+  );
+  if (!/^[a-z0-9][a-z0-9-]{2,80}$/.test(releaseId)) {
+    throw new Error("releaseEvent.releaseId must be lowercase kebab-case.");
+  }
+  if (typeof value.sequence !== "number" || !Number.isInteger(value.sequence) || value.sequence < 0) {
+    throw new Error("releaseEvent.sequence must be a non-negative integer.");
+  }
+  if (value.from !== null && !isReleaseStage(value.from)) {
+    throw new Error("releaseEvent.from must be null or a valid release stage.");
+  }
+  if (!isReleaseStage(value.to))
+    throw new Error("releaseEvent.to is not a valid release stage.");
+  if (!isReleaseStatus(value.status)) {
+    throw new Error("releaseEvent.status is not a valid release status.");
+  }
+  if (value.candidateHead !== null) {
+    if (typeof value.candidateHead !== "string" || !commitPattern4.test(value.candidateHead)) {
+      throw new Error(
+        "releaseEvent.candidateHead must be null or a lowercase 40-character commit."
+      );
+    }
+  }
+  const occurredAt = requiredString(
+    value.occurredAt,
+    "releaseEvent.occurredAt"
+  );
+  if (Number.isNaN(Date.parse(occurredAt))) {
+    throw new Error("releaseEvent.occurredAt must be an ISO-8601 timestamp.");
+  }
+  if (value.previousEventSha256 !== null) {
+    if (typeof value.previousEventSha256 !== "string" || !sha256Pattern.test(value.previousEventSha256)) {
+      throw new Error(
+        "releaseEvent.previousEventSha256 must be null or a lowercase SHA-256 digest."
+      );
+    }
+  }
+  if (!Array.isArray(value.evidence) || value.evidence.length === 0) {
+    throw new Error(
+      "releaseEvent.evidence must contain at least one evidence item."
+    );
+  }
+  const evidence = value.evidence.map((item, index) => {
+    if (!isObject6(item))
+      throw new Error(`releaseEvent.evidence[${index}] must be an object.`);
+    exactKeys4(
+      item,
+      ["kind", "url", "description", "digest"],
+      `releaseEvent.evidence[${index}]`
+    );
+    const kind = requiredString(
+      item.kind,
+      `releaseEvent.evidence[${index}].kind`,
+      3
+    );
+    const url = requiredString(
+      item.url,
+      `releaseEvent.evidence[${index}].url`,
+      10
+    );
+    if (!url.startsWith("https://")) {
+      throw new Error(`releaseEvent.evidence[${index}].url must use HTTPS.`);
+    }
+    const description = requiredString(
+      item.description,
+      `releaseEvent.evidence[${index}].description`,
+      10
+    );
+    if (item.digest !== null) {
+      if (typeof item.digest !== "string" || !sha256Pattern.test(item.digest)) {
+        throw new Error(
+          `releaseEvent.evidence[${index}].digest must be null or a lowercase SHA-256 digest.`
+        );
+      }
+    }
+    return { kind, url, description, digest: item.digest };
+  });
+  if (new Set(evidence.map((item) => item.kind)).size !== evidence.length) {
+    throw new Error(
+      "releaseEvent.evidence kinds must be unique within an event."
+    );
+  }
+  let blocker = null;
+  if (value.blocker !== null) {
+    if (!isObject6(value.blocker))
+      throw new Error("releaseEvent.blocker must be null or an object.");
+    exactKeys4(
+      value.blocker,
+      ["summary", "nextSafeAction"],
+      "releaseEvent.blocker"
+    );
+    blocker = {
+      summary: requiredString(
+        value.blocker.summary,
+        "releaseEvent.blocker.summary",
+        10
+      ),
+      nextSafeAction: requiredString(
+        value.blocker.nextSafeAction,
+        "releaseEvent.blocker.nextSafeAction",
+        10
+      )
+    };
+  }
+  if (value.status === "BLOCKED" !== (blocker !== null)) {
+    throw new Error(
+      "BLOCKED events require a blocker, and other statuses forbid one."
+    );
+  }
+  return {
+    schemaVersion: 1,
+    recordKind: "veroxa_release_transition",
+    releaseId,
+    sequence: value.sequence,
+    from: value.from,
+    to: value.to,
+    status: value.status,
+    candidateHead: value.candidateHead,
+    occurredAt,
+    previousEventSha256: value.previousEventSha256,
+    evidence,
+    blocker
+  };
+}
+function formatReleaseEventComment(event) {
+  const parsed = parseReleaseEvent(event);
+  return `<!-- ${releaseEventMarker}
+${JSON.stringify(parsed, null, 2)}
+-->`;
+}
+function parseReleaseEventComment(body) {
+  const match = body.match(
+    /^<!-- veroxa-release-transition:v1\s*\n([\s\S]*?)\n-->\s*$/
+  );
+  if (!match?.[1]) {
+    throw new Error(
+      "transition comment must contain only one v1 structured event block."
+    );
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(match[1]);
+  } catch {
+    throw new Error("transition comment contains malformed JSON.");
+  }
+  return parseReleaseEvent(parsed);
+}
+var evidenceKinds = (event) => new Set(event.evidence.map((item) => item.kind));
+var requireEvidenceKinds = (event, kinds) => {
+  const present = evidenceKinds(event);
+  for (const kind of kinds) {
+    if (!present.has(kind)) {
+      throw new Error(
+        `release event ${event.sequence} is missing ${kind} evidence.`
+      );
+    }
+  }
+};
+var mergeCommitFromEvent = (event, repository2) => {
+  const evidence = event.evidence.find((item) => item.kind === "merge_commit");
+  if (!evidence) {
+    throw new Error(
+      `release event ${event.sequence} is missing typed merge_commit evidence.`
+    );
+  }
+  const prefix = `https://github.com/${repository2}/commit/`;
+  if (!evidence.url.startsWith(prefix)) {
+    throw new Error(
+      `release event ${event.sequence} merge_commit evidence must use the canonical commit URL.`
+    );
+  }
+  const commit = evidence.url.slice(prefix.length);
+  if (!commitPattern4.test(commit)) {
+    throw new Error(
+      `release event ${event.sequence} merge_commit evidence must bind an exact commit.`
+    );
+  }
+  return commit;
+};
+var assertPrefixAnchor = (points, anchor, label) => {
+  if (!Number.isInteger(anchor.eventCount) || anchor.eventCount < 1 || !Number.isInteger(anchor.finalCommentId) || anchor.finalCommentId < 1 || !sha256Pattern.test(anchor.finalEventSha256)) {
+    throw new Error(`${label} is malformed.`);
+  }
+  const point = points[anchor.eventCount - 1];
+  if (!point || point.finalCommentId !== anchor.finalCommentId || point.finalEventSha256 !== anchor.finalEventSha256) {
+    throw new Error(
+      `${label} is not an immutable prefix of the live release ledger.`
+    );
+  }
+  return point;
+};
+var assertTailPrefix = (contract, points, value) => {
+  const tail = parseReleaseLedgerTailCommitment(value);
+  if (tail.releaseId !== contract.releaseId || tail.issueNumber !== contract.mutableStateAuthority.issueNumber) {
+    throw new Error(
+      "prior release ledger checkpoint belongs to a different release authority."
+    );
+  }
+  const point = assertPrefixAnchor(
+    points,
+    tail,
+    "prior release ledger checkpoint"
+  );
+  const expected = {
+    schemaVersion: 1,
+    recordKind: "veroxa_release_ledger_tail",
+    releaseId: contract.releaseId,
+    issueNumber: contract.mutableStateAuthority.issueNumber,
+    eventCount: point.eventCount,
+    finalCommentId: point.finalCommentId,
+    finalEventSha256: point.finalEventSha256,
+    candidateHead: point.candidateHead,
+    mergeCommit: point.mergeCommit,
+    currentGate: point.currentGate,
+    status: point.status
+  };
+  if (stableJson(tail) !== stableJson(expected)) {
+    throw new Error(
+      "prior release ledger checkpoint metadata does not match its live prefix."
+    );
+  }
+};
+function validateReleaseLedger(contract, issue, comments, expectedCandidateHead = null, expectedTail = null, requiredPrefixTail = null) {
+  const authority = contract.mutableStateAuthority;
+  if (authority.eventMarker !== releaseEventMarker) {
+    throw new Error(
+      "release contract event marker does not match the v1 ledger parser."
+    );
+  }
+  if (issue.number !== authority.issueNumber || issue.url !== authority.url) {
+    throw new Error(
+      "GitHub issue identity does not match the release contract."
+    );
+  }
+  const expectedOwner = authority.repository.split("/")[0];
+  if (issue.authorLogin !== expectedOwner) {
+    throw new Error(
+      "release ledger issue must be owned by the canonical repository owner."
+    );
+  }
+  if (!issue.locked) {
+    throw new Error(
+      "release ledger issue must remain locked against public comments."
+    );
+  }
+  const liveIssueBodySha256 = createHash("sha256").update(issue.body, "utf8").digest("hex");
+  if (liveIssueBodySha256 !== authority.issueBodySha256) {
+    throw new Error(
+      "release ledger issue body does not match its immutable contract digest."
+    );
+  }
+  if (!issue.body.includes(`<!-- ${releaseLedgerMarker} -->`)) {
+    throw new Error(
+      "release ledger issue body is missing its immutable protocol marker."
+    );
+  }
+  if (!issue.body.includes(`Release ID: \`${contract.releaseId}\``)) {
+    throw new Error(
+      "release ledger issue body does not match the contract release ID."
+    );
+  }
+  if (/^\s*(?:[-*]\s*)?(?:Status|Release status|Current gate|Next gate|Blocker)\s*:/im.test(
+    issue.body
+  )) {
+    throw new Error(
+      "release ledger issue body must not duplicate mutable event state."
+    );
+  }
+  const markerComments = comments.filter(
+    (comment) => comment.body.includes(releaseEventMarker)
+  );
+  const eventComments = [];
+  for (const comment of markerComments) {
+    const isOwner = comment.authorLogin === expectedOwner;
+    const isController = comment.authorLogin === authority.repository.split("/")[0] ? false : comment.authorLogin === contract.controllerAuthority.commentAuthorLogin && comment.authorId === contract.controllerAuthority.commentAuthorId && comment.authorType === contract.controllerAuthority.commentAuthorType;
+    if (!isOwner && !isController) continue;
+    const event = parseReleaseEventComment(comment.body);
+    if (isOwner) {
+      const ownerBootstrapAllowed = !contract.controllerAuthority.controllerRequiredAfterMerge || contract.controllerAuthority.bootstrapOwnerEventsAllowedThroughMerge && releaseStages.indexOf(event.to) <= releaseStages.indexOf("merged") && (event.from === null || releaseStages.indexOf(event.from) < releaseStages.indexOf("merged"));
+      if (!ownerBootstrapAllowed) {
+        throw new Error(
+          `release event ${event.sequence} requires the pinned post-merge controller identity.`
+        );
+      }
+    } else {
+      controllerOperationEvidence(contract, event);
+    }
+    eventComments.push(comment);
+  }
+  eventComments.sort((left, right) => left.id - right.id);
+  if (eventComments.length === 0)
+    throw new Error("release ledger has no transition events.");
+  let previousEvent = null;
+  let previousHash = null;
+  let previousCreatedAt = 0;
+  let currentCandidate = null;
+  let mergeCommit = null;
+  const points = [];
+  for (let index = 0; index < eventComments.length; index += 1) {
+    const comment = eventComments[index];
+    if (!comment) throw new Error("release ledger event indexing failed.");
+    if (comment.createdAt !== comment.updatedAt) {
+      throw new Error(
+        `release event comment ${comment.id} was rewritten after creation.`
+      );
+    }
+    const createdAt = Date.parse(comment.createdAt);
+    if (Number.isNaN(createdAt) || createdAt < previousCreatedAt) {
+      throw new Error(
+        `release event comment ${comment.id} has an invalid timestamp order.`
+      );
+    }
+    const event = parseReleaseEventComment(comment.body);
+    if (event.releaseId !== contract.releaseId) {
+      throw new Error(
+        `release event ${event.sequence} belongs to the wrong release.`
+      );
+    }
+    if (event.sequence !== index) {
+      throw new Error(
+        `release event sequence fork or gap at comment ${comment.id}.`
+      );
+    }
+    const occurredAt = Date.parse(event.occurredAt);
+    if (Math.abs(occurredAt - createdAt) > 5 * 60 * 1e3) {
+      throw new Error(
+        `release event ${event.sequence} timestamp is not bound to its comment.`
+      );
+    }
+    if (index === 0) {
+      if (comment.id !== authority.genesisCommentId || event.from !== null || event.to !== "planned" || event.previousEventSha256 !== null) {
+        throw new Error(
+          "release ledger genesis does not match its immutable contract anchor."
+        );
+      }
+      const genesisHash = releaseEventSha256(event);
+      if (genesisHash !== authority.genesisEventSha256) {
+        throw new Error(
+          "release ledger genesis hash does not match its immutable contract anchor."
+        );
+      }
+    } else {
+      if (!previousEvent || !previousHash)
+        throw new Error("release ledger chain state is missing.");
+      if (previousEvent.to === "closed") {
+        throw new Error(
+          "the closed gate is terminal; later events require a new release."
+        );
+      }
+      if (event.from !== previousEvent.to) {
+        throw new Error(
+          `release event ${event.sequence} does not continue the prior gate.`
+        );
+      }
+      if (event.previousEventSha256 !== previousHash) {
+        throw new Error(
+          `release event ${event.sequence} forks or breaks the hash chain.`
+        );
+      }
+      validateReleaseTransition(event.from, event.to, event.status);
+      const isSameGate = event.from === event.to;
+      const isBlockedRecord = isSameGate && event.status === "BLOCKED";
+      const isRecovery = isSameGate && previousEvent.status === "BLOCKED" && (event.to === "live_verified" && event.status === "LIVE_VERIFIED" || event.to !== "live_verified" && event.status === "WORKING");
+      const isReviewedReset = previousEvent.status === "BLOCKED" && event.from === "reviewed" && event.to === "built" && event.status === "WORKING";
+      if (previousEvent.status === "BLOCKED" && !isBlockedRecord && !isRecovery && !isReviewedReset) {
+        throw new Error(
+          `release event ${event.sequence} cannot advance a BLOCKED gate before its required recovery.`
+        );
+      }
+      if (isSameGate) {
+        if (!isBlockedRecord && !isRecovery) {
+          throw new Error(
+            `release event ${event.sequence} is an unsupported same-gate rewrite.`
+          );
+        }
+      }
+    }
+    if (event.sequence === 0) {
+      if (event.status !== "WORKING")
+        throw new Error("release genesis must start WORKING.");
+      requireEvidenceKinds(event, requiredEvidence.planned);
+    } else if (event.status === "BLOCKED") {
+      requireEvidenceKinds(event, ["failure_record"]);
+    } else if (event.from === "reviewed" && event.to === "built") {
+      requireEvidenceKinds(event, [
+        "candidate_head",
+        "fix_validation",
+        "review_reset"
+      ]);
+      if (previousEvent?.status !== "BLOCKED") {
+        throw new Error(
+          "reviewed-to-built reset requires a preceding reviewed blocker."
+        );
+      }
+      if (event.candidateHead === currentCandidate) {
+        throw new Error(
+          "reviewed-to-built reset must bind a replacement candidate head."
+        );
+      }
+    } else if (event.from === event.to) {
+      requireEvidenceKinds(event, recoveryEvidence[event.to]);
+    } else {
+      requireEvidenceKinds(event, requiredEvidence[event.to]);
+    }
+    if (event.from === "reviewed" && event.to === "merged") {
+      mergeCommit = mergeCommitFromEvent(event, authority.repository);
+    } else if (event.from === "merged" && event.to === "merged" && event.status === "WORKING") {
+      const recoveredMergeCommit = mergeCommitFromEvent(
+        event,
+        authority.repository
+      );
+      if (!mergeCommit || recoveredMergeCommit !== mergeCommit) {
+        throw new Error(
+          `release event ${event.sequence} changed typed merge evidence during recovery.`
+        );
+      }
+    }
+    if (event.to === "planned") {
+      if (event.candidateHead !== null) {
+        throw new Error("planned events must not claim a candidate head.");
+      }
+    } else if (event.candidateHead === null) {
+      throw new Error(
+        `release event ${event.sequence} must bind an exact candidate head.`
+      );
+    }
+    if (currentCandidate && event.candidateHead && event.candidateHead !== currentCandidate) {
+      const allowedReplacement = (event.from === "built" && event.to === "built" || event.from === "reviewed" && event.to === "built") && event.status === "WORKING" && previousEvent?.status === "BLOCKED";
+      if (!allowedReplacement) {
+        throw new Error(
+          `release event ${event.sequence} changed the candidate outside blocked recovery.`
+        );
+      }
+    }
+    if (event.candidateHead) currentCandidate = event.candidateHead;
+    const eventHash = releaseEventSha256(event);
+    points.push({
+      eventCount: index + 1,
+      finalCommentId: comment.id,
+      finalEventSha256: eventHash,
+      candidateHead: currentCandidate,
+      mergeCommit,
+      currentGate: event.to,
+      status: event.status
+    });
+    previousEvent = event;
+    previousHash = eventHash;
+    previousCreatedAt = createdAt;
+  }
+  if (!previousEvent || !previousHash)
+    throw new Error("release ledger did not derive a current state.");
+  assertPrefixAnchor(
+    points,
+    authority.durablePrefixAnchor,
+    "contract durable prefix anchor"
+  );
+  if (requiredPrefixTail) {
+    assertTailPrefix(contract, points, requiredPrefixTail);
+  }
+  if (expectedCandidateHead !== null) {
+    if (!commitPattern4.test(expectedCandidateHead)) {
+      throw new Error("expected candidate head is malformed.");
+    }
+    if (currentCandidate !== expectedCandidateHead) {
+      throw new Error(
+        "live ledger candidate head does not match the pull-request head."
+      );
+    }
+  }
+  const shouldBeClosed = previousEvent.to === "closed" && previousEvent.status === "CLOSED";
+  if (issue.state === "closed" !== shouldBeClosed) {
+    throw new Error(
+      "GitHub issue state does not match the terminal ledger event."
+    );
+  }
+  const state = {
+    currentGate: previousEvent.to,
+    status: previousEvent.status,
+    candidateHead: currentCandidate,
+    mergeCommit,
+    eventCount: eventComments.length,
+    lastEventCommentId: eventComments[eventComments.length - 1].id,
+    lastEventSha256: previousHash,
+    lastEvent: previousEvent,
+    lastEventAuthorLogin: eventComments[eventComments.length - 1].authorLogin,
+    ignoredUntrustedMarkerComments: markerComments.length - eventComments.length
+  };
+  if (expectedTail) {
+    const parsedExpected = parseReleaseLedgerTailCommitment(expectedTail);
+    const actualTail = createReleaseLedgerTailCommitment(contract, state);
+    if (stableJson(parsedExpected) !== stableJson(actualTail)) {
+      throw new Error(
+        "live ledger tail does not match the immutable expected tail commitment."
+      );
+    }
+  }
+  return state;
+}
+
+// scripts/src/release-checkpoint-artifact.ts
+var sha256Pattern2 = /^[a-f0-9]{64}$/;
+var commitPattern5 = /^[a-f0-9]{40}$/;
+var isObject7 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var exactKeys5 = (value, expected, path) => {
+  const keys = new Set(expected);
+  for (const key of Object.keys(value)) {
+    if (!keys.has(key)) throw new Error(`${path}.${key} is not supported.`);
+  }
+  for (const key of expected) {
+    if (!(key in value)) throw new Error(`${path}.${key} is required.`);
+  }
+};
+var stringAt4 = (value, path) => {
+  if (typeof value !== "string" || value.length === 0) {
+    throw new Error(`${path} must be a non-empty string.`);
+  }
+  return value;
+};
+function parseReleaseCheckpointEnvelope(value) {
+  if (!isObject7(value)) {
+    throw new Error("release checkpoint artifact must be an object.");
+  }
+  exactKeys5(
+    value,
+    [
+      "schemaVersion",
+      "recordKind",
+      "generatedAt",
+      "release",
+      "git",
+      "admission",
+      "sources",
+      "review",
+      "authorityContract",
+      "externalActionLocks"
+    ],
+    "checkpoint"
+  );
+  if (value.schemaVersion !== 3) {
+    throw new Error("release checkpoint artifact schemaVersion must be 3.");
+  }
+  if (value.recordKind !== "veroxa_release_checkpoint") {
+    throw new Error(
+      "release checkpoint artifact recordKind must be veroxa_release_checkpoint."
+    );
+  }
+  const generatedAt = stringAt4(value.generatedAt, "checkpoint.generatedAt");
+  if (Number.isNaN(Date.parse(generatedAt))) {
+    throw new Error("release checkpoint generatedAt is invalid.");
+  }
+  if (!isObject7(value.release)) {
+    throw new Error("release checkpoint release block is missing.");
+  }
+  exactKeys5(
+    value.release,
+    ["releaseId", "ledger", "contractPath", "contractSha256", "ledgerTail"],
+    "checkpoint.release"
+  );
+  const releaseId = stringAt4(
+    value.release.releaseId,
+    "checkpoint.release.releaseId"
+  );
+  const contractSha256 = stringAt4(
+    value.release.contractSha256,
+    "checkpoint.release.contractSha256"
+  );
+  if (!sha256Pattern2.test(contractSha256)) {
+    throw new Error("release checkpoint contract digest is malformed.");
+  }
+  const ledgerUrl = stringAt4(value.release.ledger, "checkpoint.release.ledger");
+  if (!ledgerUrl.startsWith("https://github.com/")) {
+    throw new Error("release checkpoint ledger URL is not canonical HTTPS.");
+  }
+  const contractPath = stringAt4(
+    value.release.contractPath,
+    "checkpoint.release.contractPath"
+  );
+  if (contractPath !== "artifacts/veroxa/docs/release/CURRENT_RELEASE.json") {
+    throw new Error("release checkpoint contract path is not canonical.");
+  }
+  const ledgerTail = parseReleaseLedgerTailCommitment(value.release.ledgerTail);
+  const admission = parseReleaseCheckpointAdmission(value.admission);
+  if (!isObject7(value.git)) {
+    throw new Error("release checkpoint Git block is missing.");
+  }
+  exactKeys5(
+    value.git,
+    [
+      "releaseCandidateHead",
+      "candidateHead",
+      "candidateTree",
+      "baseCommit",
+      "baseTree",
+      "checkoutCommit",
+      "checkoutTree",
+      "integrationParentsVerified",
+      "ref",
+      "headRef",
+      "baseRef",
+      "eventName",
+      "cleanCheckout"
+    ],
+    "checkpoint.git"
+  );
+  if (typeof value.git.integrationParentsVerified !== "boolean" || value.git.cleanCheckout !== true) {
+    throw new Error("release checkpoint Git verification flags are invalid.");
+  }
+  const git = {
+    releaseCandidateHead: stringAt4(
+      value.git.releaseCandidateHead,
+      "checkpoint.git.releaseCandidateHead"
+    ),
+    candidateHead: stringAt4(
+      value.git.candidateHead,
+      "checkpoint.git.candidateHead"
+    ),
+    candidateTree: stringAt4(
+      value.git.candidateTree,
+      "checkpoint.git.candidateTree"
+    ),
+    baseCommit: value.git.baseCommit === null ? null : stringAt4(value.git.baseCommit, "checkpoint.git.baseCommit"),
+    baseTree: value.git.baseTree === null ? null : stringAt4(value.git.baseTree, "checkpoint.git.baseTree"),
+    checkoutCommit: stringAt4(
+      value.git.checkoutCommit,
+      "checkpoint.git.checkoutCommit"
+    ),
+    checkoutTree: stringAt4(
+      value.git.checkoutTree,
+      "checkpoint.git.checkoutTree"
+    ),
+    ref: stringAt4(value.git.ref, "checkpoint.git.ref"),
+    headRef: stringAt4(value.git.headRef, "checkpoint.git.headRef"),
+    baseRef: stringAt4(value.git.baseRef, "checkpoint.git.baseRef"),
+    eventName: stringAt4(value.git.eventName, "checkpoint.git.eventName"),
+    integrationParentsVerified: value.git.integrationParentsVerified,
+    cleanCheckout: true
+  };
+  for (const [path, commit] of [
+    ["releaseCandidateHead", git.releaseCandidateHead],
+    ["candidateHead", git.candidateHead],
+    ["checkoutCommit", git.checkoutCommit]
+  ]) {
+    if (!commitPattern5.test(commit)) {
+      throw new Error(`release checkpoint git.${path} is malformed.`);
+    }
+  }
+  for (const [path, commit] of [
+    ["candidateTree", git.candidateTree],
+    ["checkoutTree", git.checkoutTree]
+  ]) {
+    if (typeof commit !== "string" || !commitPattern5.test(commit)) {
+      throw new Error(`release checkpoint git.${path} is malformed.`);
+    }
+  }
+  for (const [path, commit] of [
+    ["baseCommit", value.git.baseCommit],
+    ["baseTree", git.baseTree]
+  ]) {
+    if (commit !== null && (typeof commit !== "string" || !commitPattern5.test(commit))) {
+      throw new Error(`release checkpoint git.${path} is malformed.`);
+    }
+  }
+  if (admission.admissionClass === "draft_checkpoint") {
+    const gateIndex = releaseStages.indexOf(ledgerTail.currentGate);
+    if (ledgerTail.status !== "WORKING" || gateIndex < releaseStages.indexOf("built") || gateIndex > releaseStages.indexOf("reviewed") || ledgerTail.mergeCommit !== null || git.releaseCandidateHead !== git.candidateHead) {
+      throw new Error("draft checkpoint gate identity is invalid.");
+    }
+  } else if (admission.admissionClass === "reviewed_candidate") {
+    if (ledgerTail.currentGate !== "reviewed" || ledgerTail.status !== "WORKING" || ledgerTail.mergeCommit !== null || git.releaseCandidateHead !== git.candidateHead) {
+      throw new Error(
+        "reviewed candidate checkpoint gate identity is invalid."
+      );
+    }
+  } else if (releaseStages.indexOf(ledgerTail.currentGate) < releaseStages.indexOf("merged") || ledgerTail.status === "BLOCKED" || ledgerTail.mergeCommit !== admission.integrationCommit || admission.integrationCommit !== git.checkoutCommit) {
+    throw new Error("postmerge checkpoint gate identity is invalid.");
+  }
+  if (releaseId !== ledgerTail.releaseId || ledgerTail.candidateHead !== git.releaseCandidateHead || admission.releaseCandidateHead !== git.releaseCandidateHead || admission.workflowHead !== git.candidateHead || admission.eventName !== git.eventName) {
+    throw new Error(
+      "release checkpoint release, admission, ledger, and Git identities disagree."
+    );
+  }
+  if (admission.eventName === "pull_request" && (!git.integrationParentsVerified || git.checkoutCommit === git.candidateHead || git.baseCommit === null || admission.schemaVersion === 2 && admission.baseCommit !== git.baseCommit)) {
+    throw new Error(
+      "pull-request checkpoint must bind a verified synthetic integration checkout."
+    );
+  }
+  if (!isObject7(value.sources)) {
+    throw new Error("release checkpoint sources block is missing.");
+  }
+  exactKeys5(
+    value.sources,
+    ["sites", "rootMigrations", "sitesMigrations", "supabaseMirrorsExact"],
+    "checkpoint.sources"
+  );
+  const sourceDigest = (source, path) => {
+    if (!isObject7(source)) throw new Error(`${path} must be an object.`);
+    exactKeys5(source, ["fileCount", "gitTree", "sha256"], path);
+    if (typeof source.fileCount !== "number" || !Number.isInteger(source.fileCount) || source.fileCount < 1 || typeof source.gitTree !== "string" || !commitPattern5.test(source.gitTree) || typeof source.sha256 !== "string" || !sha256Pattern2.test(source.sha256)) {
+      throw new Error(`${path} digest identity is malformed.`);
+    }
+    return {
+      fileCount: source.fileCount,
+      gitTree: source.gitTree,
+      sha256: source.sha256
+    };
+  };
+  const sources = {
+    sites: sourceDigest(value.sources.sites, "checkpoint.sources.sites"),
+    rootMigrations: sourceDigest(
+      value.sources.rootMigrations,
+      "checkpoint.sources.rootMigrations"
+    ),
+    sitesMigrations: sourceDigest(
+      value.sources.sitesMigrations,
+      "checkpoint.sources.sitesMigrations"
+    ),
+    supabaseMirrorsExact: value.sources.supabaseMirrorsExact
+  };
+  if (sources.supabaseMirrorsExact !== true || sources.rootMigrations.fileCount !== sources.sitesMigrations.fileCount || sources.rootMigrations.gitTree !== sources.sitesMigrations.gitTree || sources.rootMigrations.sha256 !== sources.sitesMigrations.sha256) {
+    throw new Error("release checkpoint Supabase source mirrors disagree.");
+  }
+  if (!isObject7(value.review) || !isObject7(value.authorityContract) || !isObject7(value.externalActionLocks)) {
+    throw new Error("release checkpoint policy blocks are malformed.");
+  }
+  return {
+    schemaVersion: 3,
+    recordKind: "veroxa_release_checkpoint",
+    generatedAt,
+    releaseId,
+    ledgerUrl,
+    contractPath,
+    contractSha256,
+    ledgerTail,
+    admission,
+    git,
+    sources,
+    review: value.review,
+    authorityContract: value.authorityContract,
+    externalActionLocks: value.externalActionLocks
+  };
+}
+
+// scripts/src/trusted-release-controller-core.ts
+import { createHash as createHash2 } from "node:crypto";
+var commitPattern6 = /^[a-f0-9]{40}$/;
+var sha256Pattern3 = /^[a-f0-9]{64}$/;
+var controllerRunUrlPattern = /^https:\/\/github\.com\/farazmunirgohar-vxa\/Veroxa\/actions\/runs\/[1-9][0-9]*\/attempts\/[1-9][0-9]*$/u;
+var isObject8 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var exactKeys6 = (value, expected, path) => {
+  const expectedSet = new Set(expected);
+  for (const key of Object.keys(value)) {
+    if (!expectedSet.has(key))
+      throw new Error(`${path}.${key} is unsupported.`);
+  }
+  for (const key of expected) {
+    if (!(key in value)) throw new Error(`${path}.${key} is required.`);
+  }
+};
+var positiveInteger3 = (value, path) => {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+    throw new Error(`${path} must be a positive integer.`);
+  }
+  return value;
+};
+var stringAt5 = (value, path) => {
+  if (typeof value !== "string" || value.length === 0) {
+    throw new Error(`${path} must be a non-empty string.`);
+  }
+  return value;
+};
+var commitAt4 = (value, path) => {
+  const commit = stringAt5(value, path);
+  if (!commitPattern6.test(commit)) {
+    throw new Error(`${path} must be a lowercase Git commit.`);
+  }
+  return commit;
+};
+function trustedControllerOperationId(request2) {
+  const event = request2.event ? {
+    ...request2.event,
+    occurredAt: "controller-stamped",
+    evidence: request2.event.evidence.filter(
+      (item) => item.kind !== "controller_operation"
+    )
+  } : null;
+  const canonical = {
+    schemaVersion: request2.schemaVersion,
+    recordKind: request2.recordKind,
+    operation: request2.operation,
+    releaseId: request2.releaseId,
+    pullRequestNumber: request2.pullRequestNumber,
+    expectedCandidateHead: request2.expectedCandidateHead,
+    expectedBaseHead: request2.expectedBaseHead,
+    expectedLedgerTail: request2.expectedLedgerTail,
+    checkpoint: request2.checkpoint,
+    event
+  };
+  return createHash2("sha256").update(stableJson(canonical)).digest("hex");
+}
+var parseCheckpointIdentity = (value) => {
+  if (!isObject8(value)) throw new Error("controller checkpoint is required.");
+  exactKeys6(
+    value,
+    [
+      "runId",
+      "runAttempt",
+      "checkRunId",
+      "artifactId",
+      "artifactName",
+      "artifactDigest",
+      "contractSha256"
+    ],
+    "controller.checkpoint"
+  );
+  const artifactDigest = stringAt5(
+    value.artifactDigest,
+    "controller.checkpoint.artifactDigest"
+  );
+  const contractSha256 = stringAt5(
+    value.contractSha256,
+    "controller.checkpoint.contractSha256"
+  );
+  if (!/^sha256:[a-f0-9]{64}$/.test(artifactDigest) || !sha256Pattern3.test(contractSha256)) {
+    throw new Error("controller checkpoint digests are malformed.");
+  }
+  return {
+    runId: positiveInteger3(value.runId, "controller.checkpoint.runId"),
+    runAttempt: positiveInteger3(
+      value.runAttempt,
+      "controller.checkpoint.runAttempt"
+    ),
+    checkRunId: positiveInteger3(
+      value.checkRunId,
+      "controller.checkpoint.checkRunId"
+    ),
+    artifactId: positiveInteger3(
+      value.artifactId,
+      "controller.checkpoint.artifactId"
+    ),
+    artifactName: stringAt5(
+      value.artifactName,
+      "controller.checkpoint.artifactName"
+    ),
+    artifactDigest,
+    contractSha256
+  };
+};
+function parseTrustedControllerRequest(value) {
+  if (!isObject8(value))
+    throw new Error("controller request must be an object.");
+  exactKeys6(
+    value,
+    [
+      "schemaVersion",
+      "recordKind",
+      "operation",
+      "releaseId",
+      "pullRequestNumber",
+      "expectedCandidateHead",
+      "expectedBaseHead",
+      "expectedLedgerTail",
+      "operationId",
+      "checkpoint",
+      "event"
+    ],
+    "controller"
+  );
+  if (value.schemaVersion !== 1 || value.recordKind !== "veroxa_trusted_release_request" || value.operation !== "append_event" && value.operation !== "merge") {
+    throw new Error("controller request identity is invalid.");
+  }
+  const operationId = stringAt5(value.operationId, "controller.operationId");
+  if (!sha256Pattern3.test(operationId)) {
+    throw new Error(
+      "controller.operationId must be a lowercase SHA-256 digest."
+    );
+  }
+  const base = {
+    schemaVersion: 1,
+    recordKind: "veroxa_trusted_release_request",
+    releaseId: stringAt5(value.releaseId, "controller.releaseId"),
+    pullRequestNumber: positiveInteger3(
+      value.pullRequestNumber,
+      "controller.pullRequestNumber"
+    ),
+    expectedCandidateHead: commitAt4(
+      value.expectedCandidateHead,
+      "controller.expectedCandidateHead"
+    ),
+    expectedBaseHead: commitAt4(
+      value.expectedBaseHead,
+      "controller.expectedBaseHead"
+    ),
+    expectedLedgerTail: parseReleaseLedgerTailCommitment(
+      value.expectedLedgerTail
+    ),
+    operationId
+  };
+  if (value.operation === "append_event") {
+    if (value.checkpoint !== null || !isObject8(value.event)) {
+      throw new Error(
+        "append_event requires one event and forbids merge checkpoint input."
+      );
+    }
+    const event = parseReleaseEventComment(
+      formatReleaseEventComment(
+        value.event
+      )
+    );
+    const provenance = event.evidence.filter(
+      (item) => item.kind === "controller_operation"
+    );
+    if (provenance.length !== 1 || provenance[0]?.digest !== operationId) {
+      throw new Error(
+        "trusted append event must bind its exact controller operation digest."
+      );
+    }
+    const parsed2 = {
+      ...base,
+      operation: "append_event",
+      checkpoint: null,
+      event
+    };
+    if (trustedControllerOperationId(parsed2) !== operationId) {
+      throw new Error("trusted append operationId is not canonical.");
+    }
+    return parsed2;
+  }
+  if (value.event !== null) {
+    throw new Error("merge requests must not provide a ledger event.");
+  }
+  const checkpoint = parseCheckpointIdentity(value.checkpoint);
+  const expectedArtifactName = `veroxa-release-checkpoint-v1-${base.releaseId}-${base.expectedCandidateHead}-${checkpoint.runId}-${checkpoint.runAttempt}`;
+  if (checkpoint.artifactName !== expectedArtifactName) {
+    throw new Error(
+      "trusted merge checkpoint artifact name does not match its exact release, candidate, run, and attempt."
+    );
+  }
+  const parsed = {
+    ...base,
+    operation: "merge",
+    checkpoint,
+    event: null
+  };
+  if (trustedControllerOperationId(parsed) !== operationId) {
+    throw new Error("trusted merge operationId is not canonical.");
+  }
+  return parsed;
+}
+var validateSnapshotIdentity = (request2, snapshot2) => {
+  const { contract, pullRequest } = snapshot2;
+  if (contract.releaseId !== request2.releaseId || contract.connectedSystems.github.pullRequestNumber !== request2.pullRequestNumber || pullRequest.number !== request2.pullRequestNumber || pullRequest.headSha !== request2.expectedCandidateHead || pullRequest.headRef !== contract.connectedSystems.github.sourceBranch || pullRequest.headRepository !== contract.mutableStateAuthority.repository || pullRequest.baseRef !== contract.connectedSystems.github.branch || pullRequest.baseRepository !== contract.mutableStateAuthority.repository) {
+    throw new Error(
+      "trusted controller PR, branch, head, or contract identity drifted."
+    );
+  }
+  return validateReleaseLedger(
+    contract,
+    snapshot2.issue,
+    snapshot2.comments,
+    null,
+    request2.expectedLedgerTail
+  );
+};
+var assertPremergePullRequest = (request2, snapshot2) => {
+  const pull = snapshot2.pullRequest;
+  if (pull.state !== "open" || pull.merged || pull.baseSha !== request2.expectedBaseHead || pull.mergeCommitSha !== null || pull.mergedAt !== null) {
+    throw new Error(
+      "trusted premerge operation requires the exact open, unmerged PR and base."
+    );
+  }
+};
+var assertPostmergePullRequest = (request2, snapshot2, expectedMergeCommit, expectedTree = null) => {
+  const pull = snapshot2.pullRequest;
+  if (pull.state !== "closed" || !pull.merged || !pull.mergedAt || !pull.mergeCommitSha || pull.mergeCommitSha !== expectedMergeCommit || !pull.mergeCommitParents || pull.mergeCommitParents.length !== 2 || pull.mergeCommitParents[0] !== request2.expectedBaseHead || pull.mergeCommitParents[1] !== request2.expectedCandidateHead || !pull.mergeCommitOnBase || expectedTree !== null && pull.mergeCommitTree !== expectedTree) {
+    throw new Error(
+      "trusted postmerge operation requires the exact merged PR, two parents, tree, and live-main ancestry."
+    );
+  }
+};
+var semanticEvent = (event) => ({
+  ...event,
+  occurredAt: "controller-stamped",
+  evidence: event.evidence.map(
+    (item) => item.kind === "controller_operation" ? { ...item, url: "controller-run" } : item
+  )
+});
+function materializeTrustedAppendEvent(request2, controllerRunUrl2, occurredAt) {
+  if (Number.isNaN(Date.parse(occurredAt)) || !controllerRunUrlPattern.test(controllerRunUrl2)) {
+    throw new Error("trusted append materialization identity is malformed.");
+  }
+  return {
+    ...request2.event,
+    occurredAt,
+    evidence: request2.event.evidence.map(
+      (item) => item.kind === "controller_operation" ? { ...item, url: controllerRunUrl2, digest: request2.operationId } : item
+    )
+  };
+}
+function trustedAppendAppliedState(request2, snapshot2) {
+  let state;
+  try {
+    state = validateReleaseLedger(
+      snapshot2.contract,
+      request2.event.to === "closed" ? { ...snapshot2.issue, state: "closed" } : snapshot2.issue,
+      snapshot2.comments
+    );
+  } catch {
+    return { applied: false, needsIssueClose: false, event: null };
+  }
+  const last = state.lastEvent;
+  const operation = last.evidence.find(
+    (item) => item.kind === "controller_operation"
+  );
+  const applied = operation?.digest === request2.operationId && stableJson(semanticEvent(last)) === stableJson(semanticEvent(request2.event));
+  return {
+    applied,
+    needsIssueClose: applied && request2.event.to === "closed" && snapshot2.issue.state === "open",
+    event: applied ? last : null
+  };
+}
+function validateTrustedAppendRequest(request2, snapshot2, event = request2.event, commentCreatedAt = event.occurredAt) {
+  const state = validateSnapshotIdentity(request2, snapshot2);
+  if (releaseStages.indexOf(state.currentGate) < releaseStages.indexOf("merged")) {
+    assertPremergePullRequest(request2, snapshot2);
+  } else {
+    assertPostmergePullRequest(request2, snapshot2, state.mergeCommit);
+  }
+  if (event.releaseId !== request2.releaseId || event.sequence !== state.eventCount || event.from !== state.currentGate || event.previousEventSha256 !== state.lastEventSha256 || event.candidateHead !== null && event.candidateHead !== request2.expectedCandidateHead || Number.isNaN(Date.parse(commentCreatedAt)) || Math.abs(Date.parse(event.occurredAt) - Date.parse(commentCreatedAt)) > 6e4) {
+    throw new Error(
+      "trusted append event does not extend the exact live ledger tail and phase identity."
+    );
+  }
+  const syntheticComment = {
+    id: state.lastEventCommentId + 1,
+    body: formatReleaseEventComment(event),
+    createdAt: commentCreatedAt,
+    updatedAt: commentCreatedAt,
+    authorLogin: snapshot2.contract.controllerAuthority.commentAuthorLogin,
+    authorId: snapshot2.contract.controllerAuthority.commentAuthorId,
+    authorType: snapshot2.contract.controllerAuthority.commentAuthorType
+  };
+  validateReleaseLedger(
+    snapshot2.contract,
+    event.to === "closed" ? { ...snapshot2.issue, state: "closed" } : snapshot2.issue,
+    [...snapshot2.comments, syntheticComment],
+    event.candidateHead
+  );
+  return formatReleaseEventComment(event);
+}
+var requiredChecks = {
+  "CI Checks": ".github/workflows/ci.yml",
+  "Sites Verify": ".github/workflows/sites-verify.yml",
+  "Supabase Verify": ".github/workflows/supabase-verify.yml",
+  "Veroxa Verify": ".github/workflows/veroxa-verify.yml"
+};
+var authoritativeUnresolvedThreadCount = (contract, reviewThreads) => {
+  const trustedAssociations = /* @__PURE__ */ new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+  return reviewThreads.filter(
+    (thread) => !thread.isResolved && !thread.isOutdated && thread.authors.some(
+      (author) => author.login === contract.controllerAuthority.dispatcherLogin || trustedAssociations.has(author.association)
+    )
+  ).length;
+};
+var validateMergeEvidence = (request2, snapshot2, checkpointValue, checkRuns, reviewThreads) => {
+  const state = validateSnapshotIdentity(request2, snapshot2);
+  if (state.currentGate !== "reviewed" || state.status !== "WORKING" || state.candidateHead !== request2.expectedCandidateHead || state.mergeCommit !== null || authoritativeUnresolvedThreadCount(snapshot2.contract, reviewThreads) !== 0) {
+    throw new Error(
+      "trusted merge requires reviewed/WORKING state and zero authoritative unresolved review threads."
+    );
+  }
+  const checkpoint = parseReleaseCheckpointEnvelope(checkpointValue);
+  if (checkpoint.contractSha256 !== request2.checkpoint.contractSha256 || checkpoint.admission.schemaVersion !== 2 || checkpoint.admission.admissionClass !== "reviewed_candidate" || checkpoint.admission.runId !== request2.checkpoint.runId || checkpoint.admission.runAttempt !== request2.checkpoint.runAttempt || checkpoint.admission.workflowHead !== request2.expectedCandidateHead || checkpoint.admission.releaseCandidateHead !== request2.expectedCandidateHead || checkpoint.admission.baseCommit !== request2.expectedBaseHead || checkpoint.git.candidateHead !== request2.expectedCandidateHead || checkpoint.git.releaseCandidateHead !== request2.expectedCandidateHead || checkpoint.git.baseCommit !== request2.expectedBaseHead || stableJson(checkpoint.ledgerTail) !== stableJson(request2.expectedLedgerTail)) {
+    throw new Error(
+      "trusted merge checkpoint does not bind the exact contract, run, candidate, base, and ledger tail."
+    );
+  }
+  for (const [name, workflowPath2] of Object.entries(requiredChecks)) {
+    const matching = checkRuns.filter(
+      (check) => check.name === name && check.headSha === request2.expectedCandidateHead && check.status === "completed" && check.conclusion === "success" && check.appSlug === "github-actions" && check.detailsUrl.includes(`/actions/runs/${check.runId}/`) && check.workflowPath === workflowPath2 && check.pullRequestNumber === request2.pullRequestNumber && check.baseCommit === request2.expectedBaseHead && check.integrationTree === checkpoint.git.checkoutTree && check.attestationArtifactId > 0
+    );
+    if (matching.length !== 1) {
+      throw new Error(`trusted merge requires one exact successful ${name}.`);
+    }
+  }
+  const ciCheck = checkRuns.find(
+    (check) => check.id === request2.checkpoint.checkRunId
+  );
+  if (!ciCheck || ciCheck.name !== "CI Checks" || ciCheck.runId !== request2.checkpoint.runId || ciCheck.runAttempt !== request2.checkpoint.runAttempt || !ciCheck.detailsUrl.includes(`/actions/runs/${request2.checkpoint.runId}/`)) {
+    throw new Error(
+      "trusted merge CI check identity does not match the checkpoint."
+    );
+  }
+  return checkpoint;
+};
+function validateTrustedMergeRequest(request2, snapshot2, checkpointValue, checkRuns, reviewThreads) {
+  assertPremergePullRequest(request2, snapshot2);
+  if (snapshot2.pullRequest.draft || snapshot2.pullRequest.mergeable !== true) {
+    throw new Error("trusted merge requires an exact mergeable ready PR.");
+  }
+  return validateMergeEvidence(
+    request2,
+    snapshot2,
+    checkpointValue,
+    checkRuns,
+    reviewThreads
+  );
+}
+function validateTrustedMergeRecovery(request2, snapshot2, checkpointValue, checkRuns, reviewThreads) {
+  const checkpoint = validateMergeEvidence(
+    request2,
+    snapshot2,
+    checkpointValue,
+    checkRuns,
+    reviewThreads
+  );
+  assertPostmergePullRequest(
+    request2,
+    snapshot2,
+    checkpoint.git.checkoutCommit,
+    checkpoint.git.checkoutTree
+  );
+  return checkpoint;
+}
+function mergeEventFor(request2, mergeCommit, occurredAt, controllerRunUrl2) {
+  if (!commitPattern6.test(mergeCommit) || Number.isNaN(Date.parse(occurredAt)) || !controllerRunUrlPattern.test(controllerRunUrl2)) {
+    throw new Error("trusted merge result identity is malformed.");
+  }
+  return {
+    schemaVersion: 1,
+    recordKind: "veroxa_release_transition",
+    releaseId: request2.releaseId,
+    sequence: request2.expectedLedgerTail.eventCount,
+    from: "reviewed",
+    to: "merged",
+    status: "WORKING",
+    candidateHead: request2.expectedCandidateHead,
+    occurredAt,
+    previousEventSha256: request2.expectedLedgerTail.finalEventSha256,
+    evidence: [
+      {
+        kind: "merge_commit",
+        url: `https://github.com/farazmunirgohar-vxa/Veroxa/commit/${mergeCommit}`,
+        description: `Trusted serialized controller atomically advanced exact base ${request2.expectedBaseHead} to reviewed candidate ${request2.expectedCandidateHead}.`,
+        digest: null
+      },
+      {
+        kind: "controller_operation",
+        url: controllerRunUrl2,
+        description: `Pinned controller operation ${request2.operationId} performed the exact-base merge.`,
+        digest: request2.operationId
+      }
+    ],
+    blocker: null
+  };
+}
+function validateTrustedMergeEventAppend(request2, snapshot2, event, commentCreatedAt = event.occurredAt) {
+  const state = validateSnapshotIdentity(request2, snapshot2);
+  assertPostmergePullRequest(
+    request2,
+    snapshot2,
+    snapshot2.pullRequest.mergeCommitSha
+  );
+  if (state.currentGate !== "reviewed" || state.status !== "WORKING" || event.releaseId !== request2.releaseId || event.sequence !== state.eventCount || event.from !== "reviewed" || event.to !== "merged" || event.status !== "WORKING" || event.candidateHead !== request2.expectedCandidateHead || event.previousEventSha256 !== state.lastEventSha256 || Number.isNaN(Date.parse(commentCreatedAt)) || Math.abs(Date.parse(event.occurredAt) - Date.parse(commentCreatedAt)) > 6e4) {
+    throw new Error(
+      "trusted merge event does not extend the exact reviewed live tail."
+    );
+  }
+  const syntheticComment = {
+    id: state.lastEventCommentId + 1,
+    body: formatReleaseEventComment(event),
+    createdAt: commentCreatedAt,
+    updatedAt: commentCreatedAt,
+    authorLogin: snapshot2.contract.controllerAuthority.commentAuthorLogin,
+    authorId: snapshot2.contract.controllerAuthority.commentAuthorId,
+    authorType: snapshot2.contract.controllerAuthority.commentAuthorType
+  };
+  validateReleaseLedger(
+    snapshot2.contract,
+    snapshot2.issue,
+    [...snapshot2.comments, syntheticComment],
+    request2.expectedCandidateHead
+  );
+  return syntheticComment.body;
+}
+function trustedMergeAppliedEvent(request2, snapshot2) {
+  let state;
+  try {
+    state = validateReleaseLedger(
+      snapshot2.contract,
+      snapshot2.issue,
+      snapshot2.comments
+    );
+  } catch {
+    return null;
+  }
+  const last = state.lastEvent;
+  const operation = last.evidence.find(
+    (item) => item.kind === "controller_operation"
+  );
+  if (last.from !== "reviewed" || last.to !== "merged" || last.status !== "WORKING" || last.sequence !== request2.expectedLedgerTail.eventCount || last.previousEventSha256 !== request2.expectedLedgerTail.finalEventSha256 || last.candidateHead !== request2.expectedCandidateHead || operation?.digest !== request2.operationId || !state.mergeCommit) {
+    return null;
+  }
+  try {
+    assertPostmergePullRequest(
+      request2,
+      snapshot2,
+      state.mergeCommit,
+      snapshot2.pullRequest.mergeCommitTree
+    );
+  } catch {
+    return null;
+  }
+  return last;
+}
+
+// scripts/src/run-trusted-release-controller.ts
+var root = resolve(import.meta.dirname, "../..");
+var repository = process.env.GITHUB_REPOSITORY;
+var repositoryOwner = process.env.GITHUB_REPOSITORY_OWNER;
+var actor = process.env.GITHUB_ACTOR;
+var triggeringActor = process.env.GITHUB_TRIGGERING_ACTOR;
+var workflowRef = process.env.GITHUB_WORKFLOW_REF;
+var workflowSha = process.env.GITHUB_WORKFLOW_SHA;
+var runId = Number(process.env.GITHUB_RUN_ID);
+var runAttempt = Number(process.env.GITHUB_RUN_ATTEMPT);
+var workflowPath = ".github/workflows/release-controller.yml";
+if (repository !== "farazmunirgohar-vxa/Veroxa" || repositoryOwner !== "farazmunirgohar-vxa" || actor !== repositoryOwner || triggeringActor !== repositoryOwner || process.env.GITHUB_REF !== "refs/heads/main" || !workflowRef?.endsWith(`/${workflowPath}@refs/heads/main`) || !workflowSha || !/^[a-f0-9]{40}$/.test(workflowSha) || !Number.isInteger(runId) || runId < 1 || !Number.isInteger(runAttempt) || runAttempt < 1) {
+  throw new Error(
+    "trusted release controller must execute owner-triggered exact-main workflow code."
+  );
+}
+var runGit = (args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+var runGitBuffer = (args) => execFileSync("git", args, { cwd: root });
+if (runGit(["rev-parse", "HEAD"]) !== workflowSha) {
+  throw new Error(
+    "trusted controller checkout does not equal GITHUB_WORKFLOW_SHA."
+  );
+}
+var token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
+if (!token) throw new Error("trusted release controller requires GH_TOKEN.");
+var apiRoot = process.env.GITHUB_API_URL || "https://api.github.com";
+var repositoryApi = `${apiRoot}/repos/${repository}`;
+var headers = {
+  Accept: "application/vnd.github+json",
+  Authorization: `Bearer ${token}`,
+  "X-GitHub-Api-Version": "2022-11-28",
+  "User-Agent": "veroxa-trusted-release-controller-v1"
+};
+var responseFor = async (url, init = {}) => {
+  const response = await fetch(url, {
+    ...init,
+    headers: { ...headers, ...init.headers ?? {} },
+    redirect: "follow",
+    signal: AbortSignal.timeout(3e4)
+  });
+  if (!response.ok) {
+    throw new Error(
+      `trusted GitHub controller request failed with HTTP ${response.status}.`
+    );
+  }
+  return response;
+};
+var jsonFor = async (url, init = {}) => (await responseFor(url, init)).json();
+var isObject9 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var stringAt6 = (value, path) => {
+  if (typeof value !== "string" || value.length === 0) {
+    throw new Error(`${path} is missing from GitHub.`);
+  }
+  return value;
+};
+var numberAt = (value, path) => {
+  if (typeof value !== "number" || !Number.isInteger(value)) {
+    throw new Error(`${path} is missing from GitHub.`);
+  }
+  return value;
+};
+var sha256 = (value) => createHash3("sha256").update(value).digest("hex");
+var controllerRunUrl = `https://github.com/${repository}/actions/runs/${runId}/attempts/${runAttempt}`;
+var eventPath = process.env.GITHUB_EVENT_PATH;
+var eventPayload = eventPath ? JSON.parse(readFileSync(eventPath, "utf8")) : null;
+var requestFromComment = () => {
+  if (!isObject9(eventPayload) || !isObject9(eventPayload.comment)) {
+    throw new Error("trusted controller issue-comment payload is malformed.");
+  }
+  const body = stringAt6(eventPayload.comment.body, "event.comment.body");
+  const match = body.match(
+    /^<!-- veroxa-controller-request:v1\s*\n([\s\S]*?)\n-->\s*$/u
+  );
+  if (!match?.[1]) {
+    throw new Error("trusted controller request comment is not canonical.");
+  }
+  if (!isObject9(eventPayload.issue) || eventPayload.issue.number !== 222 || !isObject9(eventPayload.sender) || eventPayload.sender.login !== repositoryOwner || eventPayload.sender.id !== 287048686) {
+    throw new Error("trusted controller request comment authority is invalid.");
+  }
+  return JSON.parse(match[1]);
+};
+var requestJson;
+if (process.env.GITHUB_EVENT_NAME === "issue_comment") {
+  requestJson = requestFromComment();
+} else if (process.env.GITHUB_EVENT_NAME === "workflow_dispatch") {
+  const requestBase64 = process.env.VEROXA_CONTROLLER_REQUEST_BASE64;
+  if (!requestBase64) {
+    throw new Error("VEROXA_CONTROLLER_REQUEST_BASE64 is required.");
+  }
+  try {
+    requestJson = JSON.parse(
+      Buffer.from(requestBase64, "base64").toString("utf8")
+    );
+  } catch {
+    throw new Error("trusted controller request is not canonical base64 JSON.");
+  }
+} else {
+  throw new Error("trusted controller event is not admitted.");
+}
+var request = parseTrustedControllerRequest(requestJson);
+var requestSha256 = sha256(stableJson(requestJson));
+var workflowRunValue = await jsonFor(
+  `${repositoryApi}/actions/runs/${runId}/attempts/${runAttempt}`
+);
+if (!isObject9(workflowRunValue)) {
+  throw new Error("trusted controller workflow-run identity is malformed.");
+}
+var workflowActor = isObject9(workflowRunValue.actor) ? workflowRunValue.actor : {};
+var workflowTriggeringActor = isObject9(workflowRunValue.triggering_actor) ? workflowRunValue.triggering_actor : {};
+if (workflowRunValue.id !== runId || workflowRunValue.run_attempt !== runAttempt || workflowRunValue.path !== workflowPath || workflowRunValue.head_sha !== workflowSha || workflowRunValue.event !== "workflow_dispatch" && workflowRunValue.event !== "issue_comment" || workflowActor.login !== repositoryOwner || workflowActor.id !== 287048686 || workflowTriggeringActor.login !== repositoryOwner) {
+  throw new Error("trusted controller workflow-run provenance drifted.");
+}
+var intent = parseControllerOperationIntent({
+  schemaVersion: 1,
+  recordKind: "veroxa_controller_operation_intent",
+  operationId: request.operationId,
+  requestSha256,
+  releaseId: request.releaseId,
+  operation: request.operation,
+  runId,
+  runAttempt,
+  workflowSha,
+  actorLogin: repositoryOwner,
+  actorId: 287048686,
+  triggeringActorLogin: triggeringActor,
+  expectedCandidateHead: request.expectedCandidateHead,
+  expectedBaseHead: request.expectedBaseHead,
+  expectedLedgerTailSha256: sha256(stableJson(request.expectedLedgerTail))
+});
+if (process.env.VEROXA_CONTROLLER_MODE === "prepare") {
+  const output = process.env.VEROXA_CONTROLLER_INTENT_OUTPUT;
+  if (!output) throw new Error("VEROXA_CONTROLLER_INTENT_OUTPUT is required.");
+  writeFileSync(output, `${JSON.stringify(intent, null, 2)}
+`, {
+    encoding: "utf8",
+    mode: 384
+  });
+  const githubOutput = process.env.GITHUB_OUTPUT;
+  if (githubOutput) {
+    writeFileSync(githubOutput, `operation-id=${request.operationId}
+`, {
+      encoding: "utf8",
+      flag: "a"
+    });
+  }
+  console.log(
+    `PASS: prepared immutable controller intent ${request.operationId}.`
+  );
+  process.exit(0);
+}
+if (process.env.VEROXA_CONTROLLER_MODE !== "execute") {
+  throw new Error("VEROXA_CONTROLLER_MODE must be prepare or execute.");
+}
+var normalizeIssue = (value) => {
+  if (!isObject9(value)) throw new Error("GitHub issue is malformed.");
+  const user = isObject9(value.user) ? value.user : {};
+  if (value.state !== "open" && value.state !== "closed" || typeof value.locked !== "boolean") {
+    throw new Error("GitHub issue state is malformed.");
+  }
+  return {
+    number: numberAt(value.number, "issue.number"),
+    url: stringAt6(value.html_url, "issue.html_url"),
+    state: value.state,
+    locked: value.locked,
+    body: stringAt6(value.body, "issue.body"),
+    authorLogin: stringAt6(user.login, "issue.user.login")
+  };
+};
+var normalizeComment = (value) => {
+  if (!isObject9(value)) throw new Error("GitHub issue comment is malformed.");
+  const user = isObject9(value.user) ? value.user : {};
+  return {
+    id: numberAt(value.id, "comment.id"),
+    body: stringAt6(value.body, "comment.body"),
+    createdAt: stringAt6(value.created_at, "comment.created_at"),
+    updatedAt: stringAt6(value.updated_at, "comment.updated_at"),
+    authorLogin: stringAt6(user.login, "comment.user.login"),
+    authorId: numberAt(user.id, "comment.user.id"),
+    authorType: stringAt6(user.type, "comment.user.type")
+  };
+};
+var loadComments = async (issueNumber) => {
+  const comments = [];
+  for (let page = 1; ; page += 1) {
+    const value = await jsonFor(
+      `${repositoryApi}/issues/${issueNumber}/comments?per_page=100&page=${page}`
+    );
+    if (!Array.isArray(value)) {
+      throw new Error("GitHub issue comment collection is malformed.");
+    }
+    comments.push(...value.map(normalizeComment));
+    if (value.length < 100) return comments;
+  }
+};
+var loadGitCommit = async (commit) => {
+  const value = await jsonFor(`${repositoryApi}/git/commits/${commit}`);
+  if (!isObject9(value) || !isObject9(value.tree) || !Array.isArray(value.parents)) {
+    throw new Error(`Git commit ${commit} is malformed.`);
+  }
+  const parents = value.parents.map((parent, index) => {
+    if (!isObject9(parent)) throw new Error(`Git parent ${index} is malformed.`);
+    return stringAt6(parent.sha, `git.parents[${index}].sha`);
+  });
+  const normalized = {
+    sha: stringAt6(value.sha, "git.sha"),
+    tree: stringAt6(value.tree.sha, "git.tree.sha"),
+    parents
+  };
+  if (normalized.sha !== commit || !/^[a-f0-9]{40}$/.test(normalized.tree) || parents.some((parent) => !/^[a-f0-9]{40}$/.test(parent))) {
+    throw new Error(`Git commit ${commit} identity drifted.`);
+  }
+  return normalized;
+};
+var normalizePullRequest = async (value) => {
+  if (!isObject9(value)) throw new Error("GitHub pull request is malformed.");
+  const head = isObject9(value.head) ? value.head : {};
+  const base = isObject9(value.base) ? value.base : {};
+  const headRepo = isObject9(head.repo) ? head.repo : {};
+  const baseRepo = isObject9(base.repo) ? base.repo : {};
+  if (value.state !== "open" && value.state !== "closed" || typeof value.draft !== "boolean" || value.mergeable !== null && typeof value.mergeable !== "boolean" || typeof value.merged !== "boolean") {
+    throw new Error("GitHub pull request state is malformed.");
+  }
+  let mergeCommitSha = null;
+  let mergeCommitParents = null;
+  let mergeCommitTree = null;
+  let mergeCommitOnBase = false;
+  let mergedAt = null;
+  if (value.merged) {
+    mergeCommitSha = stringAt6(value.merge_commit_sha, "pull.merge_commit_sha");
+    mergedAt = stringAt6(value.merged_at, "pull.merged_at");
+    if (Number.isNaN(Date.parse(mergedAt))) {
+      throw new Error("pull.merged_at is invalid.");
+    }
+    const mergeIdentity = await loadGitCommit(mergeCommitSha);
+    mergeCommitParents = mergeIdentity.parents;
+    mergeCommitTree = mergeIdentity.tree;
+    const branchValue = await jsonFor(`${repositoryApi}/branches/main`);
+    const branchCommit = isObject9(branchValue) && isObject9(branchValue.commit) ? branchValue.commit : {};
+    const mainHead = stringAt6(branchCommit.sha, "branch.main.sha");
+    if (mainHead === mergeCommitSha) {
+      mergeCommitOnBase = true;
+    } else {
+      const compare = await jsonFor(
+        `${repositoryApi}/compare/${mergeCommitSha}...${mainHead}`
+      );
+      mergeCommitOnBase = isObject9(compare) && (compare.status === "ahead" || compare.status === "identical") && isObject9(compare.merge_base_commit) && compare.merge_base_commit.sha === mergeCommitSha;
+    }
+  }
+  return {
+    number: numberAt(value.number, "pull.number"),
+    state: value.state,
+    draft: value.draft,
+    mergeable: value.mergeable,
+    merged: value.merged,
+    mergedAt,
+    mergeCommitSha,
+    mergeCommitParents,
+    mergeCommitTree,
+    mergeCommitOnBase,
+    headSha: stringAt6(head.sha, "pull.head.sha"),
+    headRef: stringAt6(head.ref, "pull.head.ref"),
+    headRepository: stringAt6(headRepo.full_name, "pull.head.repo.full_name"),
+    baseSha: stringAt6(base.sha, "pull.base.sha"),
+    baseRef: stringAt6(base.ref, "pull.base.ref"),
+    baseRepository: stringAt6(baseRepo.full_name, "pull.base.repo.full_name")
+  };
+};
+var loadedCandidateContractSha256 = null;
+var loadSnapshot = async () => {
+  const pullRequest = await normalizePullRequest(
+    await jsonFor(`${repositoryApi}/pulls/${request.pullRequestNumber}`)
+  );
+  const contentValue = await jsonFor(
+    `${repositoryApi}/contents/artifacts/veroxa/docs/release/CURRENT_RELEASE.json?ref=${request.expectedCandidateHead}`
+  );
+  if (!isObject9(contentValue) || contentValue.encoding !== "base64" || typeof contentValue.content !== "string") {
+    throw new Error("candidate release contract content is malformed.");
+  }
+  const contractBytes = Buffer.from(
+    contentValue.content.replace(/\s+/gu, ""),
+    "base64"
+  );
+  loadedCandidateContractSha256 = sha256(contractBytes);
+  const contract = parseReleaseContract(
+    JSON.parse(contractBytes.toString("utf8"))
+  );
+  const issueNumber = contract.mutableStateAuthority.issueNumber;
+  const issue = normalizeIssue(
+    await jsonFor(`${repositoryApi}/issues/${issueNumber}`)
+  );
+  return {
+    contract,
+    issue,
+    comments: await loadComments(issueNumber),
+    pullRequest
+  };
+};
+var artifactJson = async (artifactValue, expectedName, expectedRunId, expectedHead, expectedEntry) => {
+  if (!isObject9(artifactValue) || !isObject9(artifactValue.workflow_run)) {
+    throw new Error("workflow artifact metadata is malformed.");
+  }
+  if (artifactValue.name !== expectedName || artifactValue.expired !== false || artifactValue.workflow_run.id !== expectedRunId || artifactValue.workflow_run.head_sha !== expectedHead || typeof artifactValue.digest !== "string" || !/^sha256:[a-f0-9]{64}$/.test(artifactValue.digest) || typeof artifactValue.size_in_bytes !== "number" || artifactValue.size_in_bytes < 1 || artifactValue.size_in_bytes > 1e6 || typeof artifactValue.archive_download_url !== "string") {
+    throw new Error("workflow artifact identity, digest, or expiry drifted.");
+  }
+  const archive = Buffer.from(
+    await (await responseFor(artifactValue.archive_download_url)).arrayBuffer()
+  );
+  if (`sha256:${sha256(archive)}` !== artifactValue.digest) {
+    throw new Error("workflow artifact archive digest mismatch.");
+  }
+  const temporaryDirectory = mkdtempSync(join(tmpdir(), "veroxa-artifact-"));
+  const archivePath = join(temporaryDirectory, "artifact.zip");
+  writeFileSync(archivePath, archive, { mode: 384 });
+  try {
+    const entries = execFileSync("unzip", ["-Z1", archivePath], {
+      encoding: "utf8",
+      maxBuffer: 1e6
+    }).trim().split(/\r?\n/u).filter(Boolean);
+    if (entries.length !== 1 || entries[0] !== expectedEntry) {
+      throw new Error("workflow artifact archive contents are not canonical.");
+    }
+    const text = execFileSync("unzip", ["-p", archivePath, expectedEntry], {
+      encoding: "utf8",
+      maxBuffer: 1e6
+    });
+    return {
+      id: numberAt(artifactValue.id, "artifact.id"),
+      digest: artifactValue.digest,
+      value: JSON.parse(text)
+    };
+  } finally {
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+};
+var fetchOneRunArtifact = async (workflowRunId, name) => {
+  const value = await jsonFor(
+    `${repositoryApi}/actions/runs/${workflowRunId}/artifacts?per_page=100&name=${encodeURIComponent(name)}`
+  );
+  if (!isObject9(value) || !Array.isArray(value.artifacts) || value.artifacts.length !== 1) {
+    throw new Error(`workflow run ${workflowRunId} lacks one exact ${name}.`);
+  }
+  return value.artifacts[0];
+};
+var readAt = (commit, path) => runGitBuffer(["show", `${commit}:${path}`]);
+var trackedFilesAt = (commit, prefix) => runGitBuffer(["ls-tree", "-r", "-z", "--name-only", commit, "--", prefix]).toString("utf8").split("\0").filter(Boolean).sort();
+var treeDigestAt = (commit, files, prefix) => {
+  const hash = createHash3("sha256");
+  for (const path of files) {
+    const relativePath = path.startsWith(`${prefix}/`) ? path.slice(prefix.length + 1) : path;
+    hash.update(relativePath);
+    hash.update("\0");
+    hash.update(readAt(commit, path));
+    hash.update("\0");
+  }
+  return hash.digest("hex");
+};
+var trustedBoundaryFiles = [
+  ".github/workflows/ci.yml",
+  ".github/workflows/sites-verify.yml",
+  ".github/workflows/supabase-verify.yml",
+  ".github/workflows/veroxa-verify.yml",
+  ".github/workflows/release-controller.yml",
+  "scripts/src/check-release-ledger.ts",
+  "scripts/dist/run-trusted-release-controller.mjs",
+  "scripts/dist/dispatch-trusted-release-verification.mjs",
+  "scripts/trusted/generate-hosted-check-attestation.mjs"
+];
+var fetchExactMergeRefs = (mergeRequest2, checkpoint, recovery) => {
+  execFileSync(
+    "git",
+    [
+      "fetch",
+      "--no-tags",
+      "--force",
+      "origin",
+      "+refs/heads/main:refs/remotes/origin/veroxa-controller-main"
+    ],
+    { cwd: root, stdio: "pipe" }
+  );
+  execFileSync(
+    "git",
+    [
+      "fetch",
+      "--no-tags",
+      "--force",
+      "origin",
+      `+refs/heads/${checkpoint.git.headRef}:refs/remotes/origin/veroxa-controller-candidate`
+    ],
+    { cwd: root, stdio: "pipe" }
+  );
+  if (!recovery) {
+    execFileSync(
+      "git",
+      [
+        "fetch",
+        "--no-tags",
+        "--force",
+        "origin",
+        `+refs/pull/${mergeRequest2.pullRequestNumber}/merge:refs/remotes/origin/veroxa-controller-pr-merge`
+      ],
+      { cwd: root, stdio: "pipe" }
+    );
+  }
+  const main = runGit([
+    "rev-parse",
+    "refs/remotes/origin/veroxa-controller-main"
+  ]);
+  const candidate = runGit([
+    "rev-parse",
+    "refs/remotes/origin/veroxa-controller-candidate"
+  ]);
+  if (candidate !== mergeRequest2.expectedCandidateHead || !recovery && main !== mergeRequest2.expectedBaseHead || !recovery && runGit([
+    "rev-parse",
+    "refs/remotes/origin/veroxa-controller-pr-merge"
+  ]) !== checkpoint.git.checkoutCommit) {
+    throw new Error("trusted merge remote refs drifted.");
+  }
+  if (recovery) {
+    try {
+      execFileSync(
+        "git",
+        ["merge-base", "--is-ancestor", checkpoint.git.checkoutCommit, main],
+        { cwd: root, stdio: "pipe" }
+      );
+    } catch {
+      throw new Error("recovered merge commit is not on live main.");
+    }
+  }
+};
+var verifyCheckpointFromTrustedCode = (mergeRequest2, checkpoint, recovery) => {
+  fetchExactMergeRefs(mergeRequest2, checkpoint, recovery);
+  if (runGit(["status", "--porcelain"]) !== "") {
+    throw new Error("trusted controller checkout is dirty.");
+  }
+  const candidate = mergeRequest2.expectedCandidateHead;
+  const candidateTree = runGit(["rev-parse", `${candidate}^{tree}`]);
+  const baseTree = runGit([
+    "rev-parse",
+    `${mergeRequest2.expectedBaseHead}^{tree}`
+  ]);
+  const integrationTree = runGit([
+    "rev-parse",
+    `${checkpoint.git.checkoutCommit}^{tree}`
+  ]);
+  const parents = runGit([
+    "rev-list",
+    "--parents",
+    "-n",
+    "1",
+    checkpoint.git.checkoutCommit
+  ]).split(/\s+/u).slice(1);
+  if (checkpoint.git.candidateTree !== candidateTree || checkpoint.git.baseTree !== baseTree || checkpoint.git.checkoutTree !== integrationTree || integrationTree !== candidateTree || parents.length !== 2 || parents[0] !== mergeRequest2.expectedBaseHead || parents[1] !== candidate) {
+    throw new Error(
+      "trusted code rejected checkpoint Git identity or parents."
+    );
+  }
+  const sourceSpecs = [
+    ["sites", "artifacts/veroxa-sites"],
+    ["rootMigrations", "supabase/migrations"],
+    ["sitesMigrations", "artifacts/veroxa-sites/supabase/migrations"]
+  ];
+  for (const [key, prefix] of sourceSpecs) {
+    const files = trackedFilesAt(candidate, prefix);
+    const source = checkpoint.sources[key];
+    if (source.fileCount !== files.length || source.gitTree !== runGit(["rev-parse", `${candidate}:${prefix}`]) || source.sha256 !== treeDigestAt(candidate, files, prefix)) {
+      throw new Error(`trusted code rejected checkpoint source ${key}.`);
+    }
+  }
+  for (const path of trustedBoundaryFiles) {
+    if (!readAt(candidate, path).equals(readAt(workflowSha, path))) {
+      throw new Error(
+        `candidate changed trusted boundary ${path}; bootstrap review is required.`
+      );
+    }
+  }
+};
+var verifyIntegrationCommit = async (integrationCommit, expectedBase, expectedHead, expectedTree) => {
+  const identity = await loadGitCommit(integrationCommit);
+  if (identity.tree !== expectedTree || identity.parents.length !== 2 || identity.parents[0] !== expectedBase || identity.parents[1] !== expectedHead) {
+    throw new Error("hosted integration commit parents or tree drifted.");
+  }
+};
+var loadReviewThreads = async () => {
+  const [owner, name] = repository.split("/");
+  const graphValue = await jsonFor(`${apiRoot}/graphql`, {
+    method: "POST",
+    body: JSON.stringify({
+      query: "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved isOutdated comments(first:100){nodes{author{login} authorAssociation} pageInfo{hasNextPage}}} pageInfo{hasNextPage}}}}}",
+      variables: { owner, name, number: request.pullRequestNumber }
+    }),
+    headers: { "Content-Type": "application/json" }
+  });
+  if (!isObject9(graphValue) || Array.isArray(graphValue.errors)) {
+    throw new Error("trusted merge review-thread query failed.");
+  }
+  const data = isObject9(graphValue.data) ? graphValue.data : {};
+  const repo = isObject9(data.repository) ? data.repository : {};
+  const pull = isObject9(repo.pullRequest) ? repo.pullRequest : {};
+  const threads = isObject9(pull.reviewThreads) ? pull.reviewThreads : {};
+  if (!Array.isArray(threads.nodes) || !isObject9(threads.pageInfo) || threads.pageInfo.hasNextPage !== false) {
+    throw new Error("trusted merge review-thread collection is incomplete.");
+  }
+  return threads.nodes.map((thread, threadIndex) => {
+    if (!isObject9(thread) || !isObject9(thread.comments)) {
+      throw new Error(`review thread ${threadIndex} is malformed.`);
+    }
+    if (!Array.isArray(thread.comments.nodes) || !isObject9(thread.comments.pageInfo) || thread.comments.pageInfo.hasNextPage !== false || typeof thread.isResolved !== "boolean" || typeof thread.isOutdated !== "boolean") {
+      throw new Error(`review thread ${threadIndex} is incomplete.`);
+    }
+    return {
+      isResolved: thread.isResolved,
+      isOutdated: thread.isOutdated,
+      authors: thread.comments.nodes.flatMap((comment) => {
+        if (!isObject9(comment) || !isObject9(comment.author)) return [];
+        return [
+          {
+            login: stringAt6(comment.author.login, "review.author.login"),
+            association: stringAt6(
+              comment.authorAssociation,
+              "review.authorAssociation"
+            )
+          }
+        ];
+      })
+    };
+  });
+};
+var loadMergeEvidence = async (mergeRequest2, recovery) => {
+  if (loadedCandidateContractSha256 !== mergeRequest2.checkpoint.contractSha256) {
+    throw new Error("merge checkpoint does not bind candidate contract bytes.");
+  }
+  const checkpointRunValue = await jsonFor(
+    `${repositoryApi}/actions/runs/${mergeRequest2.checkpoint.runId}/attempts/${mergeRequest2.checkpoint.runAttempt}`
+  );
+  const checkpointRun = normalizeSuccessfulWorkflowRun(checkpointRunValue);
+  if (checkpointRun.id !== mergeRequest2.checkpoint.runId || checkpointRun.runAttempt !== mergeRequest2.checkpoint.runAttempt || checkpointRun.headSha !== mergeRequest2.expectedCandidateHead || checkpointRun.path !== ".github/workflows/ci.yml" || checkpointRun.event !== "pull_request" || checkpointRun.repository !== repository || checkpointRun.headRepository !== repository) {
+    throw new Error("trusted merge checkpoint run identity drifted.");
+  }
+  const checkpointJobsValue = await jsonFor(
+    `${repositoryApi}/actions/runs/${checkpointRun.id}/attempts/${checkpointRun.runAttempt}/jobs?per_page=100`
+  );
+  if (!isObject9(checkpointJobsValue) || !Array.isArray(checkpointJobsValue.jobs)) {
+    throw new Error("trusted merge checkpoint jobs are malformed.");
+  }
+  if (checkpointJobsValue.jobs.length !== 1 || !isObject9(checkpointJobsValue.jobs[0]) || checkpointJobsValue.jobs[0].id !== mergeRequest2.checkpoint.checkRunId || checkpointJobsValue.jobs[0].name !== "CI Checks" || checkpointJobsValue.jobs[0].head_sha !== mergeRequest2.expectedCandidateHead || checkpointJobsValue.jobs[0].status !== "completed" || checkpointJobsValue.jobs[0].conclusion !== "success") {
+    throw new Error("trusted merge CI job identity drifted.");
+  }
+  const checkpointArtifactValue = await jsonFor(
+    `${repositoryApi}/actions/artifacts/${mergeRequest2.checkpoint.artifactId}`
+  );
+  const checkpointPin = {
+    ...mergeRequest2.checkpoint,
+    headSha: mergeRequest2.expectedCandidateHead,
+    eventCount: mergeRequest2.expectedLedgerTail.eventCount,
+    finalCommentId: mergeRequest2.expectedLedgerTail.finalCommentId,
+    finalEventSha256: mergeRequest2.expectedLedgerTail.finalEventSha256
+  };
+  const checkpointMetadata = validateCheckpointArtifactMetadata(
+    checkpointArtifactValue,
+    checkpointRun,
+    mergeRequest2.checkpoint.artifactName,
+    checkpointPin
+  );
+  const checkpointArchive = Buffer.from(
+    await (await responseFor(checkpointMetadata.archiveDownloadUrl)).arrayBuffer()
+  );
+  if (`sha256:${sha256(checkpointArchive)}` !== checkpointMetadata.digest) {
+    throw new Error("trusted merge checkpoint archive digest mismatch.");
+  }
+  const temp = mkdtempSync(join(tmpdir(), "veroxa-checkpoint-"));
+  const archivePath = join(temp, "checkpoint.zip");
+  writeFileSync(archivePath, checkpointArchive, { mode: 384 });
+  let checkpointValue;
+  try {
+    const entries = execFileSync("unzip", ["-Z1", archivePath], {
+      encoding: "utf8",
+      maxBuffer: 1e6
+    }).trim().split(/\r?\n/u).filter(Boolean);
+    if (entries.length !== 1 || entries[0] !== "veroxa-release-checkpoint.json") {
+      throw new Error("trusted merge checkpoint archive is not canonical.");
+    }
+    checkpointValue = JSON.parse(
+      execFileSync(
+        "unzip",
+        ["-p", archivePath, "veroxa-release-checkpoint.json"],
+        { encoding: "utf8", maxBuffer: 1e6 }
+      )
+    );
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+  const checkpoint = parseReleaseCheckpointEnvelope(checkpointValue);
+  verifyCheckpointFromTrustedCode(mergeRequest2, checkpoint, recovery);
+  const checkRunsValue = await jsonFor(
+    `${repositoryApi}/commits/${mergeRequest2.expectedCandidateHead}/check-runs?filter=latest&per_page=100`
+  );
+  if (!isObject9(checkRunsValue) || !Array.isArray(checkRunsValue.check_runs)) {
+    throw new Error("trusted merge check-run collection is malformed.");
+  }
+  const requiredNames = /* @__PURE__ */ new Set([
+    "CI Checks",
+    "Sites Verify",
+    "Supabase Verify",
+    "Veroxa Verify"
+  ]);
+  const requiredRawChecks = checkRunsValue.check_runs.filter((value) => {
+    if (!isObject9(value)) return false;
+    const app = isObject9(value.app) ? value.app : {};
+    return requiredNames.has(String(value.name)) && app.slug === "github-actions";
+  });
+  if (requiredRawChecks.length !== 4) {
+    throw new Error("trusted merge requires exactly four canonical checks.");
+  }
+  const checks = [];
+  for (const value of requiredRawChecks) {
+    if (!isObject9(value)) throw new Error("trusted check run is malformed.");
+    const app = isObject9(value.app) ? value.app : {};
+    const detailsUrl = stringAt6(value.details_url, "check.details_url");
+    const match = detailsUrl.match(/\/actions\/runs\/(\d+)\/job\/(\d+)/u);
+    if (!match) throw new Error("trusted check run is not an Actions job.");
+    const associatedRunId = Number(match[1]);
+    const associatedJobId = Number(match[2]);
+    if (associatedJobId !== value.id) {
+      throw new Error("trusted check details URL job identity drifted.");
+    }
+    const runValue = await jsonFor(
+      `${repositoryApi}/actions/runs/${associatedRunId}`
+    );
+    const run = normalizeSuccessfulWorkflowRun(runValue);
+    const expectedPath = value.name === "CI Checks" ? ".github/workflows/ci.yml" : value.name === "Sites Verify" ? ".github/workflows/sites-verify.yml" : value.name === "Supabase Verify" ? ".github/workflows/supabase-verify.yml" : ".github/workflows/veroxa-verify.yml";
+    if (run.headSha !== mergeRequest2.expectedCandidateHead || run.event !== "pull_request" || run.path !== expectedPath || run.repository !== repository || run.headRepository !== repository) {
+      throw new Error(`trusted ${String(value.name)} run identity drifted.`);
+    }
+    const jobsValue = await jsonFor(
+      `${repositoryApi}/actions/runs/${run.id}/attempts/${run.runAttempt}/jobs?per_page=100`
+    );
+    if (!isObject9(jobsValue) || !Array.isArray(jobsValue.jobs)) {
+      throw new Error("trusted hosted job collection is malformed.");
+    }
+    const jobs = jobsValue.jobs.filter(
+      (job) => isObject9(job) && job.id === value.id
+    );
+    if (jobs.length !== 1 || !isObject9(jobs[0]) || jobs[0].name !== value.name || jobs[0].head_sha !== mergeRequest2.expectedCandidateHead || jobs[0].status !== "completed" || jobs[0].conclusion !== "success") {
+      throw new Error(`trusted ${String(value.name)} job identity drifted.`);
+    }
+    let baseCommit;
+    let integrationCommit;
+    let integrationTree;
+    let attestationArtifactId;
+    if (value.name === "CI Checks") {
+      if (run.id !== mergeRequest2.checkpoint.runId || run.runAttempt !== mergeRequest2.checkpoint.runAttempt || value.id !== mergeRequest2.checkpoint.checkRunId) {
+        throw new Error("latest CI check is not the pinned checkpoint run.");
+      }
+      baseCommit = checkpoint.git.baseCommit;
+      integrationCommit = checkpoint.git.checkoutCommit;
+      integrationTree = checkpoint.git.checkoutTree;
+      attestationArtifactId = mergeRequest2.checkpoint.artifactId;
+    } else {
+      const slug = value.name === "Sites Verify" ? "sites-verify" : value.name === "Supabase Verify" ? "supabase-verify" : "veroxa-verify";
+      const artifactName = `${hostedCheckArtifactPrefix}-${slug}-${mergeRequest2.expectedCandidateHead}-${run.id}-${run.runAttempt}`;
+      const artifact = await artifactJson(
+        await fetchOneRunArtifact(run.id, artifactName),
+        artifactName,
+        run.id,
+        mergeRequest2.expectedCandidateHead,
+        "veroxa-hosted-check-attestation.json"
+      );
+      const attestation = parseHostedCheckAttestation(artifact.value);
+      if (attestation.workflowName !== value.name || attestation.workflowPath !== expectedPath || attestation.runId !== run.id || attestation.runAttempt !== run.runAttempt || attestation.pullRequestNumber !== mergeRequest2.pullRequestNumber || attestation.candidateHead !== mergeRequest2.expectedCandidateHead || attestation.baseCommit !== mergeRequest2.expectedBaseHead || attestation.candidateTree !== checkpoint.git.candidateTree || attestation.integrationTree !== checkpoint.git.checkoutTree) {
+        throw new Error(`trusted ${String(value.name)} attestation drifted.`);
+      }
+      await verifyIntegrationCommit(
+        attestation.integrationCommit,
+        attestation.baseCommit,
+        attestation.candidateHead,
+        attestation.integrationTree
+      );
+      baseCommit = attestation.baseCommit;
+      integrationCommit = attestation.integrationCommit;
+      integrationTree = attestation.integrationTree;
+      attestationArtifactId = artifact.id;
+    }
+    checks.push({
+      id: numberAt(value.id, "check.id"),
+      name: stringAt6(value.name, "check.name"),
+      headSha: stringAt6(value.head_sha, "check.head_sha"),
+      status: stringAt6(value.status, "check.status"),
+      conclusion: value.conclusion === null ? null : stringAt6(value.conclusion, "check.conclusion"),
+      appSlug: stringAt6(app.slug, "check.app.slug"),
+      detailsUrl,
+      workflowPath: run.path,
+      runId: run.id,
+      runAttempt: run.runAttempt,
+      pullRequestNumber: mergeRequest2.pullRequestNumber,
+      baseCommit,
+      integrationCommit,
+      integrationTree,
+      attestationArtifactId
+    });
+  }
+  return {
+    checkpoint,
+    checkpointValue,
+    checks,
+    reviewThreads: await loadReviewThreads()
+  };
+};
+var findControllerEventComment = (snapshot2, operationId) => {
+  const matches = snapshot2.comments.filter((comment) => {
+    if (comment.authorLogin !== snapshot2.contract.controllerAuthority.commentAuthorLogin || comment.authorId !== snapshot2.contract.controllerAuthority.commentAuthorId || !comment.body.includes("veroxa-release-transition:v1")) {
+      return false;
+    }
+    try {
+      return parseReleaseEventComment(comment.body).evidence.some(
+        (item) => item.kind === "controller_operation" && item.digest === operationId
+      );
+    } catch {
+      return false;
+    }
+  });
+  if (matches.length !== 1) {
+    throw new Error(
+      "controller operation does not resolve to one event comment."
+    );
+  }
+  return matches[0];
+};
+var validatePostedComment = (value, expectedBody) => {
+  const comment = normalizeComment(value);
+  if (comment.body !== expectedBody || comment.createdAt !== comment.updatedAt || comment.authorLogin !== "github-actions[bot]" || comment.authorId !== 41898282 || comment.authorType !== "Bot" || Math.abs(Date.parse(comment.createdAt) - Date.now()) > 6e4) {
+    throw new Error("posted controller comment identity or time drifted.");
+  }
+  return comment;
+};
+var writeResult = (operation, state, comment) => {
+  const output = process.env.VEROXA_CONTROLLER_RESULT_OUTPUT;
+  if (!output) throw new Error("VEROXA_CONTROLLER_RESULT_OUTPUT is required.");
+  writeFileSync(
+    output,
+    `${JSON.stringify(
+      {
+        schemaVersion: 1,
+        recordKind: "veroxa_controller_operation_result",
+        operationId: request.operationId,
+        operation,
+        releaseId: request.releaseId,
+        candidateHead: request.expectedCandidateHead,
+        baseHead: request.expectedBaseHead,
+        gate: state.currentGate,
+        status: state.status,
+        mergeCommit: state.mergeCommit,
+        eventSequence: state.lastEvent.sequence,
+        eventCommentId: comment.id
+      },
+      null,
+      2
+    )}
+`,
+    { encoding: "utf8", mode: 384 }
+  );
+};
+if (request.operation === "append_event") {
+  let snapshot2 = await loadSnapshot();
+  let applied = trustedAppendAppliedState(request, snapshot2);
+  if (!applied.applied) {
+    const occurredAt = (/* @__PURE__ */ new Date()).toISOString();
+    const event = materializeTrustedAppendEvent(
+      request,
+      controllerRunUrl,
+      occurredAt
+    );
+    const body = validateTrustedAppendRequest(
+      request,
+      snapshot2,
+      event,
+      occurredAt
+    );
+    validatePostedComment(
+      await jsonFor(
+        `${repositoryApi}/issues/${snapshot2.contract.mutableStateAuthority.issueNumber}/comments`,
+        {
+          method: "POST",
+          body: JSON.stringify({ body }),
+          headers: { "Content-Type": "application/json" }
+        }
+      ),
+      body
+    );
+    snapshot2 = await loadSnapshot();
+    applied = trustedAppendAppliedState(request, snapshot2);
+  }
+  if (!applied.applied) {
+    throw new Error("trusted append did not become the exact idempotent tail.");
+  }
+  if (applied.needsIssueClose) {
+    await jsonFor(
+      `${repositoryApi}/issues/${snapshot2.contract.mutableStateAuthority.issueNumber}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ state: "closed" }),
+        headers: { "Content-Type": "application/json" }
+      }
+    );
+    snapshot2 = await loadSnapshot();
+  }
+  const state = validateReleaseLedger(
+    snapshot2.contract,
+    snapshot2.issue,
+    snapshot2.comments,
+    request.event.candidateHead
+  );
+  const comment = findControllerEventComment(snapshot2, request.operationId);
+  writeResult("append_event", state, comment);
+  console.log(
+    `PASS: trusted controller reconciled release event ${state.lastEvent.sequence}.`
+  );
+  process.exit(0);
+}
+var mergeRequest = request;
+var snapshot = await loadSnapshot();
+var appliedMergeEvent = trustedMergeAppliedEvent(mergeRequest, snapshot);
+if (!appliedMergeEvent) {
+  const recovery = snapshot.pullRequest.state === "closed";
+  let evidence = await loadMergeEvidence(mergeRequest, recovery);
+  if (recovery) {
+    validateTrustedMergeRecovery(
+      mergeRequest,
+      snapshot,
+      evidence.checkpointValue,
+      evidence.checks,
+      evidence.reviewThreads
+    );
+  } else {
+    validateTrustedMergeRequest(
+      mergeRequest,
+      snapshot,
+      evidence.checkpointValue,
+      evidence.checks,
+      evidence.reviewThreads
+    );
+  }
+  snapshot = await loadSnapshot();
+  evidence = await loadMergeEvidence(mergeRequest, recovery);
+  if (recovery) {
+    validateTrustedMergeRecovery(
+      mergeRequest,
+      snapshot,
+      evidence.checkpointValue,
+      evidence.checks,
+      evidence.reviewThreads
+    );
+  } else {
+    validateTrustedMergeRequest(
+      mergeRequest,
+      snapshot,
+      evidence.checkpointValue,
+      evidence.checks,
+      evidence.reviewThreads
+    );
+    execFileSync(
+      "git",
+      [
+        "push",
+        `--force-with-lease=refs/heads/main:${mergeRequest.expectedBaseHead}`,
+        "origin",
+        `${evidence.checkpoint.git.checkoutCommit}:refs/heads/main`
+      ],
+      {
+        cwd: root,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+        stdio: "pipe"
+      }
+    );
+    let mergedSnapshot = null;
+    for (let attempt = 1; attempt <= 12; attempt += 1) {
+      const candidateSnapshot = await loadSnapshot();
+      if (candidateSnapshot.pullRequest.state === "closed" && candidateSnapshot.pullRequest.merged && candidateSnapshot.pullRequest.mergeCommitSha === evidence.checkpoint.git.checkoutCommit) {
+        mergedSnapshot = candidateSnapshot;
+        break;
+      }
+      if (attempt < 12) {
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, 2e3));
+      }
+    }
+    if (!mergedSnapshot) {
+      throw new Error(
+        "exact ref-CAS succeeded but GitHub did not reconcile the PR."
+      );
+    }
+    snapshot = mergedSnapshot;
+  }
+  const mergeCommit = snapshot.pullRequest.mergeCommitSha;
+  if (!mergeCommit) throw new Error("trusted merge commit is missing.");
+  const event = mergeEventFor(
+    mergeRequest,
+    mergeCommit,
+    (/* @__PURE__ */ new Date()).toISOString(),
+    controllerRunUrl
+  );
+  const body = validateTrustedMergeEventAppend(
+    mergeRequest,
+    snapshot,
+    event,
+    event.occurredAt
+  );
+  validatePostedComment(
+    await jsonFor(
+      `${repositoryApi}/issues/${snapshot.contract.mutableStateAuthority.issueNumber}/comments`,
+      {
+        method: "POST",
+        body: JSON.stringify({ body }),
+        headers: { "Content-Type": "application/json" }
+      }
+    ),
+    body
+  );
+  snapshot = await loadSnapshot();
+  appliedMergeEvent = trustedMergeAppliedEvent(mergeRequest, snapshot);
+}
+if (!appliedMergeEvent) {
+  throw new Error(
+    "trusted merge event did not become the idempotent live tail."
+  );
+}
+var mergedState = validateReleaseLedger(
+  snapshot.contract,
+  snapshot.issue,
+  snapshot.comments,
+  mergeRequest.expectedCandidateHead
+);
+var mergeComment = findControllerEventComment(snapshot, request.operationId);
+writeResult("merge", mergedState, mergeComment);
+console.log(
+  `PASS: trusted controller reconciled exact merge ${mergedState.mergeCommit}.`
+);

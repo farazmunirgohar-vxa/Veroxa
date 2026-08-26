@@ -7,9 +7,12 @@ on:
         description: Canonical base64-encoded trusted release request
         required: true
         type: string
+  issue_comment:
+    types:
+      - created
 
 permissions:
-  actions: read
+  actions: write
   checks: read
   contents: write
   issues: write
@@ -23,33 +26,54 @@ jobs:
   control:
     if: >-
       github.actor == github.repository_owner &&
-      github.ref == 'refs/heads/main'
+      github.triggering_actor == github.repository_owner &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       github.event.issue.number == 222 &&
+       github.event.sender.id == 287048686 &&
+       startsWith(github.event.comment.body, '<!-- veroxa-controller-request:v1'))
     name: Trusted release control
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
-      - name: Checkout trusted main controller
-        uses: actions/checkout@v4
+      - name: Checkout trusted workflow commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
-          ref: main
+          ref: ${{ github.workflow_sha }}
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Setup pinned Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 22
+          node-version: 22.19.0
 
-      - name: Enable pnpm with Corepack
-        run: |
-          corepack enable
-          corepack prepare pnpm@10.12.1 --activate
-          pnpm --version
-
-      - name: Install trusted controller dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Execute one serialized trusted release operation
+      - name: Prepare immutable operation intent
+        id: prepare
         env:
           GH_TOKEN: ${{ github.token }}
+          VEROXA_CONTROLLER_MODE: prepare
           VEROXA_CONTROLLER_REQUEST_BASE64: ${{ inputs.request_base64 }}
-        run: pnpm --filter @workspace/scripts run run-trusted-release-controller
+          VEROXA_CONTROLLER_INTENT_OUTPUT: ${{ runner.temp }}/veroxa-controller-operation-intent.json
+        run: node scripts/dist/run-trusted-release-controller.mjs
+
+      - name: Upload immutable operation intent
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: veroxa-controller-operation-v1-${{ steps.prepare.outputs.operation-id }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/veroxa-controller-operation-intent.json
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Execute serialized operation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VEROXA_CONTROLLER_MODE: execute
+          VEROXA_CONTROLLER_REQUEST_BASE64: ${{ inputs.request_base64 }}
+          VEROXA_CONTROLLER_RESULT_OUTPUT: ${{ runner.temp }}/veroxa-controller-operation-result.json
+        run: node scripts/dist/run-trusted-release-controller.mjs
+
+      - name: Dispatch exact verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VEROXA_CONTROLLER_RESULT_INPUT: ${{ runner.temp }}/veroxa-controller-operation-result.json
+        run: node scripts/dist/dispatch-trusted-release-verification.mjs
