@@ -607,6 +607,69 @@ test("lifecycle bridge rejects non-403 failures without reading their body", asy
   assert.equal(events[0].upstreamAuthError, null);
 });
 
+test("lifecycle bridge exposes only the exact signed-Edge workflow rejection header", async () => {
+  const events = [];
+  await assert.rejects(
+    invokeMomoContentAiLifecycleBridge(
+      client(),
+      bridgeConfig(),
+      { operation: "finalize_upload" },
+      {
+        correlationId: CORRELATION_ID,
+        telemetry: (event) => events.push(event),
+        fetchImplementation: async () => Response.json({
+          error: "automatic_preparation_needs_attention",
+          workflowId: "22222222-2222-4222-8222-222222222222",
+          workflowState: "dead_letter",
+          workflowStage: "image",
+        }, {
+          status: 409,
+          headers: {
+            "x-veroxa-workflow-rejection":
+              "automatic_preparation_needs_attention",
+          },
+        }),
+      },
+    ),
+    (error) => error instanceof MomoContentAiLifecycleBridgeError &&
+      error.stage === "response_status" && error.httpStatus === 409 &&
+      error.retryable === false &&
+      error.upstreamWorkflowRejection ===
+        "automatic_preparation_needs_attention",
+  );
+  assert.equal(events.length, 1);
+  assert.equal(
+    events[0].upstreamWorkflowRejection,
+    "automatic_preparation_needs_attention",
+  );
+
+  for (const headers of [
+    {},
+    { "x-veroxa-workflow-rejection": "dead_letter" },
+    {
+      "x-veroxa-workflow-rejection":
+        "automatic_preparation_needs_attention_extra",
+    },
+  ]) {
+    await assert.rejects(
+      invokeMomoContentAiLifecycleBridge(
+        client(),
+        bridgeConfig(),
+        { operation: "finalize_upload" },
+        {
+          correlationId: CORRELATION_ID,
+          fetchImplementation: async () => Response.json({ error: "secret" }, {
+            status: 409,
+            headers,
+          }),
+        },
+      ),
+      (error) => error instanceof MomoContentAiLifecycleBridgeError &&
+        error.upstreamWorkflowRejection === null,
+    );
+  }
+});
+
 test("lifecycle bridge emits a sanitized stage-specific failure", async () => {
   const events = [];
   await assert.rejects(

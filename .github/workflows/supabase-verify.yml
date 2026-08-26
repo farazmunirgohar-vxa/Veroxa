@@ -61,7 +61,7 @@ jobs:
           do
             deno check --node-modules-dir=auto "$edge_entrypoint"
           done
-      - name: Apply the frozen v4 chain and five reviewed follow-ups
+      - name: Apply the frozen v4 chain and six reviewed follow-ups
         shell: bash
         run: |
           set -euo pipefail
@@ -69,9 +69,9 @@ jobs:
           # PR #213's exact migration-1 -> migration-65 rehearsal remains the
           # reviewed historical contract. Extract and execute that immutable
           # shell block from its exact merged main commit, while temporarily
-          # holding migrations 67 through 71. The guarded preview prerequisite becomes an
+          # holding migrations 67 through 72. The guarded preview prerequisite becomes an
           # extra clean-chain migration before the historical upload-to-Ready
-          # migration. Then restore and apply the five ordered forward migrations.
+          # migration. Then restore and apply the six ordered forward migrations.
           frozen_v4_commit="057ad2a2036b0a178a0da499b3823eabb51d044f"
           preview_fixture_migration="20260712213931_preview_momo_scope_fixture_v1.sql"
           legacy_lock_migration="20260824220000_momo_ready_v4_legacy_decision_bypass_lock.sql"
@@ -84,6 +84,8 @@ jobs:
           checklist_retirement_version="20260825225456"
           profile_lock_migration="20260826180643_momo_team_profile_post_onboarding_lock_v1.sql"
           profile_lock_version="20260826180643"
+          upload_ready_migration="20260826210000_momo_durable_upload_ready_coordinator_v1.sql"
+          upload_ready_version="20260826210000"
           frozen_workflow="$(mktemp)"
           frozen_script="$(mktemp)"
           forward_hold_dir="$(mktemp -d)"
@@ -94,6 +96,7 @@ jobs:
           test -f "supabase/migrations/$owner_correction_migration"
           test -f "supabase/migrations/$checklist_retirement_migration"
           test -f "supabase/migrations/$profile_lock_migration"
+          test -f "supabase/migrations/$upload_ready_migration"
           git fetch --no-tags --depth=1 origin "$frozen_v4_commit"
           git show "$frozen_v4_commit:.github/workflows/supabase-verify.yml" \
             > "$frozen_workflow"
@@ -171,6 +174,8 @@ jobs:
               + 'mv "supabase/migrations/$checklist_retirement_migration" '
               + '"$forward_hold_dir/"\n'
               + 'mv "supabase/migrations/$profile_lock_migration" '
+              + '"$forward_hold_dir/"\n'
+              + 'mv "supabase/migrations/$upload_ready_migration" '
               + '"$forward_hold_dir/"\n',
               1,
           )
@@ -194,7 +199,8 @@ jobs:
               '":(exclude)supabase/migrations/$media_followup_migration" '
               '":(exclude)supabase/migrations/$owner_correction_migration" '
               '":(exclude)supabase/migrations/$checklist_retirement_migration" '
-              '":(exclude)supabase/migrations/$profile_lock_migration"\n',
+              '":(exclude)supabase/migrations/$profile_lock_migration" '
+              '":(exclude)supabase/migrations/$upload_ready_migration"\n',
               1,
           )
 
@@ -325,11 +331,13 @@ jobs:
           test -f "$forward_hold_dir/$owner_correction_migration"
           test -f "$forward_hold_dir/$checklist_retirement_migration"
           test -f "$forward_hold_dir/$profile_lock_migration"
+          test -f "$forward_hold_dir/$upload_ready_migration"
           mv "$forward_hold_dir/$legacy_lock_migration" supabase/migrations/
           mv "$forward_hold_dir/$media_followup_migration" supabase/migrations/
           mv "$forward_hold_dir/$owner_correction_migration" supabase/migrations/
           mv "$forward_hold_dir/$checklist_retirement_migration" supabase/migrations/
           mv "$forward_hold_dir/$profile_lock_migration" supabase/migrations/
+          mv "$forward_hold_dir/$upload_ready_migration" supabase/migrations/
           rmdir "$forward_hold_dir"
 
           # Migration 67 is the additive security lock; migration 68 removes the
@@ -337,7 +345,8 @@ jobs:
           # evidence-backed Momo owner authority; migration 70 retires the obsolete
           # restaurant setup checklist while preserving its private audit history;
           # migration 71 locks Team profile/contact prefills after real-owner
-          # confirmation of Momo's complete current truth profile.
+          # confirmation of Momo's complete current truth profile; migration 72
+          # owns the durable browser-independent upload-to-Ready coordinator.
           # They apply only after every frozen v4 assertion and perform no external action.
           supabase migration up --local --debug
 
@@ -596,10 +605,10 @@ jobs:
           $assert_production_shaped_reconciliation$;
           SQL
           expected_versions_with_followup="$(
-            printf '%s\n%s\n%s\n%s\n%s\n%s\n' \
+            printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \
               "$expected_versions" "$legacy_lock_version" "$media_followup_version" \
               "$owner_correction_version" "$checklist_retirement_version" \
-              "$profile_lock_version" \
+              "$profile_lock_version" "$upload_ready_version" \
               | sort
           )"
           actual_versions_with_followup="$(
@@ -609,17 +618,19 @@ jobs:
           )"
           test "$actual_versions_with_followup" = "$expected_versions_with_followup"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 1)" \
-            = "$profile_lock_version"
+            = "$upload_ready_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 2 | head -n 1)" \
-            = "$checklist_retirement_version"
+            = "$profile_lock_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 3 | head -n 1)" \
-            = "$owner_correction_version"
+            = "$checklist_retirement_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 4 | head -n 1)" \
-            = "$media_followup_version"
+            = "$owner_correction_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 5 | head -n 1)" \
+            = "$media_followup_version"
+          test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 6 | head -n 1)" \
             = "$legacy_lock_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | wc -l)" \
-            -eq "$((candidate_migration_count + 5))"
+            -eq "$((candidate_migration_count + 6))"
 
           # Leave the database clean for the rollback-only pgTAP fixtures. The
           # production-shaped row contained no retired checklist records, so
@@ -675,6 +686,8 @@ jobs:
           checklist_retirement_version="$checklist_retirement_version" \
           profile_lock_migration="$profile_lock_migration" \
           profile_lock_version="$profile_lock_version" \
+          upload_ready_migration="$upload_ready_migration" \
+          upload_ready_version="$upload_ready_version" \
           forward_hold_dir="$forward_hold_dir" \
             bash "$frozen_script"
           rm -f "$frozen_workflow" "$frozen_script"

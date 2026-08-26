@@ -37,6 +37,12 @@ const veroxaReadyV4Migration = read(
 const veroxaReadyV4Tests = read(
   "artifacts/veroxa-sites/tests/momo-veroxa-ready-preparation-v4.test.mjs",
 );
+const durableUploadReadyMigration = read(
+  "supabase/migrations/20260826210000_momo_durable_upload_ready_coordinator_v1.sql",
+);
+const durableUploadReadyPgTap = read(
+  "supabase/tests/momo_durable_upload_ready_coordinator_v1.sql",
+);
 const mediaLifecycleEdge = read(
   "supabase/functions/momo-media-ai-lifecycle/index.ts",
 );
@@ -125,10 +131,11 @@ for (const literal of forbidden) {
   );
 }
 
-// The unified candidate keeps v2 upload-to-Ready as the active daily workflow,
-// adds Team-private assessment intake, and retains v1 only as recovery history.
+// The unified candidate keeps upload-to-Ready as the active daily workflow,
+// makes Team read-only before Ready, and retains v1 only as recovery history.
 for (const marker of [
-  "Run a private assessment-only food upload or resolve a consolidated exception",
+  "Team waits for Ready",
+  "Team controls begin only when an exact package reaches Veroxa Ready",
   "EXCEPTION-ONLY QUEUE",
   "Veroxa Ready for Team decision",
   "Legacy v1 history & manual recovery",
@@ -311,7 +318,6 @@ for (const marker of [
   'rpc("veroxa_queue_momo_publication_v1"',
   'rpc("veroxa_create_truth_revisions_v1"',
   'rpc("veroxa_revoke_momo_media_rights_v1"',
-  'rpc(\n    "veroxa_apply_momo_media_upload_instruction_v1"',
   'rpc("veroxa_save_momo_contact_prefill_v1"',
   'rpc("veroxa_add_momo_media_tag_v1"',
   'rpc("veroxa_create_manual_variant_v1"',
@@ -368,7 +374,7 @@ must(
 for (const marker of [
   "usageScope: string[]",
   "p_usage_scope: usageScope",
-  '"veroxa_begin_media_upload_v1"',
+  '"veroxa_begin_supported_media_upload_v2"',
   "finalizeMomoMediaUploadSession",
   "p_original_sha256: originalSha256",
   "p_requested_association: input.restaurantAssociation",
@@ -390,6 +396,29 @@ for (const legacyRpc of [
     `Sites browser code still exposes the legacy upload bypass: ${legacyRpc}`,
   );
 }
+mustMatch(
+  durableUploadReadyMigration,
+  /create or replace function public\.veroxa_begin_media_upload_v1\([\s\S]{0,1800}from public\.veroxa_begin_supported_media_upload_v2\(/u,
+  "Deprecated v1 Client admission must be only a strict v2 compatibility wrapper",
+);
+mustMatch(
+  durableUploadReadyMigration,
+  /alter function public\.veroxa_begin_media_upload_pre_durable_ready_v1\([\s\S]{0,300}set schema veroxa_private;[\s\S]{0,300}revoke all on function\s+veroxa_private\.veroxa_begin_media_upload_pre_durable_ready_v1\(/u,
+  "The broad v1 admission predecessor must be private and fully held",
+);
+mustMatch(
+  durableUploadReadyMigration,
+  /create or replace function\s+public\.veroxa_finalize_private_media_assessment_intake_v1\([\s\S]{0,1600}from public\.veroxa_finalize_supported_media_and_enqueue_v2\(/u,
+  "Deprecated v1 finalization must converge on atomic v2 enqueue",
+);
+must(
+  durableUploadReadyPgTap.includes(
+    "deprecated and v2 Client admission converge; Team has no pre-Ready mutation",
+  ) && durableUploadReadyPgTap.includes(
+    "finalization and enqueue are atomic; trigger/backfill replay cannot duplicate work",
+  ),
+  "Executable DB compatibility and atomic-enqueue regression coverage is missing",
+);
 for (const [source, marker] of [
   [mediaFinalizeCore, "observedSha256: contentSha256"],
   [mediaFinalizeRoute, '{ operation: "commit_upload", ...input }'],
@@ -786,8 +815,8 @@ must(
 );
 mustMatch(
   clientData,
-  /if \(!teamAssessmentOnly && input\.rightsAttested !== true\) \{[\s\S]*?throw new Error\("media_rights_attestation_required"\)[\s\S]*?if \(teamAssessmentOnly\) \{[\s\S]*?\} else \{[\s\S]*?"veroxa_begin_media_upload_v1"[\s\S]*?\.from\("restaurant-media"\)[\s\S]*?\.upload/,
-  "Owner attestation must be enforced before the Client upload reaches storage",
+  /if \(input\.rightsAttested !== true\) \{[\s\S]*?throw new Error\("media_rights_attestation_required"\)[\s\S]*?input\.restaurantAssociation !==[\s\S]*?"represents_current_restaurant_offering"[\s\S]*?if \(input\.expiresAt\)[\s\S]*?const scopeValid[\s\S]*?"veroxa_begin_supported_media_upload_v2"[\s\S]*?\.from\("restaurant-media"\)[\s\S]*?\.upload/,
+  "Automatic Ready authority must be enforced before Client storage upload",
 );
 mustMatch(
   clientUi,
@@ -826,18 +855,32 @@ mustMatch(
   "A real rendition save must refresh the authoritative parent workspace before Ready is evaluated",
 );
 const mediaPanelStart = ui.indexOf("function MediaPanel");
-const manualRecoveryStart = ui.indexOf("{recoveryAsset &&", mediaPanelStart);
-must(
-  mediaPanelStart >= 0 && manualRecoveryStart > mediaPanelStart,
-  "The v36 Team media routine/recovery boundary is missing",
+const teamReadOnlyStart = ui.indexOf(
+  "function TeamAutomaticPreparationReadOnly",
+  mediaPanelStart,
 );
-const routineMediaSurface =
-  mediaPanelStart >= 0 && manualRecoveryStart > mediaPanelStart
-    ? ui.slice(mediaPanelStart, manualRecoveryStart)
+const teamReadOnlyEnd = ui.indexOf(
+  "type MomoContentPreparationState",
+  teamReadOnlyStart,
+);
+must(
+  mediaPanelStart >= 0 && teamReadOnlyStart > mediaPanelStart &&
+    teamReadOnlyEnd > teamReadOnlyStart,
+  "The Team pre-Ready read-only boundary is missing",
+);
+const teamReadOnlySurface =
+  teamReadOnlyStart >= 0 && teamReadOnlyEnd > teamReadOnlyStart
+    ? ui.slice(teamReadOnlyStart, teamReadOnlyEnd)
     : "";
 must(
-  !routineMediaSurface.includes('<MomoTeamPreconnectionCenter mode="media"'),
-  "The active v36 Team surface must not route routine uploads through the legacy manual rendition editor",
+  teamReadOnlySurface.includes("read-only before Ready") &&
+    !/<(?:button|form)|onClick=/u.test(teamReadOnlySurface),
+  "Team must have no pre-Ready media upload or recovery control",
+);
+must(
+  !data.includes("veroxa_apply_momo_media_upload_instruction_v1") &&
+    !data.includes("retryMomoMediaVerification"),
+  "Team pre-Ready saved-instruction and verification adapters must stay removed",
 );
 must(
   ui.includes("readyPackage.source_storage_path") &&
@@ -1016,7 +1059,7 @@ for (const fixture of [
 
 for (const fixture of [
   "Team v2 reads are scoped to open incidents, unscheduled Ready, and active legacy jobs",
-  "Team media supports assessment-only recognition and owns saved-instruction recovery",
+  "Team media is read-only before Ready and has no upload or recovery controls",
   "Client copy presents safe outcomes without internal processing details",
 ]) {
   must(

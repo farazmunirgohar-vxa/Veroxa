@@ -783,6 +783,16 @@ test("provider-started replay is blocked and never calls OpenAI twice", async ()
   assert.equal(calls.provider.length, 0);
 });
 
+test("failed replay is terminal and never calls OpenAI again", async () => {
+  const { handler, calls } = harness({
+    reserve: async () => reservation({ status: "failed" }),
+  });
+  const response = await handler(request());
+  assert.equal(response.status, 409);
+  assert.equal((await json(response)).error, "media_ai_previous_attempt_failed");
+  assert.equal(calls.provider.length, 0);
+});
+
 test("a distinct request key cannot create a second active candidate for one asset", async () => {
   const { handler, calls } = harness({
     reserve: async () => {

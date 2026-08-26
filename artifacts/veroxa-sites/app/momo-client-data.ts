@@ -3,11 +3,13 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { isMomoContentHash, isMomoContentUuid } from "./momo-content-ai-contract.ts";
 import { momoReadyMediaAiAutomaticAttemptScope } from "./momo-media-ai-contract.ts";
 import { finalizeMomoMediaUpload, finalizeMomoMediaUploadSession, MomoMediaFinalizeRequestError } from "./momo-media-finalize-client.ts";
-import type { MomoMediaFinalizeApiResult, MomoMediaFinalizeFailureReceipt } from "./momo-media-finalize-contract.ts";
+import {
+  parseMomoMediaFinalizeApiResult,
+  type MomoMediaFinalizeApiResult,
+  type MomoMediaFinalizeFailureReceipt,
+} from "./momo-media-finalize-contract.ts";
 import { updateHardenedVeroxaPassword } from "./veroxa-password-update.ts";
-import { getVeroxaSupabase } from "./veroxa-supabase.ts";
-import { requestVeroxaPrivateMediaAssessment, VeroxaPrivateMediaAssessmentRequestError, type VeroxaPrivateMediaAssessmentApiResult } from "./veroxa-private-media-assessment-client.ts";
-import { VEROXA_MEDIA_RESTAURANT_ASSOCIATIONS, VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_SOURCE_BYTES, VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_SOURCE_BYTES, VEROXA_PRIVATE_MEDIA_MIME_PATTERN, parseVeroxaPrivateMediaAssessment, type VeroxaMediaEvidenceClass, type VeroxaMediaRestaurantAssociation, type VeroxaPrivateMediaAssessment } from "./veroxa-private-media-assessment.ts";
+import { VEROXA_MEDIA_RESTAURANT_ASSOCIATIONS, VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_SOURCE_BYTES, VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_SOURCE_BYTES, VEROXA_PRIVATE_MEDIA_MIME_TYPES, parseVeroxaPrivateMediaAssessment, type VeroxaMediaEvidenceClass, type VeroxaMediaRestaurantAssociation, type VeroxaPrivateMediaAssessment } from "./veroxa-private-media-assessment.ts";
 
 export type MomoClientPublicConfig = {
   url: string;
@@ -876,7 +878,6 @@ export async function confirmAllMomoOwnerTruth(input: { restaurantId: string; it
 const MOMO_CLIENT_MIN_MEDIA_BYTES = VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_SOURCE_BYTES;
 const MOMO_CLIENT_MAX_MEDIA_BYTES = VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_SOURCE_BYTES;
 const MOMO_CLIENT_MEDIA_SCOPES = ["facebook", "instagram", "google_business"] as const;
-const MOMO_TEAM_PRIVATE_MEDIA_SCOPE = "internal" as const;
 
 export type MomoReadyImagePreparationResult = {
   candidateId: string;
@@ -945,12 +946,6 @@ export type MomoClientMediaUploadOutcome =
       assetId: string;
       storagePath: string;
       rightsId?: string | null;
-      assessment?: VeroxaPrivateMediaAssessmentApiResult | null;
-      assessmentErrorCode?: string | null;
-      associationRecorded?: boolean;
-      associationId?: string | null;
-      readyPreparationStatus?: string | null;
-      readyPreparationErrorCode?: string | null;
     })
   | {
       status: "uploaded_but_needs_attention";
@@ -988,13 +983,7 @@ export type MomoClientMediaUploadDependencies = {
   client: MomoClientMediaUploadClient;
   finalize?: typeof finalizeMomoMediaUpload;
   finalizeSession?: typeof finalizeMomoMediaUploadSession;
-  assess?: typeof requestVeroxaPrivateMediaAssessment;
-  recordAssociation?: (input: { restaurantId: string; assetId: string; rightsId: string; expectedSourceContentSha256: string; association: VeroxaMediaRestaurantAssociation; note: string }) => Promise<MomoMediaAssociationResult>;
-  prepareReadyImage?: typeof requestMomoReadyImagePreparation;
-  registrationRpc?: "veroxa_register_team_private_media_v1";
-  skipAssociation?: boolean;
   sha256?: (file: File) => Promise<string>;
-  now?: () => Date;
   randomUuid?: () => string;
 };
 
@@ -1031,7 +1020,8 @@ function mediaUploadSession(value: unknown, restaurantId: string, mimeType: stri
       ? /\.png$/u
       : mimeType === "image/webp"
         ? /\.webp$/u
-        : /\.image$/u;
+        : null;
+  if (!extension) return null;
   const extensionValid = extension.test(path);
   if (!isMomoContentUuid(record.upload_session_id) || !path.startsWith(`restaurants/${normalizedRestaurantId}/uploads/`) || !extensionValid || (record.session_status !== "initiated" && record.session_status !== "registered") || record.original_sha256 !== expectedOriginalSha256 || record.external_write_allowed !== false) return null;
   const assetId = isMomoContentUuid(record.asset_id) ? record.asset_id.toLowerCase() : null;
@@ -1048,25 +1038,12 @@ function mediaUploadSession(value: unknown, restaurantId: string, mimeType: stri
   };
 }
 
-function registrationIds(value: unknown): {
-  assetId: string;
-  rightsId: string;
-} | null {
-  const row = Array.isArray(value) ? value[0] : value;
-  if (!row || typeof row !== "object" || Array.isArray(row)) return null;
-  const record = row as { asset_id?: unknown; rights_id?: unknown };
-  return isMomoContentUuid(record.asset_id) && isMomoContentUuid(record.rights_id)
-    ? {
-        assetId: record.asset_id.toLowerCase(),
-        rightsId: record.rights_id.toLowerCase(),
-      }
-    : null;
-}
-
 function uploadAttention(assetId: string | null, storagePath: string, error: unknown, rightsId: string | null = null): MomoClientMediaUploadOutcome {
   const errorCode = error instanceof MomoMediaFinalizeRequestError ? error.code : typeof error === "string" && /^[a-z][a-z0-9_]{2,80}$/u.test(error) ? error : "media_verification_unavailable";
   const failureReceipt = error instanceof MomoMediaFinalizeRequestError ? error.receipt : null;
-  if (assetId === null && failureReceipt?.status !== "team_exception_recorded") {
+  if (assetId === null &&
+    failureReceipt?.status !== "team_exception_recorded" &&
+    errorCode !== "automatic_preparation_needs_attention") {
     throw new MomoClientMediaUploadRetryError(errorCode, storagePath);
   }
   return {
@@ -1095,8 +1072,10 @@ function isMomoReservedStorageObjectConflict(error: unknown): boolean {
 async function finalizeRegisteredMomoClientMedia(input: { restaurantId: string; assetId: string; storagePath: string }, finalize: typeof finalizeMomoMediaUpload): Promise<MomoClientMediaUploadOutcome> {
   try {
     const result = await finalize(input);
+    const authoritative = parseMomoMediaFinalizeApiResult(result, input.assetId);
+    if (!authoritative) throw new Error("media_preparation_queue_proof_invalid");
     return {
-      ...result,
+      ...authoritative,
       assetId: input.assetId,
       storagePath: input.storagePath,
     };
@@ -1116,8 +1095,22 @@ async function finalizeMomoClientMediaSession(
 ): Promise<MomoClientMediaUploadOutcome> {
   try {
     const result = await finalize(input);
+    const authoritative = parseMomoMediaFinalizeApiResult({
+      verificationId: result.verificationId,
+      status: result.status,
+      canonicalAssetId: result.canonicalAssetId,
+      duplicateAssetId: result.duplicateAssetId,
+      workflowId: result.workflowId,
+      workflowState: result.workflowState,
+      workflowStage: result.workflowStage,
+      externalWriteAllowed: result.externalWriteAllowed,
+    }, result.assetId);
+    if (!authoritative || result.uploadSessionId !== input.uploadSessionId ||
+      !isMomoContentUuid(result.rightsId)) {
+      throw new Error("media_preparation_queue_proof_invalid");
+    }
     return {
-      ...result,
+      ...authoritative,
       assetId: result.assetId,
       storagePath: input.storagePath,
       rightsId: result.rightsId,
@@ -1141,72 +1134,47 @@ export async function uploadMomoClientMediaWithDependencies(
   dependencies: MomoClientMediaUploadDependencies,
 ): Promise<MomoClientMediaUploadOutcome> {
   if (!isMomoContentUuid(input.restaurantId)) throw new Error("invalid_restaurant_id");
-  if (!VEROXA_PRIVATE_MEDIA_MIME_PATTERN.test(input.file.type)) throw new Error("invalid_media_type");
+  if (!VEROXA_PRIVATE_MEDIA_MIME_TYPES.includes(
+    input.file.type as (typeof VEROXA_PRIVATE_MEDIA_MIME_TYPES)[number],
+  )) throw new Error("invalid_media_type");
   if (input.file.size < MOMO_CLIENT_MIN_MEDIA_BYTES || input.file.size > MOMO_CLIENT_MAX_MEDIA_BYTES) {
     throw new Error("invalid_media_size");
   }
   if (!VEROXA_MEDIA_RESTAURANT_ASSOCIATIONS.includes(input.restaurantAssociation)) throw new Error("invalid_restaurant_association");
   const usageScope = [...new Set(input.usageScope)];
-  const teamAssessmentOnly = dependencies.registrationRpc === "veroxa_register_team_private_media_v1";
-  if (!teamAssessmentOnly && input.rightsAttested !== true) {
+  if (input.rightsAttested !== true) {
     throw new Error("media_rights_attestation_required");
   }
-  const scopeValid = teamAssessmentOnly ? usageScope.length === 1 && usageScope[0] === MOMO_TEAM_PRIVATE_MEDIA_SCOPE : usageScope.length >= 1 && usageScope.every((scope) => MOMO_CLIENT_MEDIA_SCOPES.includes(scope as (typeof MOMO_CLIENT_MEDIA_SCOPES)[number]));
+  if (input.restaurantAssociation !==
+    "represents_current_restaurant_offering") {
+    throw new Error("media_current_offering_required");
+  }
+  if (input.expiresAt) {
+    throw new Error("media_expiry_not_supported_for_automatic_preparation");
+  }
+  const scopeValid = usageScope.length === MOMO_CLIENT_MEDIA_SCOPES.length &&
+    MOMO_CLIENT_MEDIA_SCOPES.every((scope) => usageScope.includes(scope));
   if (!scopeValid) {
     throw new Error("invalid_media_scope");
   }
-  let storagePath: string;
   let registered: { assetId: string; rightsId: string } | null;
   let finalized: MomoClientMediaUploadOutcome | null = null;
-  if (teamAssessmentOnly) {
-    const now = (dependencies.now ?? (() => new Date()))();
-    const objectId = (dependencies.randomUuid ?? (() => crypto.randomUUID()))();
-    if (!isMomoContentUuid(objectId)) throw new Error("media_upload_failed");
-    const extension = input.file.type === "image/jpeg"
-      ? "jpg"
-      : input.file.type === "image/png"
-        ? "png"
-        : input.file.type === "image/webp"
-          ? "webp"
-          : "image";
-    storagePath = `restaurants/${input.restaurantId.toLowerCase()}/uploads/${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, "0")}/${objectId.toLowerCase()}.${extension}`;
-    const uploaded = await dependencies.client.storage.from("restaurant-media").upload(storagePath, input.file, {
-      contentType: input.file.type,
-      upsert: false,
-    });
-    if (uploaded.error) throw new Error("media_upload_failed");
-    const registration = await dependencies.client.rpc("veroxa_register_team_private_media_v1", {
-      p_restaurant_id: input.restaurantId.toLowerCase(),
-      p_storage_path: storagePath,
-      p_mime_type: input.file.type,
-      p_file_size: input.file.size,
-      p_original_file_name: input.file.name,
-      p_intake_notes: null,
-      p_usage_scope: usageScope,
-      p_expires_on: input.expiresAt || null,
-    });
-    if (registration.error || !registration.data) {
-      await dependencies.client.storage.from("restaurant-media").remove([storagePath]);
-      throw new Error("media_registration_failed");
-    }
-    registered = registrationIds(registration.data);
-  } else {
-    const normalizedOriginalFileName = input.file.name.trim();
-    const normalizedAssociationNote = input.associationNote?.trim() || null;
-    const requestCanOnlyFailSharedValidationForOwnerAuthority =
-      normalizedOriginalFileName.length > 0 &&
-      [...normalizedOriginalFileName].length <= 255 &&
-      [...(normalizedAssociationNote ?? "")].length <= 2000 &&
-      !input.expiresAt;
-    const originalSha256 = await (dependencies.sha256 ?? sha256MomoClientMediaFile)(input.file);
-    if (!/^[0-9a-f]{64}$/u.test(originalSha256)) {
-      throw new Error("media_upload_hash_failed");
-    }
-    const clientIdempotencyKey = input.clientIdempotencyKey ?? (dependencies.randomUuid ?? (() => crypto.randomUUID()))();
-    if (!isMomoContentUuid(clientIdempotencyKey)) {
-      throw new Error("media_upload_session_failed");
-    }
-    const begun = await dependencies.client.rpc("veroxa_begin_media_upload_v1", {
+  const normalizedOriginalFileName = input.file.name.trim();
+  const normalizedAssociationNote = input.associationNote?.trim() || null;
+  const requestCanOnlyFailSharedValidationForOwnerAuthority =
+    normalizedOriginalFileName.length > 0 &&
+    [...normalizedOriginalFileName].length <= 255 &&
+    [...(normalizedAssociationNote ?? "")].length <= 2000 &&
+    !input.expiresAt;
+  const originalSha256 = await (dependencies.sha256 ?? sha256MomoClientMediaFile)(input.file);
+  if (!/^[0-9a-f]{64}$/u.test(originalSha256)) {
+    throw new Error("media_upload_hash_failed");
+  }
+  const clientIdempotencyKey = input.clientIdempotencyKey ?? (dependencies.randomUuid ?? (() => crypto.randomUUID()))();
+  if (!isMomoContentUuid(clientIdempotencyKey)) {
+    throw new Error("media_upload_session_failed");
+  }
+  const begun = await dependencies.client.rpc("veroxa_begin_supported_media_upload_v2", {
       p_restaurant_id: input.restaurantId.toLowerCase(),
       p_client_idempotency_key: clientIdempotencyKey.toLowerCase(),
       p_original_sha256: originalSha256,
@@ -1222,71 +1190,70 @@ export async function uploadMomoClientMediaWithDependencies(
       p_expires_on: input.expiresAt || null,
       p_requested_association: input.restaurantAssociation,
       p_association_note: normalizedAssociationNote,
-    });
-    if (begun.error || !begun.data) {
-      if (
-        begun.error?.code === "22023" &&
-        begun.error.message === "invalid_media_upload_session_request" &&
-        input.restaurantAssociation ===
-          "represents_current_restaurant_offering" &&
-        requestCanOnlyFailSharedValidationForOwnerAuthority
-      ) {
-        throw new MomoClientMediaCurrentOfferingAuthorityError();
-      }
-      throw new Error("media_upload_session_failed");
+  });
+  if (begun.error || !begun.data) {
+    if (
+      begun.error?.code === "22023" &&
+      begun.error.message === "invalid_media_upload_session_request" &&
+      input.restaurantAssociation ===
+        "represents_current_restaurant_offering" &&
+      requestCanOnlyFailSharedValidationForOwnerAuthority
+    ) {
+      throw new MomoClientMediaCurrentOfferingAuthorityError();
     }
-    const session = mediaUploadSession(begun.data, input.restaurantId, input.file.type, originalSha256);
-    if (!session) throw new Error("media_upload_session_response_invalid");
-    storagePath = session.storagePath;
-    if (session.status === "registered") {
-      if (!session.assetId || !session.rightsId) {
-        throw new Error("media_upload_session_response_invalid");
-      }
-      registered = {
+    throw new Error("media_upload_session_failed");
+  }
+  const session = mediaUploadSession(begun.data, input.restaurantId, input.file.type, originalSha256);
+  if (!session) throw new Error("media_upload_session_response_invalid");
+  const storagePath = session.storagePath;
+  if (session.status === "registered") {
+    if (!session.assetId || !session.rightsId) {
+      throw new Error("media_upload_session_response_invalid");
+    }
+    registered = {
+      assetId: session.assetId,
+      rightsId: session.rightsId,
+    };
+    finalized = await finalizeRegisteredMomoClientMedia(
+      {
+        restaurantId: input.restaurantId.toLowerCase(),
         assetId: session.assetId,
-        rightsId: session.rightsId,
-      };
-      finalized = await finalizeRegisteredMomoClientMedia(
-        {
-          restaurantId: input.restaurantId.toLowerCase(),
-          assetId: session.assetId,
-          storagePath,
-        },
-        dependencies.finalize ?? finalizeMomoMediaUpload,
-      );
-    } else {
-      const uploaded = await dependencies.client.storage.from("restaurant-media").upload(storagePath, input.file, {
-        contentType: input.file.type,
-        upsert: false,
-      });
-      // Only an explicit object conflict is safe to reconcile: the signed
-      // server bridge will download that reserved path and verify exact bytes.
-      // Every other Storage error leaves durability unproven and must stop
-      // before registration or finalization can claim that an original exists.
-      if (uploaded.error && !isMomoReservedStorageObjectConflict(uploaded.error)) {
-        throw new Error("media_upload_failed");
-      }
-      finalized = await finalizeMomoClientMediaSession(
-        {
-          restaurantId: input.restaurantId.toLowerCase(),
-          uploadSessionId: session.uploadSessionId,
-          clientIdempotencyKey: clientIdempotencyKey.toLowerCase(),
-          storagePath,
-        },
-        dependencies.finalizeSession ?? finalizeMomoMediaUploadSession,
-      );
-      if (finalized.status === "uploaded_but_needs_attention") {
-        return finalized;
-      }
-      const rightsId = finalized.rightsId;
-      if (!rightsId) {
-        return uploadAttention(finalized.assetId, storagePath, "media_registration_response_invalid");
-      }
-      registered = {
-        assetId: finalized.assetId,
-        rightsId,
-      };
+        storagePath,
+      },
+      dependencies.finalize ?? finalizeMomoMediaUpload,
+    );
+  } else {
+    const uploaded = await dependencies.client.storage.from("restaurant-media").upload(storagePath, input.file, {
+      contentType: input.file.type,
+      upsert: false,
+    });
+    // Only an explicit object conflict is safe to reconcile: the signed
+    // server bridge will download that reserved path and verify exact bytes.
+    // Every other Storage error leaves durability unproven and must stop
+    // before registration or finalization can claim that an original exists.
+    if (uploaded.error && !isMomoReservedStorageObjectConflict(uploaded.error)) {
+      throw new Error("media_upload_failed");
     }
+    finalized = await finalizeMomoClientMediaSession(
+      {
+        restaurantId: input.restaurantId.toLowerCase(),
+        uploadSessionId: session.uploadSessionId,
+        clientIdempotencyKey: clientIdempotencyKey.toLowerCase(),
+        storagePath,
+      },
+      dependencies.finalizeSession ?? finalizeMomoMediaUploadSession,
+    );
+    if (finalized.status === "uploaded_but_needs_attention") {
+      return finalized;
+    }
+    const rightsId = finalized.rightsId;
+    if (!rightsId) {
+      return uploadAttention(finalized.assetId, storagePath, "media_registration_response_invalid");
+    }
+    registered = {
+      assetId: finalized.assetId,
+      rightsId,
+    };
   }
   if (!registered) return uploadAttention(null, storagePath, "media_registration_response_invalid");
   finalized ??= await finalizeRegisteredMomoClientMedia(
@@ -1300,58 +1267,9 @@ export async function uploadMomoClientMediaWithDependencies(
   if (finalized.status === "uploaded_but_needs_attention") {
     return { ...finalized, rightsId: registered.rightsId };
   }
-  let assessment: VeroxaPrivateMediaAssessmentApiResult | null = null;
-  let assessmentErrorCode: string | null = null;
-  try {
-    assessment = await (dependencies.assess ?? requestVeroxaPrivateMediaAssessment)({
-      restaurantId: input.restaurantId.toLowerCase(),
-      assetId: registered.assetId,
-    });
-  } catch (error) {
-    assessmentErrorCode = error instanceof VeroxaPrivateMediaAssessmentRequestError ? error.code : "private_media_assessment_unavailable";
-  }
-  let associationRecorded = false;
-  let associationId: string | null = null;
-  let readyPreparationStatus: string | null = null;
-  let readyPreparationErrorCode: string | null = null;
-  if (assessment && !dependencies.skipAssociation) {
-    try {
-      const association = await (dependencies.recordAssociation ?? recordMomoMediaRestaurantAssociation)({
-        restaurantId: input.restaurantId.toLowerCase(),
-        assetId: registered.assetId,
-        rightsId: registered.rightsId,
-        expectedSourceContentSha256: assessment.sourceContentSha256,
-        association: input.restaurantAssociation,
-        note: input.associationNote?.trim() || "Association selected during private media intake.",
-      });
-      associationRecorded = true;
-      associationId = association.associationId;
-      if (association.association === "represents_current_restaurant_offering" && association.associationEvidenceClass === "real_owner") {
-        try {
-          const preparation = await (dependencies.prepareReadyImage ?? requestMomoReadyImagePreparation)({
-            restaurantId: input.restaurantId.toLowerCase(),
-            assetId: registered.assetId,
-            workflowReferenceId: association.associationId,
-            sourceContentSha256: assessment.sourceContentSha256,
-          });
-          readyPreparationStatus = preparation.status;
-        } catch (error) {
-          readyPreparationErrorCode = error instanceof Error ? error.message : "momo_ready_image_request_failed";
-        }
-      }
-    } catch {
-      associationRecorded = false;
-    }
-  }
   return {
     ...finalized,
     rightsId: registered.rightsId,
-    assessment,
-    assessmentErrorCode,
-    associationRecorded,
-    associationId,
-    readyPreparationStatus,
-    readyPreparationErrorCode,
   };
 }
 
@@ -1359,98 +1277,6 @@ export async function uploadMomoClientMedia(input: { restaurantId: string; file:
   return uploadMomoClientMediaWithDependencies(input, {
     client: requiredClient(),
   });
-}
-
-export async function uploadMomoTeamPrivateMedia(input: { restaurantId: string; file: File; expiresAt?: string }): Promise<MomoClientMediaUploadOutcome> {
-  const teamClient = getVeroxaSupabase();
-  if (!teamClient) throw new Error("configuration_unavailable");
-  return uploadMomoClientMediaWithDependencies(
-    {
-      ...input,
-      usageScope: [MOMO_TEAM_PRIVATE_MEDIA_SCOPE],
-      restaurantAssociation: "not_for_restaurant",
-      associationNote: "Team private assessment only; no restaurant-offering claim.",
-    },
-    {
-      client: teamClient,
-      registrationRpc: "veroxa_register_team_private_media_v1",
-      skipAssociation: true,
-    },
-  );
-}
-
-export async function retryMomoClientMediaVerification(input: { restaurantId: string; assetId: string; storagePath: string }): Promise<MomoClientMediaUploadOutcome> {
-  if (!isMomoContentUuid(input.restaurantId) || !isMomoContentUuid(input.assetId)) {
-    throw new Error("invalid_media_retry");
-  }
-  const finalized = await finalizeRegisteredMomoClientMedia(
-    {
-      restaurantId: input.restaurantId.toLowerCase(),
-      assetId: input.assetId.toLowerCase(),
-      storagePath: input.storagePath,
-    },
-    finalizeMomoMediaUpload,
-  );
-  if (finalized.status === "uploaded_but_needs_attention") return finalized;
-  try {
-    const assessment = await requestVeroxaPrivateMediaAssessment({
-      restaurantId: input.restaurantId.toLowerCase(),
-      assetId: input.assetId.toLowerCase(),
-    });
-    return { ...finalized, assessment, assessmentErrorCode: null };
-  } catch (error) {
-    return {
-      ...finalized,
-      assessment: null,
-      assessmentErrorCode: error instanceof VeroxaPrivateMediaAssessmentRequestError ? error.code : "private_media_assessment_unavailable",
-    };
-  }
-}
-
-export type MomoMediaAssociationResult = {
-  associationId: string;
-  assetId: string;
-  association: VeroxaMediaRestaurantAssociation;
-  associationEvidenceClass: VeroxaMediaEvidenceClass;
-  recordedAt: string;
-  externalWriteAllowed: false;
-};
-
-export async function recordMomoMediaRestaurantAssociation(input: { restaurantId: string; assetId: string; rightsId: string; expectedSourceContentSha256: string; association: VeroxaMediaRestaurantAssociation; note: string }): Promise<MomoMediaAssociationResult> {
-  if (!isMomoContentUuid(input.restaurantId) || !isMomoContentUuid(input.assetId) || !isMomoContentUuid(input.rightsId) || !/^[0-9a-f]{64}$/u.test(input.expectedSourceContentSha256) || !VEROXA_MEDIA_RESTAURANT_ASSOCIATIONS.includes(input.association) || input.note.trim().length < 3 || input.note.trim().length > 2_000) {
-    throw new Error("media_association_invalid");
-  }
-  const { data, error } = await requiredClient().rpc("veroxa_record_media_restaurant_association_v1", {
-    p_restaurant_id: input.restaurantId.toLowerCase(),
-    p_asset_id: input.assetId.toLowerCase(),
-    p_rights_id: input.rightsId.toLowerCase(),
-    p_expected_source_content_sha256: input.expectedSourceContentSha256,
-    p_association: input.association,
-    p_note: input.note.trim(),
-  });
-  const row = Array.isArray(data) ? data[0] : data;
-  if (error || !row || typeof row !== "object" || Array.isArray(row)) {
-    throw new Error("media_association_save_failed");
-  }
-  const result = row as Record<string, unknown>;
-  const associationId = typeof result.association_id === "string" ? result.association_id.toLowerCase() : "";
-  const assetId = typeof result.asset_id === "string" ? result.asset_id.toLowerCase() : "";
-  const recordedAt = dateValue(result.recorded_at);
-  if (!isMomoContentUuid(associationId) || assetId !== input.assetId.toLowerCase() || result.association !== input.association || (result.association_evidence_class !== "real_owner" && result.association_evidence_class !== "development_proxy") || !recordedAt || result.external_write_allowed !== false) {
-    throw new Error("media_association_save_failed");
-  }
-  return {
-    associationId,
-    assetId,
-    association: input.association,
-    associationEvidenceClass: result.association_evidence_class,
-    recordedAt,
-    externalWriteAllowed: false,
-  };
-}
-
-export async function assessMomoClientMedia(input: { restaurantId: string; assetId: string }): Promise<VeroxaPrivateMediaAssessmentApiResult> {
-  return requestVeroxaPrivateMediaAssessment(input);
 }
 
 export async function getMomoClientMediaPreview(storagePath: string): Promise<string> {

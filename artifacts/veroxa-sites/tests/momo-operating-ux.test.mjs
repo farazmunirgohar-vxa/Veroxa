@@ -47,7 +47,7 @@ test("Team approval stays disabled for past Chicago plans and rechecks immediate
   assert.ok(submitGuard.indexOf("content_schedule_must_be_future") < submitGuard.indexOf("await approveMomoContentPackage"), "The local future-time gate must execute before the database approval request");
 });
 
-test("a one-step upload saves the instruction, clears the form, and leaves recovery with Team", () => {
+test("a one-step upload saves the instruction, clears the form, and leaves recovery with Veroxa", () => {
   assert.match(operating, /const fileInputRef = useRef<HTMLInputElement>\(null\)/);
   assert.match(operating, /<input\s+ref=\{fileInputRef\}\s+type="file"/);
   const uploadAction = operating.match(/await uploadMomoClientMedia\([\s\S]*?Team Faraz acts only when the complete package reaches Ready; nothing was posted or connected\./)?.[0] || "";
@@ -61,8 +61,9 @@ test("a one-step upload saves the instruction, clears the form, and leaves recov
   assert.ok(uploadAction.indexOf("await uploadMomoClientMedia") < uploadAction.indexOf("setFile(null)"), "The form must reset only after the upload and immutable instruction are saved");
   assert.match(uploadAction, /restaurantAssociation: "represents_current_restaurant_offering"[\s\S]*?associationNote:\s*"Authenticated restaurant uploader attested that this image depicts a current restaurant offering\."/);
   assert.match(operating, /Upload once and let Veroxa handle it/);
-  assert.match(operating, /role === "team" && !intake[\s\S]{0,700}Retry secure verification/, "Only Team may recover a saved upload's verification");
-  assert.doesNotMatch(operating, /role === "client" && !intake[\s\S]{0,700}Retry secure verification/);
+  assert.match(operating, /role === "team" && pipeline\.state !== "veroxa_ready"[\s\S]{0,420}Automatic preparation is system-owned[\s\S]{0,220}Team controls unlock only on/,
+    "Team must remain read-only while Veroxa owns pre-Ready recovery");
+  assert.doesNotMatch(operating, /Retry secure verification/);
 });
 
 test("background AI preparation is card-local, enqueue-only, and duplicate-call safe", () => {

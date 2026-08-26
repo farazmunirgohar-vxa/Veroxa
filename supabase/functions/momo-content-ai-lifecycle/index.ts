@@ -33,6 +33,20 @@ const ACCEPTANCE_PROOF_STORAGE_PATH =
   "restaurants/0b1323dd-6df6-47d3-8c84-bb8614fdf0d8/uploads/2026/08/b30d1aee-7188-43ea-be76-d70ac65e3a22.jpg";
 const ACCEPTANCE_PROOF_REJECTION_HEADER =
   "x-veroxa-acceptance-proof-rejection";
+const WORKFLOW_REJECTION_HEADER = "x-veroxa-workflow-rejection";
+const AUTOMATIC_PREPARATION_NEEDS_ATTENTION =
+  "automatic_preparation_needs_attention";
+const UPLOAD_READY_ACTIVE_STATES = new Set([
+  "pending",
+  "leased",
+  "retry_wait",
+]);
+const UPLOAD_READY_STAGES = new Set([
+  "assessment",
+  "association",
+  "image",
+  "ready",
+]);
 
 function response(
   body: JsonObject,
@@ -243,7 +257,7 @@ Deno.serve(async (request: Request): Promise<Response> => {
 
   if (body.operation === "finalize_upload") {
     const { data: finalizeData, error: finalizeError } = await admin.rpc(
-      "veroxa_finalize_private_media_assessment_intake_v1",
+      "veroxa_finalize_supported_media_and_enqueue_v2",
       {
         p_restaurant_id: body.restaurantId,
         p_asset_id: body.assetId,
@@ -265,32 +279,40 @@ Deno.serve(async (request: Request): Promise<Response> => {
     if (finalizeError || !isPlainObject(finalized) ||
       typeof finalized.intake_id !== "string" || !UUID.test(finalized.intake_id) ||
       finalized.asset_id !== body.assetId ||
-      typeof finalized.platform_ready !== "boolean" ||
+      finalized.platform_ready !== true ||
+      typeof finalized.workflow_id !== "string" ||
+      !UUID.test(finalized.workflow_id) ||
+      typeof finalized.workflow_state !== "string" ||
+      typeof finalized.workflow_stage !== "string" ||
+      !UPLOAD_READY_STAGES.has(finalized.workflow_stage) ||
+      !((UPLOAD_READY_ACTIVE_STATES.has(finalized.workflow_state) &&
+          finalized.workflow_stage !== "ready") ||
+        (finalized.workflow_state === "completed" &&
+          finalized.workflow_stage === "ready") ||
+        (finalized.workflow_state === "dead_letter" &&
+          finalized.workflow_stage !== "ready")) ||
       finalized.external_write_allowed !== false) {
       return response({ error: "lifecycle_rpc_rejected" }, 409);
     }
-    const verificationId = finalized.intake_id;
-    if (!finalized.platform_ready) {
-      return response({ data: {
-        verificationId,
-        status: "verified",
-        canonicalAssetId: body.assetId,
-        duplicateAssetId: null,
-      } }, 200);
+    if (finalized.workflow_state === "dead_letter") {
+      return response({
+        error: AUTOMATIC_PREPARATION_NEEDS_ATTENTION,
+        workflowId: finalized.workflow_id,
+        workflowState: finalized.workflow_state,
+        workflowStage: finalized.workflow_stage,
+      }, 409, {
+        [WORKFLOW_REJECTION_HEADER]: AUTOMATIC_PREPARATION_NEEDS_ATTENTION,
+      });
     }
-    const { data, error } = await admin.rpc("veroxa_momo_upload_pipeline_v2", {
-      p_operation: "advance_verified_asset",
-      p_payload: {
-        restaurantId: body.restaurantId,
-        assetId: body.assetId,
-        verificationId,
-        actorId: userData.user.id,
-      },
-    });
-    if (error || !isPlainObject(data)) {
-      return response({ error: "lifecycle_rpc_rejected" }, 409);
-    }
-    return response({ data }, 200);
+    return response({ data: {
+      verificationId: finalized.intake_id,
+      status: "verified",
+      canonicalAssetId: body.assetId,
+      duplicateAssetId: null,
+      workflowId: finalized.workflow_id,
+      workflowState: finalized.workflow_state,
+      workflowStage: finalized.workflow_stage,
+    } }, 200);
   }
 
   if (body.operation === "record_intake_attempt") {

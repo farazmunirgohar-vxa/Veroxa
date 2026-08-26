@@ -84,6 +84,10 @@ const PREINTERVENTION_ACCEPTANCE_MIGRATION =
   "20260815191500_veroxa_preintervention_acceptance_v1.sql";
 const PREINTERVENTION_ACCEPTANCE_PGTAP =
   "veroxa_preintervention_acceptance_v1.sql";
+const MOMO_DURABLE_UPLOAD_READY_MIGRATION =
+  "20260826210000_momo_durable_upload_ready_coordinator_v1.sql";
+const MOMO_DURABLE_UPLOAD_READY_PGTAP =
+  "momo_durable_upload_ready_coordinator_v1.sql";
 const ACTIVE_PREINTERVENTION_ACCEPTANCE_CANDIDATE_ALLOWED_PATHS = new Set([
   "artifacts/veroxa-sites/supabase/config.toml",
   "artifacts/veroxa-sites/tests/momo-content-ai-lifecycle-auth-config.test.mjs",
@@ -2629,6 +2633,12 @@ function assertActivePreinterventionAcceptanceCandidate(
   const migration = read(
     `supabase/migrations/${PREINTERVENTION_ACCEPTANCE_MIGRATION}`,
   );
+  const durableUploadReadyMigration = read(
+    `supabase/migrations/${MOMO_DURABLE_UPLOAD_READY_MIGRATION}`,
+  );
+  const durableUploadReadyPgTap = read(
+    `supabase/tests/${MOMO_DURABLE_UPLOAD_READY_PGTAP}`,
+  );
   const pgTap = read(`supabase/tests/${PREINTERVENTION_ACCEPTANCE_PGTAP}`);
   const uploadAdapter = read("artifacts/veroxa-sites/app/momo-client-data.ts");
   const finalizeCore = read(
@@ -2824,7 +2834,27 @@ function assertActivePreinterventionAcceptanceCandidate(
   const authenticatedV3Grant =
     /grant execute on function public[.]veroxa_register_momo_media_v3[(][\s\S]*?[)] to authenticated;/u;
   must(
-    migration.includes("create or replace function public.veroxa_begin_media_upload_v1(") &&
+    durableUploadReadyMigration.includes(
+      "create or replace function public.veroxa_begin_supported_media_upload_v2(",
+    ) &&
+      durableUploadReadyMigration.includes(
+        "create or replace function public.veroxa_begin_media_upload_v1(",
+      ) &&
+      durableUploadReadyMigration.includes(
+        "from public.veroxa_begin_supported_media_upload_v2(",
+      ) &&
+      durableUploadReadyMigration.includes(
+        "veroxa_private.veroxa_begin_media_upload_pre_durable_ready_v1(",
+      ) &&
+      durableUploadReadyMigration.includes(
+        "grant execute on function public.veroxa_begin_media_upload_v1(",
+      ) &&
+      durableUploadReadyMigration.includes(
+        "create or replace function\n  public.veroxa_finalize_private_media_assessment_intake_v1(",
+      ) &&
+      durableUploadReadyMigration.includes(
+        "from public.veroxa_finalize_supported_media_and_enqueue_v2(",
+      ) &&
       migration.includes("create or replace function public.veroxa_commit_media_upload_v1(") &&
       migration.includes("create or replace function public.veroxa_commit_media_upload_v2(") &&
       migration.includes("media_upload_sessions_live_sha_v1") &&
@@ -2847,10 +2877,21 @@ function assertActivePreinterventionAcceptanceCandidate(
       migration.includes("public.veroxa_register_momo_media_v1(uuid,text,text,bigint,text,text,jsonb,timestamptz)") &&
       migration.includes("public.veroxa_register_momo_media_v2(uuid,text,text,bigint,text,text,jsonb,date)") &&
       migration.includes("public.veroxa_register_momo_media_v3(uuid,text,text,bigint,text,jsonb,date,text,text)") &&
-      migration.includes("public.veroxa_begin_media_upload_v1(uuid,uuid,text,text,bigint,text,jsonb,jsonb,date,text,text)") &&
+      durableUploadReadyMigration.includes(
+        "public.veroxa_begin_supported_media_upload_v2(",
+      ) &&
+      durableUploadReadyMigration.includes(
+        "public.veroxa_begin_media_upload_v1(",
+      ) &&
       migration.includes("public.veroxa_commit_media_upload_v1(uuid,uuid)") &&
       migration.includes("public.veroxa_commit_media_upload_v2(uuid,uuid,uuid,text,uuid,text,uuid)") &&
-      pgTap.includes("authenticated Clients can only begin; service_role alone can commit v2") &&
+      pgTap.includes("authenticated Clients use strict v2 or its bounded v1 wrapper; service_role alone can commit v2") &&
+      durableUploadReadyPgTap.includes(
+        "deprecated and v2 Client admission converge; Team has no pre-Ready mutation",
+      ) &&
+      durableUploadReadyPgTap.includes(
+        "finalization and enqueue are atomic; trigger/backfill replay cannot duplicate work",
+      ) &&
       pgTap.includes("mismatch creates no durable row or committed session evidence") &&
       pgTap.includes("an expired idempotency alias cannot be replayed or rebound") &&
       pgTap.includes("orphan cleanup locks the upload session before its expiry decision") &&
@@ -2858,7 +2899,7 @@ function assertActivePreinterventionAcceptanceCandidate(
       pgTap.includes("immutable registered evidence keeps its Storage object protected") &&
       pgTap.includes("a ninth actor/session alias fails closed") &&
       pgTap.includes("a second restaurant Client reuses the canonical restaurant/SHA session") &&
-      uploadAdapter.includes('"veroxa_begin_media_upload_v1"') &&
+      uploadAdapter.includes('"veroxa_begin_supported_media_upload_v2"') &&
       !uploadAdapter.includes('"veroxa_commit_media_upload_v1"') &&
       !uploadAdapter.includes('"veroxa_commit_media_upload_v2"') &&
       uploadAdapter.includes("finalizeMomoMediaUploadSession") &&

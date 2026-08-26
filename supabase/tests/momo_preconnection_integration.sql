@@ -3668,7 +3668,7 @@ begin
   end;
   begin
     perform 1
-    from public.veroxa_finalize_private_media_assessment_intake_v1(
+    from veroxa_private.veroxa_finalize_private_media_assessment_intake_pre_durable_ready_v1(
       target_restaurant_id, gen_random_uuid(), gen_random_uuid(),
       'rejected-webp-v1', 'image/webp', 12000, 800, 800,
       repeat('e', 64), '{}'::jsonb, '{}', repeat('f', 64),
@@ -3680,7 +3680,7 @@ begin
   end;
   begin
     perform 1
-    from public.veroxa_finalize_private_media_assessment_intake_v1(
+    from veroxa_private.veroxa_finalize_private_media_assessment_intake_pre_durable_ready_v1(
       target_restaurant_id, gen_random_uuid(), gen_random_uuid(),
       'rejected-heic-v1', 'image/heic', 12000, 800, 800,
       repeat('e', 64), '{}'::jsonb, '{}', repeat('f', 64),

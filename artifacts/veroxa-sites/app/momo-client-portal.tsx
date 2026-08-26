@@ -140,7 +140,7 @@ const clientAttentionMessage: Record<MomoClientAttentionReason, string> = {
   checking_temporarily_unavailable:
     "Veroxa cannot confirm this image right now. Please try again later.",
   preparation_needs_veroxa_review:
-    "Team Faraz is reviewing this image and will ask if you need to act.",
+    "Veroxa is recovering this image automatically and will ask only if owner evidence is needed.",
 };
 const when = (value: string | null) => {
   if (!value || !Number.isFinite(Date.parse(value))) return "Not recorded";
@@ -1508,8 +1508,11 @@ function mediaUploadAttentionMessage(
 ): string {
   const handoff =
     failureReceipt?.status === "team_exception_recorded"
-      ? " The exception receipt is recorded, so Team Faraz owns the next step; you do not need to retry or upload another copy."
+      ? " The exception receipt is recorded for Veroxa recovery; you do not need to retry or upload another copy."
       : " Your upload is saved and queued for private recovery. Veroxa is confirming its recovery status; do not upload another copy. Nothing was posted or connected.";
+  if (errorCode === "automatic_preparation_needs_attention") {
+    return "Your original and upload instruction were saved privately. Veroxa's automatic preparation workflow needs internal recovery attention; do not upload another copy. Team remains read-only until Ready, and nothing was posted or connected.";
+  }
   if (errorCode === "media_not_platform_ready") {
     return `Your original and upload instruction were saved privately. Veroxa found a file-fit exception.${handoff}`;
   }
@@ -1557,8 +1560,12 @@ function Media({
     setFile(null);
     setFileValidationBusy(Boolean(next));
     if (!next) return;
-    if (!/^image\/[a-z0-9.+-]{1,64}$/u.test(next.type)) {
-      setUploadError("Choose an image from your phone or computer.");
+    if (![
+      "image/jpeg",
+      "image/png",
+      "image/webp",
+    ].includes(next.type)) {
+      setUploadError("Choose a JPEG, PNG, or WebP image.");
       setFileValidationBusy(false);
       return;
     }
@@ -1573,7 +1580,8 @@ function Media({
     if (outcome.status === "uploaded_but_needs_attention") {
       if (
         outcome.assetId === null &&
-        outcome.failureReceipt?.status !== "team_exception_recorded"
+        outcome.failureReceipt?.status !== "team_exception_recorded" &&
+        outcome.errorCode !== "automatic_preparation_needs_attention"
       ) {
         throw new MomoClientMediaUploadRetryError(
           outcome.errorCode,
@@ -1600,15 +1608,7 @@ function Media({
     setUploadKey((value) => value + 1);
     setUploadAttested(false);
     setUploadError("");
-    if (!outcome.assessment) {
-      return "Your image and upload instruction were saved. Veroxa is handling the remaining private assessment; you do not need to do anything. Nothing was posted or connected.";
-    }
-    if (!outcome.associationRecorded) {
-      return "Your image was assessed privately and its upload instruction is saved. Veroxa is confirming the remaining association record; you do not need to upload another copy.";
-    }
-    return outcome.assessment.reused
-      ? "Veroxa reused the same byte-level assessment. This upload keeps its own permission and restaurant-association record. Nothing was posted."
-      : "Your image was assessed and tagged privately. Nothing was posted, scheduled, or connected.";
+    return "Your original, permission, and current-offering instruction are saved. Veroxa has durably accepted the automatic path through private assessment, image preparation, and the exact Ready package; you may leave this page. Nothing was posted, scheduled, or connected.";
   };
   const submitUpload = async (): Promise<string> => {
     if (!file) throw new Error("media_file_required");
@@ -1707,9 +1707,9 @@ function Media({
               : newestReady
                 ? "Your newest image is Veroxa Ready"
                 : newestV2Attention
-                  ? "Team Faraz owns the current exception"
+                  ? "Veroxa owns the current recovery exception"
                   : newest?.privateAssessmentStatus === "failed"
-                    ? "Team Faraz owns the assessment exception"
+                    ? "Veroxa owns the assessment recovery"
                     : newest?.privateAssessmentStatus === "completed"
                       ? "Veroxa is preparing your platform package"
                       : newest
@@ -1722,18 +1722,18 @@ function Media({
               : newestSourceMediaDiscarded
                 ? "Team discarded these exact image bytes from future content and Veroxa Ready for this restaurant. Every duplicate upload and asset record with the same SHA-256 hash is excluded; the immutable original and audit evidence remain stored."
                 : newest && !newestAssessable
-                  ? "This earlier original remains private. Team Faraz will contact you only if a replacement is genuinely needed."
+                  ? "This earlier original remains private. Veroxa will contact you only if a replacement is genuinely needed."
                   : newestV2Attention
-                    ? "Preparation stopped safely and is in Team Faraz’s exception queue. You do not need to retry or upload another copy."
+                    ? "Preparation stopped safely in Veroxa’s internal recovery queue. You do not need to retry or upload another copy; Team remains read-only until Ready."
                     : newest?.privateAssessmentStatus === "failed"
-                      ? "The private assessment stopped safely and is now a Team Faraz exception. You do not need to do anything."
+                      ? "The private assessment stopped safely and is now in Veroxa’s internal recovery queue. You do not need to do anything; Team remains read-only until Ready."
                       : newest?.assessmentReusedFromId
                         ? "Veroxa reused only the identical-byte visual assessment. Permissions and restaurant association remain separate for this upload."
                         : newestV2Ready
                           ? "Image quality, factual copy, SEO, hashtags, alt text, and Instagram, Facebook, and Google Business variants are evidence-complete. Team’s Ready decision is separate; nothing was scheduled, posted, or connected."
                           : newest?.privateAssessmentStatus === "completed" &&
                               !newestRestaurantContentEligible
-                            ? "Neutral tags are ready. Team Faraz will resolve any remaining rights or restaurant-fact gate and contact you only if needed."
+                            ? "Neutral tags are ready. Veroxa will resolve any remaining rights or restaurant-fact gate and contact you only if owner evidence is needed."
                             : newestV2Preparing
                               ? "Veroxa is verifying image quality and preparing all three platform packages from current owner-confirmed facts. The original remains unchanged unless a separate enhancement is generated and verified."
                               : newestV2Verified
@@ -1742,7 +1742,7 @@ function Media({
                                   ? "Legacy rendition status is temporarily unavailable. Your original remains private and unchanged."
                                   : newestWorkflow.nextAction ===
                                       "confirm_rights"
-                                    ? "Team Faraz will contact you if the permission record needs to be renewed."
+                                    ? "Veroxa will contact you if the permission record needs to be renewed."
                                     : newest
                                       ? "Your upload is saved and Veroxa is handling it."
                                       : "Choose a food image you are authorized to use. Veroxa will preserve the original, repair it to the maximum safe capability, create only a faithful byte-verified enhancement, and prepare the complete platform package."}
@@ -1842,8 +1842,8 @@ function Media({
             <p className="eyebrow">STEP 1 · UPLOAD</p>
             <h2>Add a food image</h2>
             <small>
-              Choose the image you have. Veroxa preserves the original and
-              handles technical repair, conversion, and platform preparation.
+              Choose a JPEG, PNG, or WebP image. Veroxa preserves the original
+              and handles technical repair and private platform preparation.
             </small>
           </div>
         </div>
@@ -1853,7 +1853,7 @@ function Media({
             key={uploadKey}
             type="file"
             disabled={busy}
-            accept="image/*"
+            accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
             onChange={(event) =>
               void chooseFile(event.target.files?.[0] || null)
             }
@@ -1899,11 +1899,9 @@ function Media({
         <p className="momo-form-note">
           Choose the image, confirm permission and restaurant association, and
           stop there. Veroxa handles image-quality verification, safe technical
-          repair and conversion, SEO, and all three platform packages to the
-          maximum supported capability. A separate enhancement is represented
-          only after its generated file is byte-verified. If a format needs
-          special conversion, Veroxa routes that exception to Team Faraz without
-          asking you to upload another copy. Nothing is scheduled, posted, or
+          repair, SEO, and all three private platform packages automatically.
+          A separate enhancement is represented only after its generated file
+          is byte-verified. Nothing is scheduled, posted, or
           connected from this screen. A connected platform is required only for
           publishing, not for uploading or preparing this media.
         </p>
@@ -2134,8 +2132,8 @@ function ClientMediaCard({
       )}
       {!item.sourceMediaDiscarded && !assessableImage && (
         <p className="momo-warning">
-          Your original remains private. Veroxa is handling the format conversion
-          needed for verified assessment and will not ask you to re-upload it.
+          This legacy file format remains private but cannot enter the automatic
+          preparation path. New uploads accept JPEG, PNG, or WebP.
         </p>
       )}
       {item.privateAssessment && (
@@ -2196,9 +2194,10 @@ function ClientMediaCard({
       {!item.sourceMediaDiscarded &&
         item.privateAssessmentStatus === "failed" && (
           <p className="momo-warning">
-            The private assessment stopped safely and is now a Team Faraz
-            exception. You do not need to retry or upload another copy. Nothing
-            was posted or connected.
+            The private assessment stopped safely and is now in Veroxa&apos;s
+            internal recovery queue. Team remains read-only until Ready. You do
+            not need to retry or upload another copy. Nothing was posted or
+            connected.
           </p>
         )}
       {item.privateAssessmentStatus === "completed" &&
@@ -2249,7 +2248,7 @@ function ClientMediaCard({
             ? v2AttentionReasons
                 .map((reason) => clientAttentionMessage[reason])
                 .join(" ")
-            : "Team Faraz is reviewing it and will ask if you need to act."}
+            : "Veroxa is handling internal recovery and will ask only if owner evidence is needed."}
         </p>
       )}
       {v2Preparing && restaurantContentEligible && (

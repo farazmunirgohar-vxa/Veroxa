@@ -7,6 +7,8 @@ import {
   resolveMomoMediaFinalizeContext,
 } from "../app/api/media/finalize/bearer-auth.ts";
 import { createMomoMediaFinalizeHandler } from "../app/api/media/finalize/core.ts";
+import { MomoContentAiLifecycleBridgeError } from
+  "../app/momo-content-ai-lifecycle-bridge.ts";
 
 const RESTAURANT_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const USER_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -22,6 +24,7 @@ const CLIENT_IDEMPOTENCY_KEY = "66666666-6666-4666-8666-666666666666";
 const RIGHTS_ID = "77777777-7777-4777-8777-777777777777";
 const INSTRUCTION_ID = "88888888-8888-4888-8888-888888888888";
 const RECEIPT_ID = "99999999-9999-4999-8999-999999999999";
+const WORKFLOW_ID = "12345678-1234-4234-8234-123456789abc";
 const STORAGE_PATH = `restaurants/${RESTAURANT_ID}/uploads/2026/07/ffffffff-ffff-4fff-8fff-ffffffffffff.jpg`;
 const SUPABASE_CONFIG = {
   url: "https://projectref123.supabase.co",
@@ -44,6 +47,9 @@ const VERIFIED_RESULT = {
   status: "verified",
   canonicalAssetId: ASSET_ID,
   duplicateAssetId: null,
+  workflowId: WORKFLOW_ID,
+  workflowState: "pending",
+  workflowStage: "assessment",
 };
 const [routeSource, bearerSource, recoveryMigration] = await Promise.all([
   readFile(new URL(
@@ -490,6 +496,51 @@ test("byte-verifies one scoped JPG and sends immutable evidence to finalization"
   assert.deepEqual(JSON.parse(evidence.verificationCanonical), evidence.verificationSnapshot);
 });
 
+test("accepts authoritative active replays and completed Ready replays without rewriting workflow state", async () => {
+  for (const workflow of [
+    { workflowState: "leased", workflowStage: "association" },
+    { workflowState: "retry_wait", workflowStage: "image" },
+    { workflowState: "pending", workflowStage: "image" },
+    { workflowState: "completed", workflowStage: "ready" },
+  ]) {
+    const finalized = { ...VERIFIED_RESULT, ...workflow };
+    const { calls, handler } = harness({ finalize: async (input) => {
+      calls.finalize.push(input);
+      return finalized;
+    } });
+    const response = await handler(request());
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      ...finalized,
+      externalWriteAllowed: false,
+    });
+    assert.equal(calls.finalize.length, 1);
+    assert.equal(calls.recordFailure.length, 0);
+  }
+});
+
+test("maps an authoritative dead-letter replay to explicit needs-attention without claiming queued", async () => {
+  const rejection = new MomoContentAiLifecycleBridgeError({
+    stage: "response_status",
+    code: "momo_content_ai_lifecycle_bridge_rejected",
+    correlationId: CORRELATION_ID,
+    retryable: false,
+    httpStatus: 409,
+    upstreamAuthError: null,
+    upstreamWorkflowRejection: "automatic_preparation_needs_attention",
+  });
+  const { calls, handler } = harness({ finalize: async () => {
+    throw rejection;
+  } });
+  const response = await handler(request());
+  assert.equal(response.status, 409);
+  assert.deepEqual(await response.json(), {
+    error: "automatic_preparation_needs_attention",
+  });
+  assert.equal(calls.recordFailure.length, 0,
+    "a durable terminal workflow must not create a second intake failure");
+});
+
 test("session upload is registered only after server byte hashing through the signed bridge", async () => {
   const { calls, handler } = harness();
   const response = await handler(sessionRequest());
@@ -590,6 +641,9 @@ test("returns the canonical asset for an exact duplicate without external writes
     status: "duplicate",
     canonicalAssetId: CANONICAL_ASSET_ID,
     duplicateAssetId: ASSET_ID,
+    workflowId: WORKFLOW_ID,
+    workflowState: "pending",
+    workflowStage: "assessment",
   };
   const { handler } = harness({ finalize: async () => duplicate });
   const response = await handler(request());
@@ -597,13 +651,19 @@ test("returns the canonical asset for an exact duplicate without external writes
   assert.deepEqual(await response.json(), { ...duplicate, externalWriteAllowed: false });
 });
 
-test("normalizes the legacy verification UUID while rejecting inconsistent lifecycle results", async () => {
+test("rejects legacy finalization without authoritative queue proof and inconsistent lifecycle results", async () => {
   const legacy = harness({ finalize: async () => VERIFICATION_ID });
-  assert.deepEqual(await (await legacy.handler(request())).json(), { ...VERIFIED_RESULT, externalWriteAllowed: false });
+  const legacyResponse = await legacy.handler(request());
+  assert.equal(legacyResponse.status, 503);
+  assert.equal((await legacyResponse.json()).error,
+    "media_verification_unavailable");
 
   for (const invalid of [
     { ...VERIFIED_RESULT, canonicalAssetId: CANONICAL_ASSET_ID },
     { ...VERIFIED_RESULT, status: "duplicate", duplicateAssetId: null },
+    { ...VERIFIED_RESULT, workflowState: "completed", workflowStage: "image" },
+    { ...VERIFIED_RESULT, workflowState: "pending", workflowStage: "ready" },
+    { ...VERIFIED_RESULT, workflowState: "dead_letter" },
     { ...VERIFIED_RESULT, unexpected: true },
   ]) {
     const { handler } = harness({ finalize: async () => invalid });

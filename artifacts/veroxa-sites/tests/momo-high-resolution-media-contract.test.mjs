@@ -34,10 +34,12 @@ const [
   ), "utf8"),
 ]);
 
-test("restaurant uploads expose no technical admission rules while verification remains bounded", () => {
-  assert.match(portal, /Choose the image you have/u);
-  assert.match(portal, /accept="image\/\*"/u);
-  assert.match(portal, /Veroxa preserves the original and\s+handles technical repair, conversion, and platform preparation/u);
+test("restaurant uploads expose only automatically supported formats while verification remains bounded", () => {
+  assert.match(portal, /Choose a JPEG, PNG, or WebP image/u);
+  assert.match(portal,
+    /accept="image\/jpeg,image\/png,image\/webp,\.jpg,\.jpeg,\.png,\.webp"/u);
+  assert.match(portal, /Veroxa preserves the original\s+and handles technical repair and private platform preparation/u);
+  assert.doesNotMatch(portal, /accept="image\/\*"/u);
   assert.doesNotMatch(portal, /high-resolution originals supported|10 KB to 5 MB|320 × 250|12,000 px|ratio 4:5/u);
   assert.doesNotMatch(portal, /16,777,216|MAX_DECODED_PIXELS|total pixels/u);
   assert.doesNotMatch(finalize, /MAX_DECODED_PIXELS|16777216/u);

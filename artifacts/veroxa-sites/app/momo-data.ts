@@ -10,7 +10,6 @@ import {
   type MomoContentAiPackageOutput,
   type MomoContentPlatform,
 } from "./momo-content-ai-contract.ts";
-import { finalizeMomoMediaUpload } from "./momo-media-finalize-client.ts";
 
 export type MomoWorkspaceSection =
   | "dashboard"
@@ -3055,65 +3054,6 @@ export async function updateMomoPresenceProfile(input: {
     p_confirmation_id: input.confirmationId || null,
   });
   if (error || !data) throw new Error("presence_update_failed");
-}
-
-export async function retryMomoMediaVerification(input: {
-  restaurantId: string;
-  assetId: string;
-  storagePath: string;
-}): Promise<void> {
-  await finalizeMomoMediaUpload(input);
-}
-
-export async function applyMomoMediaUploadInstruction(input: {
-  restaurantId: string;
-  assetId: string;
-}): Promise<void> {
-  if (
-    !isMomoContentUuid(input.restaurantId) ||
-    !isMomoContentUuid(input.assetId)
-  ) {
-    throw new Error("media_instruction_processor_failed");
-  }
-  const { data, error } = await requiredClient().rpc(
-    "veroxa_apply_momo_media_upload_instruction_v1",
-    {
-      p_restaurant_id: input.restaurantId,
-      p_asset_id: input.assetId,
-    },
-  );
-  if (error || !data) throw new Error("media_instruction_processor_failed");
-  const row = Array.isArray(data) ? data[0] : data;
-  if (!row || typeof row !== "object" || Array.isArray(row)) {
-    throw new Error("media_instruction_processor_failed");
-  }
-  const result = row as {
-    upload_instruction_id?: unknown;
-    association_id?: unknown;
-    application_status?: unknown;
-    external_write_allowed?: unknown;
-  };
-  if (
-    !isMomoContentUuid(result.upload_instruction_id) ||
-    result.external_write_allowed !== false ||
-    typeof result.application_status !== "string"
-  ) {
-    throw new Error("media_instruction_processor_failed");
-  }
-  if (result.application_status === "awaiting_private_assessment") {
-    throw new Error("media_instruction_awaiting_private_assessment");
-  }
-  if (result.application_status === "needs_restaurant_fact_or_permission") {
-    throw new Error("media_instruction_needs_restaurant_fact_or_permission");
-  }
-  if (
-    !["applied", "applied_existing", "already_applied"].includes(
-      result.application_status,
-    ) ||
-    !isMomoContentUuid(result.association_id)
-  ) {
-    throw new Error("media_instruction_processor_failed");
-  }
 }
 
 export async function reviewMomoMedia(input: {

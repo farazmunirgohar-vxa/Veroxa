@@ -308,7 +308,7 @@ export function createVeroxaPrivateMediaAssessmentHandler(
       const actor = await dependencies.authenticate();
       if (!actor || !actor.restaurantId || !UUID.test(actor.restaurantId) ||
         !UUID.test(actor.userId) ||
-        (actor.role !== "client" && actor.role !== "team")) {
+        actor.role !== "client") {
         throw new PublicError("private_media_access_required", 403);
       }
       const input = await parseRequest(request);

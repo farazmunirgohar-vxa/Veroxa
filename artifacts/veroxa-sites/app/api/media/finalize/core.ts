@@ -10,10 +10,9 @@ import {
   VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_SOURCE_BYTES,
   VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_SOURCE_BYTES,
   VEROXA_PRIVATE_MEDIA_MIME_TYPES,
-  VEROXA_PRIVATE_MEDIA_MIME_PATTERN,
   type VeroxaPrivateMediaMimeType,
 } from "../../../veroxa-private-media-assessment.ts";
-import { parseMomoMediaFinalizeResult } from "../../../momo-media-finalize-contract.ts";
+import { parseMomoMediaFinalizeQueuedResult } from "../../../momo-media-finalize-contract.ts";
 import {
   decodeVeroxaPrivateMediaImage,
   type VeroxaPrivateMediaHostDecoder,
@@ -163,7 +162,7 @@ async function parse(request: Request): Promise<ParsedInput> {
   const keys = Object.keys(value).sort().join(",");
   if (!isMomoContentUuid(value.restaurantId) ||
     typeof value.storagePath !== "string" || value.storagePath.length > 500 ||
-    !new RegExp(`^restaurants/${value.restaurantId}/uploads/[0-9]{4}/(0[1-9]|1[0-2])/[0-9a-f-]{36}\\.(jpg|jpeg|png|webp|image)$`, "u").test(value.storagePath)) throw new PublicError("invalid_request", 400);
+    !new RegExp(`^restaurants/${value.restaurantId}/uploads/[0-9]{4}/(0[1-9]|1[0-2])/[0-9a-f-]{36}\\.(jpg|jpeg|png|webp)$`, "u").test(value.storagePath)) throw new PublicError("invalid_request", 400);
   if (keys === "assetId,restaurantId,storagePath" &&
     isMomoContentUuid(value.assetId)) {
     return {
@@ -273,7 +272,7 @@ export function createMomoMediaFinalizeHandler(dependencies: MomoMediaFinalizeDe
     try {
       if (!originAllowed(request)) throw new PublicError("cross_site_request_rejected", 403);
       actor = await dependencies.authenticate();
-      if (!actor || !actor.restaurantId || !isMomoContentUuid(actor.restaurantId) || !isMomoContentUuid(actor.userId)) throw new PublicError("momo_access_required", 403);
+      if (!actor || actor.role !== "client" || !actor.restaurantId || !isMomoContentUuid(actor.restaurantId) || !isMomoContentUuid(actor.userId)) throw new PublicError("momo_access_required", 403);
       input = await parse(request);
       if (actor.restaurantId.toLowerCase() !== input.restaurantId) throw new PublicError("momo_access_required", 403);
       assetId = input.assetId;
@@ -299,7 +298,9 @@ export function createMomoMediaFinalizeHandler(dependencies: MomoMediaFinalizeDe
         info.name !== input.storagePath || !Number.isSafeInteger(info.size) ||
         info.size < VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_SOURCE_BYTES ||
         info.size > VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_SOURCE_BYTES ||
-        blob.size !== info.size || !VEROXA_PRIVATE_MEDIA_MIME_PATTERN.test(declaredMime)) {
+        blob.size !== info.size || !VEROXA_PRIVATE_MEDIA_MIME_TYPES.includes(
+          declaredMime as VeroxaPrivateMediaMimeType,
+        )) {
         observed.failureStage = "storage_metadata";
         throw new PublicError("media_verification_failed", 422);
       }
@@ -380,7 +381,7 @@ export function createMomoMediaFinalizeHandler(dependencies: MomoMediaFinalizeDe
       const verificationSha256 = await momoBytesSha256(new TextEncoder().encode(verificationCanonical));
       const idempotencyHash = await momoBytesSha256(new TextEncoder().encode(`${input.restaurantId}:${assetId}:${info.id}:${info.version}:${contentSha256}`));
       observed.failureStage = "finalize_bridge";
-      const finalized = parseMomoMediaFinalizeResult(await dependencies.finalize({
+      const finalized = parseMomoMediaFinalizeQueuedResult(await dependencies.finalize({
         restaurantId: input.restaurantId,
         assetId,
         storagePath: input.storagePath,
@@ -416,7 +417,11 @@ export function createMomoMediaFinalizeHandler(dependencies: MomoMediaFinalizeDe
     } catch (error) {
       const publicError = error instanceof PublicError
         ? error
-        : new PublicError("media_verification_unavailable", 503);
+        : error instanceof MomoContentAiLifecycleBridgeError &&
+            error.upstreamWorkflowRejection ===
+              "automatic_preparation_needs_attention"
+          ? new PublicError("automatic_preparation_needs_attention", 409)
+          : new PublicError("media_verification_unavailable", 503);
       if (error instanceof MomoContentAiLifecycleBridgeError) {
         observed.failureStage = observed.failureStage === "commit_bridge"
           ? "commit_bridge"

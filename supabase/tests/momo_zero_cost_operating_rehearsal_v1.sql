@@ -244,6 +244,17 @@ $catalog$, 'Zero-cost rehearsal catalog, exact shapes, grants, and RPC posture a
 grant execute on function public.veroxa_register_momo_media_v2(
   uuid,text,text,bigint,text,text,jsonb,date
 ) to authenticated;
+-- This historical rehearsal predates durable upload-to-Ready. Exercise its
+-- old media fixture only through the now-private implementations; the public
+-- wrappers remain covered by the current coordinator acceptance test.
+grant usage on schema veroxa_private to authenticated;
+grant execute on function
+  veroxa_private.veroxa_review_momo_media_pre_upload_ready_v1(
+    uuid,public.veroxa_review_status_v1,smallint,text,boolean
+  ),
+  veroxa_private.veroxa_add_momo_media_tag_pre_upload_ready_v1(
+    uuid,uuid,text
+  ) to authenticated;
 
 select lives_ok($workflow$
 do $$
@@ -708,9 +719,9 @@ begin
       and access_status = 'connected' and public_url = 'https://example.com/'
   ) then raise exception 'Connected presence did not require and retain exact owner evidence'; end if;
 
-  perform * from public.veroxa_review_momo_media_v1(
+  perform * from veroxa_private.veroxa_review_momo_media_pre_upload_ready_v1(
     v_asset_id, 'approved', 90::smallint, 'Clear permissioned rehearsal media.', true);
-  perform * from public.veroxa_add_momo_media_tag_v1(
+  perform * from veroxa_private.veroxa_add_momo_media_tag_pre_upload_ready_v1(
     v_restaurant_id, v_asset_id, 'Momo rehearsal');
   begin
     insert into public.veroxa_media_tags (restaurant_id, slug, label, source)

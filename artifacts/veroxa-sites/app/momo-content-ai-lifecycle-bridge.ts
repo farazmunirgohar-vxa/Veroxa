@@ -16,6 +16,7 @@ const UPSTREAM_AUTH_ERROR_CONTENT_TYPE =
   /^application\/json(?:\s*;\s*charset\s*=\s*(?:"utf-8"|utf-8))?$/iu;
 const ACCEPTANCE_PROOF_REJECTION_HEADER =
   "x-veroxa-acceptance-proof-rejection";
+const WORKFLOW_REJECTION_HEADER = "x-veroxa-workflow-rejection";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const PREFLIGHT_MESSAGE = new TextEncoder().encode(
   "veroxa:momo-content-ai-lifecycle:key-pair-preflight:v1",
@@ -58,6 +59,9 @@ export type MomoContentAiLifecycleUpstreamAuthErrorCode =
 export type MomoContentAiLifecycleAcceptanceProofRejection =
   "media_upload_session_expired";
 
+export type MomoContentAiLifecycleWorkflowRejection =
+  "automatic_preparation_needs_attention";
+
 export type MomoContentAiLifecycleBridgeTelemetry = {
   event: "momo_content_ai_lifecycle_bridge_failure";
   correlationId: string;
@@ -68,6 +72,7 @@ export type MomoContentAiLifecycleBridgeTelemetry = {
   upstreamAuthError: MomoContentAiLifecycleUpstreamAuthErrorCode | null;
   upstreamAcceptanceProofRejection?:
     MomoContentAiLifecycleAcceptanceProofRejection;
+  upstreamWorkflowRejection?: MomoContentAiLifecycleWorkflowRejection;
 };
 
 export class MomoContentAiLifecycleBridgeError extends Error {
@@ -80,6 +85,8 @@ export class MomoContentAiLifecycleBridgeError extends Error {
     MomoContentAiLifecycleUpstreamAuthErrorCode | null;
   readonly upstreamAcceptanceProofRejection:
     MomoContentAiLifecycleAcceptanceProofRejection | null;
+  readonly upstreamWorkflowRejection:
+    MomoContentAiLifecycleWorkflowRejection | null;
 
   constructor(input: Omit<MomoContentAiLifecycleBridgeTelemetry, "event">) {
     super(input.code);
@@ -92,6 +99,7 @@ export class MomoContentAiLifecycleBridgeError extends Error {
     this.upstreamAuthError = input.upstreamAuthError;
     this.upstreamAcceptanceProofRejection =
       input.upstreamAcceptanceProofRejection ?? null;
+    this.upstreamWorkflowRejection = input.upstreamWorkflowRejection ?? null;
   }
 }
 
@@ -200,6 +208,16 @@ function allowlistedAcceptanceProofRejection(
     : null;
 }
 
+function allowlistedWorkflowRejection(
+  response: Response,
+): MomoContentAiLifecycleWorkflowRejection | null {
+  return response.status === 409 &&
+      response.headers.get(WORKFLOW_REJECTION_HEADER)?.trim() ===
+        "automatic_preparation_needs_attention"
+    ? "automatic_preparation_needs_attention"
+    : null;
+}
+
 export function momoContentAiLifecycleBridgeFailure(input: {
   stage: MomoContentAiLifecycleBridgeStage;
   code: MomoContentAiLifecycleBridgeErrorCode;
@@ -209,6 +227,8 @@ export function momoContentAiLifecycleBridgeFailure(input: {
   upstreamAuthError?: MomoContentAiLifecycleUpstreamAuthErrorCode | null;
   upstreamAcceptanceProofRejection?:
     MomoContentAiLifecycleAcceptanceProofRejection | null;
+  upstreamWorkflowRejection?:
+    MomoContentAiLifecycleWorkflowRejection | null;
   telemetry?: BridgeTelemetrySink;
 }): MomoContentAiLifecycleBridgeError {
   const event: MomoContentAiLifecycleBridgeTelemetry = {
@@ -223,6 +243,9 @@ export function momoContentAiLifecycleBridgeFailure(input: {
   if (input.upstreamAcceptanceProofRejection) {
     event.upstreamAcceptanceProofRejection =
       input.upstreamAcceptanceProofRejection;
+  }
+  if (input.upstreamWorkflowRejection) {
+    event.upstreamWorkflowRejection = input.upstreamWorkflowRejection;
   }
   (input.telemetry ?? defaultTelemetry)(event);
   return new MomoContentAiLifecycleBridgeError(event);
@@ -456,6 +479,7 @@ export async function invokeMomoContentAiLifecycleBridge<T>(
     const boundedAuthErrorText = await boundedUpstreamAuthErrorText(response);
     const upstreamAcceptanceProofRejection =
       allowlistedAcceptanceProofRejection(response);
+    const upstreamWorkflowRejection = allowlistedWorkflowRejection(response);
     await response.body?.cancel().catch(() => undefined);
     throw momoContentAiLifecycleBridgeFailure({
       stage: "response_status",
@@ -468,6 +492,7 @@ export async function invokeMomoContentAiLifecycleBridge<T>(
         ? null
         : allowlistedUpstreamAuthError(response, boundedAuthErrorText),
       upstreamAcceptanceProofRejection,
+      upstreamWorkflowRejection,
       telemetry,
     });
   }

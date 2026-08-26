@@ -36,13 +36,11 @@ import {
   loadMomoOwnerTruthSubjectSnapshots,
   requestMomoReadyImagePreparation,
   uploadMomoClientMedia,
-  uploadMomoTeamPrivateMedia,
 } from "./momo-client-data";
 import {
   MOMO_OWNER_TRUTH_FIELD_INPUTS,
   momoOwnerTruthStoredValue,
 } from "./momo-owner-truth-contract";
-import type { VeroxaPrivateMediaAssessment } from "./veroxa-private-media-assessment";
 import { MOMO_READY_V3_SCHEDULING_ATTESTATION } from "./momo-content-ai-contract";
 import {
   MOMO_READY_MEDIA_CHANGE_SUMMARY,
@@ -51,7 +49,6 @@ import {
 } from "./momo-media-ai-contract";
 import {
   addMomoMediaTag,
-  applyMomoMediaUploadInstruction,
   appendMomoRequestMessage,
   completeMomoRecoveryRun,
   approveMomoContentPackage,
@@ -77,7 +74,6 @@ import {
   newMomoRequestIdempotencyKey,
   requestMomoApproval,
   requestMomoContentPackageRevision,
-  retryMomoMediaVerification,
   recordMomoMediaReuse,
   recordMomoMonitorCheck,
   reviseMomoReportDraft,
@@ -293,7 +289,7 @@ const MOMO_ACTION_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     "Veroxa preserved the image and routed its format for private conversion. The restaurant does not need to retry or re-upload.",
   invalid_media_type: "Choose an image from your phone or computer.",
   invalid_media_size:
-    "Veroxa could not safely receive this file. Team Faraz owns the private intake exception.",
+    "Veroxa could not safely receive this file. Choose a supported file; no Team action is available before Ready.",
   media_not_platform_ready:
     "Veroxa preserved the original and owns the technical preparation exception. The restaurant does not need to retry or re-upload.",
   media_format_conversion_required:
@@ -307,7 +303,7 @@ const MOMO_ACTION_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   media_instruction_needs_restaurant_fact_or_permission:
     "The upload instruction is saved, but applying it requires a real restaurant fact or permission. Contact the restaurant only for that specific fact or permission—not for verification or another upload.",
   media_instruction_processor_failed:
-    "The saved upload instruction could not be applied from current evidence. Nothing was connected or posted; review the Team exception without asking the restaurant to retry.",
+    "The saved upload instruction could not be applied from current evidence. Veroxa owns automatic recovery; nothing was connected or posted, and Team remains read-only until Ready.",
   content_ai_disabled:
     "Content preparation is paused. No AI call was started and nothing was marked Ready.",
   content_ai_configuration_unavailable:
@@ -3390,7 +3386,6 @@ function MediaPanel(props: PanelProps) {
     ...MOMO_MEDIA_DEFAULT_SCOPE,
   ]);
   const [expiresAt, setExpiresAt] = useState("");
-  const [recoveryAssetId, setRecoveryAssetId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const momoToday = momoLocalDate(new Date().toISOString());
   const invalidExpiry = Boolean(expiresAt && expiresAt < momoToday);
@@ -3419,20 +3414,7 @@ function MediaPanel(props: PanelProps) {
         "automation_reservation",
       ].includes(item.stage),
   );
-  const recoveryAsset = recoveryAssetId
-    ? data.media.find((asset) => asset.id === recoveryAssetId)
-    : undefined;
-  const recoveryEvent = recoveryAssetId
-    ? data.exceptionEventsV2.find(
-        (event) =>
-          event.source_asset_id === recoveryAssetId &&
-          event.event_kind !== "resolved" &&
-          openIncidents.some((incident) => incident.id === event.incident_id),
-      )
-    : undefined;
-  const historyMedia = orderedMedia.filter(
-    (asset) => asset.id !== recoveryAssetId,
-  );
+  const historyMedia = orderedMedia;
   const mediaLibrary = (
     <section className="momo-panel">
       <div className="momo-panel-heading">
@@ -3463,7 +3445,7 @@ function MediaPanel(props: PanelProps) {
         title="Media"
         description={
           role === "team"
-            ? "Run a private assessment-only food upload or resolve a consolidated exception. Assessment tags never authorize restaurant use or posting."
+            ? "Monitor automatic media preparation. Team controls begin only when an exact package reaches Veroxa Ready."
             : "Upload a private food image you are authorized to use and follow it to Veroxa Ready."
         }
       />
@@ -3507,7 +3489,7 @@ function MediaPanel(props: PanelProps) {
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
+              accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
               onChange={(event) => setFile(event.target.files?.[0] || null)}
               required
             />
@@ -3583,7 +3565,7 @@ function MediaPanel(props: PanelProps) {
         </form>
       ) : (
         <>
-          <TeamPrivateAssessmentIntake
+          <TeamAutomaticPreparationReadOnly
             restaurantName={restaurantName}
             restaurantId={restaurantId}
             busy={busy}
@@ -3593,17 +3575,17 @@ function MediaPanel(props: PanelProps) {
             <div className="momo-panel-heading">
               <div>
                 <p className="eyebrow">EXCEPTION-ONLY QUEUE</p>
-                <h2>Media issues that need Team Faraz</h2>
+                <h2>Automatic preparation exceptions</h2>
                 <small>
-                  Repeated occurrences with the same canonical asset, stage,
-                  policy, and blockers appear once.
+                  Read-only before Ready. Veroxa owns retry and recovery;
+                  repeated occurrences with the same evidence appear once.
                 </small>
               </div>
               <span>{openIncidents.length}</span>
             </div>
             {openIncidents.length === 0 ? (
               <EmptyState
-                title="No media exception needs Team Faraz."
+                title="No automatic media exception is open."
                 detail="Routine verified uploads and exact duplicates continue automatically. Nothing is scheduled, posted, or connected."
               />
             ) : (
@@ -3658,56 +3640,24 @@ function MediaPanel(props: PanelProps) {
                         )}
                       </div>
                       <StatusBadge status="needs_attention" />
-                      <button
-                        type="button"
-                        className="momo-provider-action"
-                        disabled={!sourceExists}
-                        onClick={() =>
-                          sourceAssetId && setRecoveryAssetId(sourceAssetId)
-                        }
-                      >
-                        {recoveryAssetId === sourceAssetId
-                          ? "Recovery controls open"
-                          : sourceExists
-                            ? "Open recovery controls"
-                            : "Recovery source unavailable"}
-                      </button>
+                      <small>
+                        {sourceExists
+                          ? "Read-only until Veroxa Ready; automatic recovery continues."
+                          : "Recovery source unavailable; no Team mutation is exposed."}
+                      </small>
                     </article>
                   );
                 })}
               </div>
             )}
           </section>
-          {recoveryAsset && (
-            <section className="momo-panel">
-              <div className="momo-panel-heading">
-                <div>
-                  <p className="eyebrow">MANUAL RECOVERY</p>
-                  <h2>Exact exception source</h2>
-                  <small>
-                    Use only for this immutable source event. Canonical identity{" "}
-                    {recoveryEvent?.canonical_asset_id.slice(0, 8) || "unknown"}
-                    … remains separate from the selected upload and its
-                    permission history.
-                  </small>
-                </div>
-                <button type="button" onClick={() => setRecoveryAssetId(null)}>
-                  Close
-                </button>
-              </div>
-              <div className="momo-media-grid">
-                <MediaAssetCard asset={recoveryAsset} {...props} />
-              </div>
-            </section>
-          )}
           {historyMedia.length > 0 && (
             <details className="momo-work-history">
               <summary>
                 <span>
-                  <strong>Media history & manual recovery</strong>
+                  <strong>Media history</strong>
                   <small>
-                    Routine and legacy rows stay out of the daily queue. Open
-                    only for audit or controlled recovery.
+                    Routine and legacy rows remain read-only before Ready.
                   </small>
                 </span>
                 <b>{historyMedia.length}</b>
@@ -3726,155 +3676,27 @@ function MediaPanel(props: PanelProps) {
   );
 }
 
-function TeamPrivateAssessmentIntake({
+function TeamAutomaticPreparationReadOnly({
   restaurantName,
-  restaurantId,
-  busy,
-  run,
 }: Pick<PanelProps, "restaurantName" | "restaurantId" | "busy" | "run">) {
-  const [file, setFile] = useState<File | null>(null);
-  const [rightsConfirmed, setRightsConfirmed] = useState(false);
-  const [assessmentRequested, setAssessmentRequested] = useState(false);
-  const [assessment, setAssessment] =
-    useState<VeroxaPrivateMediaAssessment | null>(null);
-  const [localError, setLocalError] = useState("");
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const selectFile = (next: File | null) => {
-    setAssessment(null);
-    setLocalError("");
-    if (!next) {
-      setFile(null);
-      return;
-    }
-    if (
-      !["image/jpeg", "image/png"].includes(next.type) ||
-      next.size < 10 * 1024 ||
-      next.size > 10 * 1024 * 1024
-    ) {
-      setFile(null);
-      setLocalError("Choose a valid JPEG or PNG from 10 KB through 10 MB.");
-      if (fileInputRef.current) fileInputRef.current.value = "";
-      return;
-    }
-    setFile(next);
-  };
   return (
-    <section className="momo-panel" aria-label="Team private food assessment">
+    <section className="momo-panel" aria-label="Automatic media preparation">
       <div className="momo-panel-heading">
         <div>
-          <p className="eyebrow">PRIVATE ASSESSMENT</p>
-          <h2>Recognize and tag a food image</h2>
-          <small>JPEG or PNG · 10 KB–10 MB · private assessment only</small>
+          <p className="eyebrow">VEROXA AUTOMATION</p>
+          <h2>Team waits for Ready</h2>
+          <small>
+            {restaurantName} uploads are verified, assessed, enhanced, and
+            packaged by Veroxa without a Team action.
+          </small>
         </div>
         <StatusBadge status="no_external_write" />
       </div>
-      <form
-        className="momo-form momo-upload"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!file || !rightsConfirmed || !assessmentRequested) return;
-          setLocalError("");
-          void run(async () => {
-            const outcome = await uploadMomoTeamPrivateMedia({
-              restaurantId,
-              file,
-            });
-            if (outcome.status === "uploaded_but_needs_attention") {
-              setLocalError(
-                "The private original was retained, but assessment could not finish. No provider or external write was authorized.",
-              );
-              throw new Error(outcome.errorCode);
-            }
-            if (!outcome.assessment) {
-              setLocalError(
-                "The private original was verified, but visual tags are not ready yet.",
-              );
-              throw new Error(
-                outcome.assessmentErrorCode ||
-                  "private_media_assessment_unavailable",
-              );
-            }
-            setAssessment(outcome.assessment.assessment);
-            setFile(null);
-            setRightsConfirmed(false);
-            setAssessmentRequested(false);
-            if (fileInputRef.current) fileInputRef.current.value = "";
-          }, "Private food recognition and tags are ready. Nothing was posted.");
-        }}
-      >
-        <label className="momo-file">
-          Food image
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/jpeg,image/png,.jpg,.jpeg,.png"
-            onChange={(event) => selectFile(event.target.files?.[0] || null)}
-          />
-        </label>
-        {localError && (
-          <p className="momo-warning" role="alert">
-            {localError}
-          </p>
-        )}
-        <label className="momo-check">
-          <input
-            type="checkbox"
-            checked={rightsConfirmed}
-            onChange={(event) => setRightsConfirmed(event.target.checked)}
-          />
-          <span>
-            I own this image or have permission to submit it for this private
-            assessment.
-          </span>
-        </label>
-        <label className="momo-check">
-          <input
-            type="checkbox"
-            checked={assessmentRequested}
-            onChange={(event) => setAssessmentRequested(event.target.checked)}
-          />
-          <span>
-            Analyze the pixels now and create private confidence-aware food
-            tags.
-          </span>
-        </label>
-        <p className="momo-form-note">
-          Team intake is assessment-only and records development-proxy evidence.
-          It cannot claim a current {restaurantName} offering, become Ready,
-          schedule, or post. A real owner must separately upload or confirm
-          eligible media for restaurant use.
-        </p>
-        <button
-          className="primary-button"
-          disabled={busy || !file || !rightsConfirmed || !assessmentRequested}
-        >
-          {busy ? "Assessing privately…" : "Upload, recognize, and tag"}
-        </button>
-      </form>
-      {assessment && (
-        <section
-          className="client-private-assessment"
-          aria-label="Latest Team private visual assessment"
-        >
-          <p className="eyebrow">VISIBLE EVIDENCE ONLY</p>
-          <strong>{assessment.visualSummary}</strong>
-          <div className="momo-tag-row">
-            {assessment.tags.map((tag) => (
-              <span
-                key={tag.slug}
-                title={tag.uncertainty || "Directly visible"}
-              >
-                {tag.label} · {Math.round(tag.confidence * 100)}%
-              </span>
-            ))}
-          </div>
-          <small>{assessment.uncertainties.join(" ")}</small>
-          <p className="momo-form-note">
-            “Possible” food identities are private visual hypotheses, not
-            restaurant facts. They are never copied into public claims.
-          </p>
-        </section>
-      )}
+      <p className="momo-form-note">
+        Status and exceptions are read-only before Ready. Team&apos;s first
+        mutation is the exact-package Ready decision. Nothing here can schedule,
+        post, connect an account, or write to an external platform.
+      </p>
     </section>
   );
 }
@@ -4220,8 +4042,7 @@ function MediaAssetCard({
       {intakeInstruction && (
         <p className="momo-form-note">
           <strong>{restaurantName} upload instruction:</strong>{" "}
-          {labelStatus(intakeInstruction)} · technical recovery belongs to Team
-          Faraz.
+          {labelStatus(intakeInstruction)} · Veroxa owns automatic preparation.
         </p>
       )}
       {pipeline.blockers[0] && (
@@ -4247,44 +4068,14 @@ function MediaAssetCard({
           </p>
         </div>
       )}
-      {role === "team" && intakeInstruction && (
-        <button
-          className="momo-preview-button"
-          disabled={busy}
-          onClick={() =>
-            void run(
-              () =>
-                applyMomoMediaUploadInstruction({
-                  restaurantId,
-                  assetId: asset.id,
-                }),
-              `Saved upload instruction applied from immutable ${restaurantName} evidence. Nothing was posted or connected.`,
-            )
-          }
-        >
-          {busy ? "Applying…" : "Apply saved upload instruction"}
-        </button>
+      {role === "team" && pipeline.state !== "veroxa_ready" && (
+        <p className="momo-form-note">
+          Automatic preparation is system-owned. Team controls unlock only on
+          the exact Ready package.
+        </p>
       )}
-      {role === "team" && !intake && (
-        <button
-          className="momo-preview-button"
-          disabled={busy}
-          onClick={() =>
-            void run(
-              () =>
-                retryMomoMediaVerification({
-                  restaurantId,
-                  assetId: asset.id,
-                  storagePath: asset.storage_path,
-                }),
-              "Server byte verification completed. This image can now continue through Team-owned assessment and instruction processing.",
-            )
-          }
-        >
-          {busy ? "Verifying…" : "Retry secure verification"}
-        </button>
-      )}
-      {asset.storage_path && (
+      {asset.storage_path &&
+        (role === "client" || pipeline.state === "veroxa_ready") && (
         <button
           className="momo-preview-button"
           disabled={previewBusy}
@@ -4322,7 +4113,7 @@ function MediaAssetCard({
           ))}
         </div>
       )}
-      {role === "team" && !identityLink && (
+      {role === "team" && pipeline.state === "veroxa_ready" && !identityLink && (
         <details
           className="momo-media-review-controls"
           open={displayedReviewExpanded}

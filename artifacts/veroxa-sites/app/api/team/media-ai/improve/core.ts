@@ -13,7 +13,7 @@ export type MomoMediaAiActor = {
 
 export type MomoMediaAiReservation = {
   candidateId: string;
-  status: "reserved" | "provider_running" | "pending_review" | "approved" | "rejected";
+  status: "reserved" | "provider_running" | "pending_review" | "approved" | "rejected" | "failed";
   sourceStoragePath: string;
   sourceMimeType: "image/jpeg" | "image/png" | "image/webp";
   sourceFileSize: number;
@@ -55,6 +55,7 @@ export type MomoMediaAiProviderUsage = {
 export type MomoMediaAiDependencies = {
   enabled: boolean;
   providerConfigured: boolean;
+  coordinatorOwnsReadyFinalization?: boolean;
   verifyProviderAccess(): Promise<boolean>;
   hashBytes?(bytes: Uint8Array): Promise<string>;
   authenticate(): Promise<MomoMediaAiActor | null>;
@@ -397,9 +398,13 @@ export function createMomoMediaAiPostHandler(dependencies: MomoMediaAiDependenci
         throw mapReservationError(error);
       }
 
+      if (reservation.status === "failed") {
+        throw new PublicRouteError("media_ai_previous_attempt_failed", 409);
+      }
       if (reservation.status === "pending_review" || reservation.status === "approved" || reservation.status === "rejected") {
         let readyResult: Record<string, unknown> | null = null;
-        if (input.readyWorkflow && reservation.status === "pending_review") {
+        if (input.readyWorkflow && reservation.status === "pending_review" &&
+          !dependencies.coordinatorOwnsReadyFinalization) {
           if (!dependencies.finalizeReady) {
             throw new PublicRouteError("candidate_finalization_uncertain", 503);
           }
@@ -516,7 +521,7 @@ export function createMomoMediaAiPostHandler(dependencies: MomoMediaAiDependenci
       }
 
       let readyResult: Record<string, unknown> | null = null;
-      if (input.readyWorkflow) {
+      if (input.readyWorkflow && !dependencies.coordinatorOwnsReadyFinalization) {
         if (!dependencies.finalizeReady) {
           throw new PublicRouteError("candidate_finalization_uncertain", 503);
         }

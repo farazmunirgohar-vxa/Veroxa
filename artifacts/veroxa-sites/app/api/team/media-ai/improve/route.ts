@@ -51,6 +51,7 @@ function candidateReservation(value: unknown): MomoMediaAiReservation {
       "pending_review",
       "approved",
       "rejected",
+      "failed",
     ].includes(String(status)) ||
     typeof row.source_storage_path !== "string" ||
     !["image/jpeg", "image/png", "image/webp"].includes(

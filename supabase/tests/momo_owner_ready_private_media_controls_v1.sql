@@ -419,11 +419,12 @@ $catalog$, 'Control tables, RPC ACLs, locks, exact association, duplicate select
 -- The repair keeps public/client mutable ingress held while the private-media
 -- lifecycle finalizer remains service-role-only. The remaining grants exist
 -- only inside this rollback-only test transaction.
+grant usage on schema veroxa_private to service_role;
 grant execute on function public.veroxa_register_momo_media_v2(
   uuid,text,text,bigint,text,text,jsonb,date
 ) to authenticated;
 grant execute on function
-  public.veroxa_finalize_private_media_assessment_intake_v1(
+  veroxa_private.veroxa_finalize_private_media_assessment_intake_pre_durable_ready_v1(
     uuid,uuid,uuid,text,text,bigint,integer,integer,text,
     jsonb,text,text,text,uuid
   ),
@@ -856,7 +857,7 @@ begin
   execute 'set local role service_role';
   select finalized.intake_id, finalized.platform_ready
     into intake_a, platform_ready
-  from public.veroxa_finalize_private_media_assessment_intake_v1(
+  from veroxa_private.veroxa_finalize_private_media_assessment_intake_pre_durable_ready_v1(
     restaurant_id, asset_a, object_a, object_version_a,
     'image/jpeg', 10240, 8064, 6048, source_hash,
     verification_snapshot, verification_canonical,
@@ -1020,7 +1021,7 @@ begin
   execute 'set local role service_role';
   select finalized.intake_id, finalized.platform_ready
     into intake_c, platform_ready
-  from public.veroxa_finalize_private_media_assessment_intake_v1(
+  from veroxa_private.veroxa_finalize_private_media_assessment_intake_pre_durable_ready_v1(
     restaurant_id, asset_c, object_c, object_version_c,
     'image/png', 10240, 800, 800, repeat('7', 64),
     verification_snapshot, verification_canonical,
@@ -1097,7 +1098,7 @@ begin
   ), 'hex');
   execute 'set local role service_role';
   select finalized.intake_id into intake_d
-  from public.veroxa_finalize_private_media_assessment_intake_v1(
+  from veroxa_private.veroxa_finalize_private_media_assessment_intake_pre_durable_ready_v1(
     restaurant_id, asset_d, object_d, object_version_d,
     'image/png', 10240, 800, 800, repeat('6', 64),
     verification_snapshot, verification_canonical,
@@ -1285,7 +1286,7 @@ begin
   ), 'hex');
   execute 'set local role service_role';
   select finalized.intake_id into intake_b
-  from public.veroxa_finalize_private_media_assessment_intake_v1(
+  from veroxa_private.veroxa_finalize_private_media_assessment_intake_pre_durable_ready_v1(
     restaurant_id, asset_b, object_b, object_version_b,
     'image/jpeg', 10240, 800, 800, source_hash,
     verification_snapshot, verification_canonical,
