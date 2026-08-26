@@ -1107,6 +1107,7 @@ const writeResult = (
         operationId: request.operationId,
         operation,
         releaseId: request.releaseId,
+        pullRequestNumber: request.pullRequestNumber,
         candidateHead: request.expectedCandidateHead,
         baseHead: request.expectedBaseHead,
         gate: state.currentGate,

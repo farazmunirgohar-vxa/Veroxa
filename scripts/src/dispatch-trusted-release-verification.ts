@@ -1,4 +1,9 @@
 import { readFileSync } from "node:fs";
+import {
+  parseTrustedVerificationDispatchResult,
+  verificationDispatchInputs,
+  verificationRunSelectionInput,
+} from "./trusted-verification-dispatch-core";
 import { selectExactVerificationRun } from "./verification-run-selection";
 
 const repository = process.env.GITHUB_REPOSITORY;
@@ -20,58 +25,9 @@ if (!token || !resultPath) {
     "verification dispatch requires token and controller result.",
   );
 }
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-const commitPattern = /^[a-f0-9]{40}$/;
-const digestPattern = /^[a-f0-9]{64}$/;
-const raw: unknown = JSON.parse(readFileSync(resultPath, "utf8"));
-if (!isObject(raw)) throw new Error("controller result is malformed.");
-const expectedKeys = new Set([
-  "schemaVersion",
-  "recordKind",
-  "operationId",
-  "operation",
-  "releaseId",
-  "candidateHead",
-  "baseHead",
-  "gate",
-  "status",
-  "mergeCommit",
-  "eventSequence",
-  "eventCommentId",
-]);
-if (
-  Object.keys(raw).some((key) => !expectedKeys.has(key)) ||
-  Object.keys(raw).length !== expectedKeys.size ||
-  raw.schemaVersion !== 1 ||
-  raw.recordKind !== "veroxa_controller_operation_result" ||
-  (raw.operation !== "append_event" && raw.operation !== "merge") ||
-  typeof raw.operationId !== "string" ||
-  !digestPattern.test(raw.operationId) ||
-  typeof raw.releaseId !== "string" ||
-  typeof raw.candidateHead !== "string" ||
-  !commitPattern.test(raw.candidateHead) ||
-  typeof raw.baseHead !== "string" ||
-  !commitPattern.test(raw.baseHead) ||
-  typeof raw.gate !== "string" ||
-  (raw.status !== "WORKING" &&
-    raw.status !== "BLOCKED" &&
-    raw.status !== "LIVE_VERIFIED" &&
-    raw.status !== "CLOSED") ||
-  (raw.mergeCommit !== null &&
-    (typeof raw.mergeCommit !== "string" ||
-      !commitPattern.test(raw.mergeCommit))) ||
-  typeof raw.eventSequence !== "number" ||
-  !Number.isInteger(raw.eventSequence) ||
-  raw.eventSequence < 0 ||
-  typeof raw.eventCommentId !== "number" ||
-  !Number.isInteger(raw.eventCommentId) ||
-  raw.eventCommentId < 1
-) {
-  throw new Error("controller result identity is invalid.");
-}
-const candidateHead = String(raw.candidateHead);
-const baseHead = String(raw.baseHead);
+const result = parseTrustedVerificationDispatchResult(
+  JSON.parse(readFileSync(resultPath, "utf8")),
+);
 
 const apiRoot = process.env.GITHUB_API_URL || "https://api.github.com";
 const repositoryApi = `${apiRoot}/repos/${repository}`;
@@ -106,10 +62,7 @@ const dispatchWorkflow = async (
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       ref: "main",
-      inputs: {
-        pull_request_number: "223",
-        expected_head: expectedHead,
-      },
+      inputs: verificationDispatchInputs(result, expectedHead),
     }),
   });
 };
@@ -118,13 +71,14 @@ const rerunPullRequestWorkflow = async (workflow: string): Promise<void> => {
     `${repositoryApi}/actions/workflows/${workflow}/runs?event=pull_request&per_page=100`,
   );
   const value: unknown = await response.json();
-  const selected = selectExactVerificationRun(value, {
-    repository,
-    workflowPath: `.github/workflows/${workflow}`,
-    pullRequestNumber: 223,
-    candidateHead,
-    baseHead,
-  });
+  const selected = selectExactVerificationRun(
+    value,
+    verificationRunSelectionInput(
+      result,
+      repository,
+      `.github/workflows/${workflow}`,
+    ),
+  );
   await request(`${repositoryApi}/actions/runs/${selected.id}/rerun`, {
     method: "POST",
   });
@@ -136,29 +90,29 @@ const workflows = [
   "supabase-verify.yml",
   "veroxa-verify.yml",
 ] as const;
-if (raw.status === "BLOCKED" || raw.gate === "closed") {
+if (result.status === "BLOCKED" || result.gate === "closed") {
   console.log(
     "PASS: blocked or terminal event requires no verification dispatch.",
   );
-} else if (raw.operation === "merge") {
-  if (typeof raw.mergeCommit !== "string") {
+} else if (result.operation === "merge") {
+  if (typeof result.mergeCommit !== "string") {
     throw new Error("merge result requires its exact merge commit.");
   }
   for (const workflow of workflows) {
-    await dispatchWorkflow(workflow, raw.mergeCommit);
+    await dispatchWorkflow(workflow, result.mergeCommit);
   }
   console.log(
     "PASS: dispatched all exact-main post-merge verification workflows.",
   );
-} else if (raw.gate === "built" || raw.gate === "reviewed") {
+} else if (result.gate === "built" || result.gate === "reviewed") {
   for (const workflow of workflows) {
     await rerunPullRequestWorkflow(workflow);
   }
   console.log("PASS: reran all exact-candidate pull-request workflows.");
 } else {
-  if (typeof raw.mergeCommit !== "string") {
+  if (typeof result.mergeCommit !== "string") {
     throw new Error("post-merge event requires its exact merge commit.");
   }
-  await dispatchWorkflow("ci.yml", raw.mergeCommit);
+  await dispatchWorkflow("ci.yml", result.mergeCommit);
   console.log("PASS: dispatched exact-main ledger readback verification.");
 }

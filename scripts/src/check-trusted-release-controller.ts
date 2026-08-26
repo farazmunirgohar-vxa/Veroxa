@@ -4,6 +4,11 @@ import { resolve } from "node:path";
 import { parseReleaseContract } from "./release-controller";
 import { parseControllerOperationIntent } from "./controller-operation-provenance";
 import { parseHostedCheckAttestation } from "./hosted-check-attestation";
+import {
+  parseTrustedVerificationDispatchResult,
+  verificationDispatchInputs,
+  verificationRunSelectionInput,
+} from "./trusted-verification-dispatch-core";
 import { selectExactVerificationRun } from "./verification-run-selection";
 import {
   createReleaseLedgerTailCommitment,
@@ -499,6 +504,80 @@ expectReject("foreign verification head repository", () => {
     verificationSelectionInput,
   );
 });
+
+expectAccept("non-223 verification dispatch result", () => {
+  const result = parseTrustedVerificationDispatchResult({
+    schemaVersion: 1,
+    recordKind: "veroxa_controller_operation_result",
+    operationId: "a".repeat(64),
+    operation: "append_event",
+    releaseId: contract.releaseId,
+    pullRequestNumber: 224,
+    candidateHead: candidate,
+    baseHead: base,
+    gate: "reviewed",
+    status: "WORKING",
+    mergeCommit: null,
+    eventSequence: 2,
+    eventCommentId: 7002,
+  });
+  const dispatchInputs = verificationDispatchInputs(result, candidate);
+  if (dispatchInputs.pull_request_number !== "224") {
+    throw new Error("verification dispatch retained a stale pull request.");
+  }
+  const selection = verificationRunSelectionInput(
+    result,
+    contract.mutableStateAuthority.repository,
+    ".github/workflows/ci.yml",
+  );
+  if (selection.pullRequestNumber !== 224) {
+    throw new Error("verification rerun retained a stale pull request.");
+  }
+  const non223Run = verificationRun(9024, 24, 1, base);
+  non223Run.pull_requests[0]!.number = 224;
+  if (
+    selectExactVerificationRun(
+      { workflow_runs: [non223Run] },
+      selection,
+    ).id !== 9024
+  ) {
+    throw new Error("non-223 verification run was not selected exactly.");
+  }
+});
+expectReject("verification dispatch result without pull request", () => {
+  const result = {
+    schemaVersion: 1,
+    recordKind: "veroxa_controller_operation_result",
+    operationId: "a".repeat(64),
+    operation: "append_event",
+    releaseId: contract.releaseId,
+    candidateHead: candidate,
+    baseHead: base,
+    gate: "reviewed",
+    status: "WORKING",
+    mergeCommit: null,
+    eventSequence: 2,
+    eventCommentId: 7002,
+  };
+  return parseTrustedVerificationDispatchResult(result);
+});
+expectReject("verification dispatch result with invalid pull request", () =>
+  parseTrustedVerificationDispatchResult({
+    schemaVersion: 1,
+    recordKind: "veroxa_controller_operation_result",
+    operationId: "a".repeat(64),
+    operation: "append_event",
+    releaseId: contract.releaseId,
+    pullRequestNumber: 0,
+    candidateHead: candidate,
+    baseHead: base,
+    gate: "reviewed",
+    status: "WORKING",
+    mergeCommit: null,
+    eventSequence: 2,
+    eventCommentId: 7002,
+  }),
+);
 
 const blockerBase: ReleaseTransitionEvent = {
   ...reviewed,
