@@ -136,7 +136,40 @@ function parseControllerOperationIntent(value) {
 // scripts/src/locked-ledger-comment.ts
 var failure = (message, cause) => new Error(message, { cause });
 var postLockedLedgerComment = async (operations) => {
-  await operations.unlock();
+  const relockAndAssert = async () => {
+    let relockFailure = null;
+    try {
+      await operations.relock();
+    } catch (error) {
+      relockFailure = error;
+    }
+    try {
+      await operations.assertLocked();
+    } catch (error) {
+      throw failure(
+        "trusted controller could not prove the release ledger was relocked.",
+        error
+      );
+    }
+    if (relockFailure !== null) {
+      console.warn(
+        "trusted controller reconciled an ambiguous ledger relock with locked-state readback."
+      );
+    }
+  };
+  let unlockFailure = null;
+  try {
+    await operations.unlock();
+  } catch (error) {
+    unlockFailure = error;
+  }
+  if (unlockFailure !== null) {
+    await relockAndAssert();
+    throw failure(
+      "trusted controller could not confirm the release ledger unlock; no comment was written.",
+      unlockFailure
+    );
+  }
   let posted;
   let postCompleted = false;
   let postFailure = null;
@@ -146,29 +179,11 @@ var postLockedLedgerComment = async (operations) => {
   } catch (error) {
     postFailure = error;
   }
-  let relockFailure = null;
-  try {
-    await operations.relock();
-  } catch (error) {
-    relockFailure = error;
-  }
-  try {
-    await operations.assertLocked();
-  } catch (error) {
-    throw failure(
-      "trusted controller could not prove the release ledger was relocked.",
-      error
-    );
-  }
+  await relockAndAssert();
   if (postFailure !== null) {
     throw failure(
       "trusted controller ledger comment write did not complete.",
       postFailure
-    );
-  }
-  if (relockFailure !== null) {
-    console.warn(
-      "trusted controller reconciled an ambiguous ledger relock with locked-state readback."
     );
   }
   if (!postCompleted) {

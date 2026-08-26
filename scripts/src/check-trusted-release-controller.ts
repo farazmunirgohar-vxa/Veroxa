@@ -441,27 +441,29 @@ if (failedPostOperations.join(",") !== "unlock,post,relock,assert-locked") {
   throw new Error("failed post did not relock the ledger exactly.");
 }
 
-const failedUnlockOperations: string[] = [];
-await expectAsyncReject("locked-ledger stops when unlock fails", async () => {
+const ambiguousUnlockOperations: string[] = [];
+await expectAsyncReject("locked-ledger recovers an ambiguous unlock", async () => {
   await postLockedLedgerComment({
     unlock: async () => {
-      failedUnlockOperations.push("unlock");
-      throw new Error("simulated unlock failure");
+      ambiguousUnlockOperations.push("unlock");
+      throw new Error("simulated unlock transport failure");
     },
     post: async () => {
-      failedUnlockOperations.push("post");
+      ambiguousUnlockOperations.push("post");
       return "comment";
     },
     relock: async () => {
-      failedUnlockOperations.push("relock");
+      ambiguousUnlockOperations.push("relock");
     },
     assertLocked: async () => {
-      failedUnlockOperations.push("assert-locked");
+      ambiguousUnlockOperations.push("assert-locked");
     },
   });
 });
-if (failedUnlockOperations.join(",") !== "unlock") {
-  throw new Error("failed unlock reached a ledger mutation path.");
+if (
+  ambiguousUnlockOperations.join(",") !== "unlock,relock,assert-locked"
+) {
+  throw new Error("ambiguous unlock did not restore the locked ledger safely.");
 }
 
 await expectAsyncAccept(

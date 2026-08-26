@@ -21,7 +21,48 @@ const failure = (message: string, cause: unknown): Error =>
 export const postLockedLedgerComment = async <T>(
   operations: LockedLedgerCommentOperations<T>,
 ): Promise<T> => {
-  await operations.unlock();
+  const relockAndAssert = async (): Promise<void> => {
+    let relockFailure: unknown = null;
+    try {
+      await operations.relock();
+    } catch (error) {
+      relockFailure = error;
+    }
+
+    try {
+      await operations.assertLocked();
+    } catch (error) {
+      throw failure(
+        "trusted controller could not prove the release ledger was relocked.",
+        error,
+      );
+    }
+
+    // A fresh locked-state readback is authoritative when a relock response is
+    // ambiguous (for example, a transport failure after GitHub applied it).
+    if (relockFailure !== null) {
+      console.warn(
+        "trusted controller reconciled an ambiguous ledger relock with locked-state readback.",
+      );
+    }
+  };
+
+  let unlockFailure: unknown = null;
+  try {
+    await operations.unlock();
+  } catch (error) {
+    unlockFailure = error;
+  }
+  if (unlockFailure !== null) {
+    // DELETE /lock can fail after GitHub has already applied the unlock. Never
+    // trust that ambiguity: re-lock and prove the locked state before stopping,
+    // without attempting a comment write.
+    await relockAndAssert();
+    throw failure(
+      "trusted controller could not confirm the release ledger unlock; no comment was written.",
+      unlockFailure,
+    );
+  }
 
   let posted: T | undefined;
   let postCompleted = false;
@@ -33,34 +74,12 @@ export const postLockedLedgerComment = async <T>(
     postFailure = error;
   }
 
-  let relockFailure: unknown = null;
-  try {
-    await operations.relock();
-  } catch (error) {
-    relockFailure = error;
-  }
-
-  try {
-    await operations.assertLocked();
-  } catch (error) {
-    throw failure(
-      "trusted controller could not prove the release ledger was relocked.",
-      error,
-    );
-  }
+  await relockAndAssert();
 
   if (postFailure !== null) {
     throw failure(
       "trusted controller ledger comment write did not complete.",
       postFailure,
-    );
-  }
-
-  // A fresh locked-state readback is authoritative when a relock response is
-  // ambiguous (for example, a transport failure after GitHub applied it).
-  if (relockFailure !== null) {
-    console.warn(
-      "trusted controller reconciled an ambiguous ledger relock with locked-state readback.",
     );
   }
 
