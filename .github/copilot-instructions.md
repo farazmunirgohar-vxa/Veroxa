@@ -1,9 +1,13 @@
 # Veroxa Copilot Instructions
 
-Read the root `AGENTS.md`, `artifacts/veroxa/docs/CURRENT_MILESTONE.md`,
-`artifacts/veroxa/docs/ACTIVE_DOCS_INDEX.md`, and
-`artifacts/veroxa/docs/VEROXA_LOCKED_OPERATING_MEMORY.md` before reviewing.
-Those sources and exact verified state outrank Copilot Memory.
+Read root `AGENTS.md`,
+`artifacts/veroxa/docs/release/CURRENT_RELEASE.json`, and the linked mutable
+release issue before reviewing. Exact connected state outranks repository
+snapshots and Copilot Memory.
+
+Copilot review quota is currently exhausted. Do not request or perform a
+review until the owner explicitly says it is restored. The independent-agent
+route in `AGENTS.md` governs in the meantime.
 
 ## Work ownership
 
@@ -27,7 +31,7 @@ Those sources and exact verified state outrank Copilot Memory.
   on every draft push.
 - Focus on correctness, regressions, security, tenant/RLS boundaries,
   provenance, idempotency, retries, Worker-runtime compatibility, tests,
-  external-action locks, and the exact release-manifest guard.
+  external-action locks, and the release-controller invariants.
 - Never infer a live deployment, production database state, approval, Ready
   state, restaurant truth, or external authority from source intent.
 - Report only high-confidence actionable findings. Include severity, exact

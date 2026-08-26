@@ -1,0 +1,123 @@
+{
+  "schemaVersion": 1,
+  "recordKind": "veroxa_release_contract",
+  "releaseId": "release-controller-v1-20260826",
+  "createdAt": "2026-08-26T01:58:47Z",
+  "mutableStateAuthority": {
+    "kind": "github_issue",
+    "repository": "farazmunirgohar-vxa/Veroxa",
+    "issueNumber": 222,
+    "url": "https://github.com/farazmunirgohar-vxa/Veroxa/issues/222",
+    "eventMarker": "veroxa-release-transition:v1",
+    "issueBodySha256": "b3ac94a50c8e9d251aad62f05beabf96449e96aab4301a432aaab5dea6281ae5",
+    "genesisCommentId": 5419765883,
+    "genesisEventSha256": "e315a47e06d322663112825898f6579901aa0643c0edf0a3a7257d53fdce736a",
+    "durablePrefixAnchor": {
+      "eventCount": 12,
+      "finalCommentId": 5420576281,
+      "finalEventSha256": "4c4b246b6752bfbfc6a625f83b3b034ec3368e79914f5d6e5f29ef567fc0ad66",
+      "checkpointContinuityStartedAt": "2026-08-26T03:18:14Z"
+    },
+    "durableCheckpointHighWater": {
+      "runId": 32930071911,
+      "runAttempt": 1,
+      "checkRunId": 98060481255,
+      "artifactId": 9592901228,
+      "artifactName": "veroxa-release-checkpoint-v1-release-controller-v1-20260826-8eae551a29df55f1e2caac1cee15c6d04115e8b1-32930071911-1",
+      "artifactDigest": "sha256:d6725ec8e07342df23505bd21e0cb5948ef166ff929a978c4ec07a61fa97705e",
+      "headSha": "8eae551a29df55f1e2caac1cee15c6d04115e8b1",
+      "contractSha256": "b91dd3c29f7d68145cbf1c65ba60b536c59bb5d16cfa39923a199883dec76642",
+      "eventCount": 12,
+      "finalCommentId": 5420576281,
+      "finalEventSha256": "4c4b246b6752bfbfc6a625f83b3b034ec3368e79914f5d6e5f29ef567fc0ad66"
+    }
+  },
+  "outcome": "Make each Veroxa production task advance through one durable, evidence-backed release ledger without refresh-driven reconstruction.",
+  "requiredGates": [
+    "planned",
+    "built",
+    "reviewed",
+    "merged",
+    "database_applied",
+    "site_deployed",
+    "live_verified",
+    "closed"
+  ],
+  "acceptanceCriteria": [
+    "One immutable release contract points to one mutable GitHub issue ledger.",
+    "Gate transitions are ordered, BLOCKED is sticky until typed recovery, and each completed gate has evidence.",
+    "Every successful canonical CI checkpoint extends the pinned durable ledger prefix and is revalidated before replacement.",
+    "A main-sourced owner-triggered serialized controller uploads immutable intent, revalidates exact live identity and attestations, advances main by expected-base ref compare-and-swap, and reconciles partial success idempotently.",
+    "CI, Sites Verify, Supabase Verify, and Veroxa Verify pass on the unchanged candidate head.",
+    "An independent exact-head reviewer reports no remaining critical, high, or actionable issue.",
+    "GitHub main, production Supabase, and the live Sites source are reconciled before closeout.",
+    "Client, Team, and Admin authority remain distinct and tested in their proper layers.",
+    "Momo's verified owner and all owner-confirmed restaurant truth remain intact.",
+    "Connected platforms do not gate media intake or private Veroxa preparation.",
+    "Provider writes, replies, website writes, scheduling, publishing, and other external actions remain locked."
+  ],
+  "connectedSystems": {
+    "github": {
+      "repository": "farazmunirgohar-vxa/Veroxa",
+      "branch": "main",
+      "pullRequestNumber": 223,
+      "sourceBranch": "fix/release-controller-v1-20260826"
+    },
+    "supabase": {
+      "projectId": "mwqkhsvdezeykdpqhqec",
+      "plan": "pro"
+    },
+    "sites": {
+      "projectId": "appgprj_6a53d07c7c28819182801cf35dfd30de",
+      "liveUrl": "https://veroxasystems.com"
+    }
+  },
+  "review": {
+    "required": true,
+    "route": "independent_agent",
+    "copilotQuotaAvailable": false,
+    "exactHeadRequired": true,
+    "materialFixRequiresFreshReview": true
+  },
+  "controllerAuthority": {
+    "workflowPath": ".github/workflows/release-controller.yml",
+    "workflowName": "Release Controller",
+    "dispatcherLogin": "farazmunirgohar-vxa",
+    "dispatcherId": 287048686,
+    "commentAuthorLogin": "github-actions[bot]",
+    "commentAuthorId": 41898282,
+    "commentAuthorType": "Bot",
+    "requestMarker": "veroxa-controller-request:v1",
+    "provenanceEvidenceKind": "controller_operation",
+    "provenanceArtifactPrefix": "veroxa-controller-operation-v1",
+    "bootstrapOwnerEventsAllowedThroughMerge": true,
+    "controllerRequiredAfterMerge": true
+  },
+  "authorityContract": {
+    "momoOwnerAccount": "faraz.munir.gohar@icloud.com",
+    "momoOwnerEvidenceClass": "real_owner",
+    "clientCanConfirmRestaurantTruth": true,
+    "teamCanConfirmRestaurantTruth": false,
+    "adminUiAuthorized": false,
+    "mediaUploadDependsOnConnectedPlatforms": false
+  },
+  "externalActionLocks": {
+    "providerConnections": false,
+    "providerWrites": false,
+    "externalScheduling": false,
+    "posting": false,
+    "publishing": false,
+    "messaging": false,
+    "reviewReplies": false,
+    "websiteWrites": false,
+    "advertising": false
+  },
+  "evidencePolicy": {
+    "connectedReadbackOutranksRepositorySnapshots": true,
+    "sourceIntentIsNotProductionEvidence": true,
+    "failedAttemptsRemainInLedger": true,
+    "unchangedPlatformsRequireReadback": true,
+    "secretsAndPrivatePayloadsForbidden": true,
+    "ledgerTailBoundIntoAttestation": true
+  }
+}

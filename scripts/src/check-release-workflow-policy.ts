@@ -1,565 +1,768 @@
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import {
-  classifyIntegratedReleaseMergeContext,
-  hasExactLocalCheckoutContext,
-  integratedReleaseConnectorProjectionBaseCommit,
-  integratedReleaseConnectorProjectionMergeCommit,
-  integratedReleaseConnectorProjectionReviewHeadCommit,
-  integratedReleaseMomoOwnerReadyV3AllowedPaths,
-  integratedReleaseMomoOwnerReadyV3CanonicalMainCommit,
-  integratedReleaseMomoOwnerReadyV3HeadRef,
-  integratedReleaseMomoOwnerReadyV3LocalBaseCommit,
-  integratedReleaseMomoOwnerReadyV3PathListSha256,
-  integratedReleasePostMergeGuardFixAllowedPaths,
-  integratedReleasePostMergeGuardFixPathListSha256,
-  isIntegratedReleaseSourceOnlyPostMergeRoute,
-  looksLikeIntegratedReleaseLineage,
-  matchesExactChangedPathContract,
-  type IntegratedReleaseCandidateRoute,
-  type IntegratedReleaseGithubContext,
-  type IntegratedReleaseMergeFacts,
-} from "./integrated-release-candidate";
+import { parse } from "yaml";
 
 const root = resolve(import.meta.dirname, "../..");
-const workflows = {
-  CI: ".github/workflows/ci.yml",
-  "Sites Verify": ".github/workflows/sites-verify.yml",
-  "Supabase Verify": ".github/workflows/supabase-verify.yml",
-  "Veroxa Verify": ".github/workflows/veroxa-verify.yml",
-} as const;
+const workflowDirectory = resolve(root, ".github/workflows");
+const workflowPaths = readdirSync(workflowDirectory)
+  .filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"))
+  .sort()
+  .map((name) => `.github/workflows/${name}`);
+const sources = new Map(
+  workflowPaths.map((path) => [
+    path,
+    readFileSync(resolve(root, path), "utf8"),
+  ]),
+);
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const objectAt = (value: unknown): Record<string, unknown> =>
+  isObject(value) ? value : {};
+const arrayAt = (value: unknown): unknown[] =>
+  Array.isArray(value) ? value : [];
+const sortedValue = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(sortedValue);
+  if (!isObject(value)) return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, sortedValue(value[key])]),
+  );
+};
+const same = (left: unknown, right: unknown): boolean =>
+  JSON.stringify(sortedValue(left)) === JSON.stringify(sortedValue(right));
+const exactKeys = (
+  value: Record<string, unknown>,
+  keys: readonly string[],
+): boolean => same(Object.keys(value).sort(), [...keys].sort());
+const parsed = Object.fromEntries(
+  [...sources].map(([path, source]) => [
+    path,
+    objectAt(parse(source) as unknown),
+  ]),
+) as Record<string, Record<string, unknown>>;
 const failures: string[] = [];
-const expectedGuardFixPaths = [
-  "scripts/src/check-chatgpt-sites-migration-source-truth-dispatch.ts",
-  "scripts/src/check-deployment-manifest.ts",
-  "scripts/src/check-release-workflow-policy.ts",
-  "scripts/src/check-rr-release-checkpoint-dispatch.ts",
-  "scripts/src/check-sites-only-deployment-dispatch.ts",
-  "scripts/src/check-supabase-migration-ledger-dispatch.ts",
-  "scripts/src/generate-integrated-release-attestation.ts",
-  "scripts/src/integrated-release-candidate.ts",
-] as const;
-const expectedGuardFixPathListSha256 =
-  "b7e70be9cddef7400e9bdff6ad733525fa0365e65821ed44fff99477e69d13fc";
-const expectedMomoOwnerReadyV3Paths = [
-  ".github/workflows/supabase-verify.yml",
-  "AGENTS.md",
-  "artifacts/veroxa-sites/app/momo-client-data.ts",
-  "artifacts/veroxa-sites/app/momo-client-portal.tsx",
-  "artifacts/veroxa-sites/app/momo-content-ai-contract.ts",
-  "artifacts/veroxa-sites/app/momo-data.ts",
-  "artifacts/veroxa-sites/app/momo-operating-center.tsx",
-  "artifacts/veroxa-sites/app/momo-owner-truth-contract.ts",
-  "artifacts/veroxa-sites/supabase/migrations/20260824120000_momo_owner_truth_and_ready_workflow_v3.sql",
-  "artifacts/veroxa-sites/tests/momo-owner-ready-workflow-v3.test.mjs",
-  "artifacts/veroxa-sites/tests/momo-ready-team-review.test.mjs",
-  "artifacts/veroxa-sites/tests/momo-v2-team-surface.test.mjs",
-  "artifacts/veroxa-sites/tests/rendered-html.test.mjs",
-  "artifacts/veroxa-sites/tests/veroxa-acceptance-actor-rights-binding.test.mjs",
-  "artifacts/veroxa/docs/ACTIVE_DOCS_INDEX.md",
-  "artifacts/veroxa/docs/CURRENT_BUILD_STATUS.md",
-  "artifacts/veroxa/docs/CURRENT_MILESTONE.md",
-  "artifacts/veroxa/docs/CURRENT_STATE.json",
-  "artifacts/veroxa/docs/MOMO_OWNER_READY_WORKFLOW_V3_RELEASE_CANDIDATE_20260824.json",
-  "artifacts/veroxa/docs/VEROXA_CURRENT_MILESTONE.md",
-  "artifacts/veroxa/docs/VEROXA_LOCKED_OPERATING_MEMORY.md",
-  "scripts/src/check-chatgpt-sites-migration-source-truth-dispatch.ts",
-  "scripts/src/check-release-workflow-policy.ts",
-  "scripts/src/check-sites-momo-operating-contract.ts",
-  "scripts/src/check-sites-only-deployment-dispatch.ts",
-  "scripts/src/check-supabase-migration-ledger-dispatch.ts",
-  "scripts/src/generate-integrated-release-attestation.ts",
-  "scripts/src/integrated-release-candidate.ts",
-  "supabase/migrations/20260824120000_momo_owner_truth_and_ready_workflow_v3.sql",
-] as const;
-const expectedMomoOwnerReadyV3PathListSha256 =
-  "8aa961567c60281d8bc9dac3964e93aefadbe12a7c8cf1c5f7956d014373723f";
-
-const localHead = "a".repeat(40);
-const emptyLocalContext: IntegratedReleaseGithubContext = {
-  eventName: "",
-  ref: "",
-  sha: "",
-  baseRef: "",
-  headRef: "",
-};
-if (
-  !hasExactLocalCheckoutContext(emptyLocalContext, localHead) ||
-  !hasExactLocalCheckoutContext(
-    { ...emptyLocalContext, sha: localHead },
-    localHead,
-  ) ||
-  hasExactLocalCheckoutContext(
-    { ...emptyLocalContext, sha: "b".repeat(40) },
-    localHead,
-  ) ||
-  hasExactLocalCheckoutContext(
-    { ...emptyLocalContext, eventName: "push", sha: localHead },
-    localHead,
-  )
-) {
-  failures.push(
-    "Local release classification must accept only an absent or exact checkout SHA without hosted-event metadata.",
-  );
-}
-
-for (const [expectedName, path] of Object.entries(workflows)) {
-  const source = readFileSync(resolve(root, path), "utf8");
-  if (!source.includes(`name: ${expectedName}`)) {
-    failures.push(`${path} must retain required check name ${expectedName}.`);
-  }
-  if (!/^\s*pull_request:\s*$/m.test(source)) {
-    failures.push(`${path} must run for pull requests.`);
-  }
-  if (!/^\s*workflow_dispatch:\s*$/m.test(source)) {
-    failures.push(`${path} must remain manually verifiable.`);
-  }
-  const pullRequestBlock =
-    source.match(
-      /^\s*pull_request:\s*$([\s\S]*?)(?=^\S|^\s{0,2}push:|^\s{0,2}permissions:)/m,
-    )?.[1] ?? "";
-  if (!/branches:\s*(?:\[\s*main\s*\]|\n\s*-\s*main)/m.test(pullRequestBlock)) {
-    failures.push(`${path} must target pull requests into main.`);
-  }
-  if (/\n\s+paths(?:-ignore)?:/m.test(pullRequestBlock)) {
-    failures.push(
-      `${path} must not skip the required check through a pull-request path filter.`,
-    );
-  }
-  const pushBlock =
-    source.match(/^\s*push:\s*$([\s\S]*?)(?=^\S|^\s{0,2}permissions:)/m)?.[1] ??
-    "";
-  if (!/branches:\s*(?:\[\s*main\s*\]|\n\s*-\s*main)/m.test(pushBlock)) {
-    failures.push(`${path} must run after pushes to main.`);
-  }
-  if (/\n\s+paths(?:-ignore)?:/m.test(pushBlock)) {
-    failures.push(
-      `${path} must not skip the required check through a push path filter.`,
-    );
-  }
-  if (!/permissions:\s*\n\s+contents:\s*read/m.test(source)) {
-    failures.push(`${path} must use read-only repository permissions.`);
-  }
-  if (/VEROXA_AI_AUDIT_ENABLED:\s*["']?true/i.test(source)) {
-    failures.push(`${path} must not activate paid AI from CI.`);
-  }
-  if (
-    /sites_(?:save|deploy)|deploy_site|vercel\s+(?:deploy|--prod)/i.test(source)
-  ) {
-    failures.push(`${path} must not bypass the temporary deployment freeze.`);
-  }
-}
-
-const expectRoute = (
-  label: string,
-  facts: IntegratedReleaseMergeFacts,
-  context: IntegratedReleaseGithubContext,
-  expected: IntegratedReleaseCandidateRoute | null,
-): void => {
-  const actual = classifyIntegratedReleaseMergeContext(facts, context);
-  if (actual !== expected) {
-    failures.push(
-      `${label}: expected integrated release route ${String(expected)}, received ${String(actual)}.`,
-    );
-  }
+const must = (condition: boolean, message: string): void => {
+  if (!condition) failures.push(message);
 };
 
-const originalPullRequestContext: IntegratedReleaseGithubContext = {
-  eventName: "pull_request",
-  ref: "refs/pull/210/merge",
-  sha: "a".repeat(40),
-  baseRef: "main",
-  headRef: "release/integrated-candidate-20260823",
-};
-const originalMainContext: IntegratedReleaseGithubContext = {
-  eventName: "push",
-  ref: "refs/heads/main",
-  sha: integratedReleaseConnectorProjectionMergeCommit,
-  baseRef: "",
-  headRef: "",
-};
-const originalMergeFacts: IntegratedReleaseMergeFacts = {
-  head: integratedReleaseConnectorProjectionMergeCommit,
-  parentCommits: [
-    integratedReleaseConnectorProjectionBaseCommit,
-    integratedReleaseConnectorProjectionReviewHeadCommit,
-  ],
-  reviewHeadParentCommits: [integratedReleaseConnectorProjectionBaseCommit],
-  headTree: "b".repeat(40),
-  reviewHeadTree: "b".repeat(40),
-};
-expectRoute(
-  "original hosted pull request",
-  { ...originalMergeFacts, head: originalPullRequestContext.sha },
-  originalPullRequestContext,
-  "github_pull_request_synthetic_merge",
+const checkoutPin = "actions/checkout@11d5960a326750d5838078e36cf38b85af677262";
+const nodePin = "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020";
+const uploadPin =
+  "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02";
+const pristineCheckoutCommand =
+  'test "$(git rev-parse HEAD)" = "$GITHUB_SHA" && test -z "$(git status --porcelain --untracked-files=all)"';
+const hostedAttestationGeneratorSource = readFileSync(
+  resolve(root, "scripts/trusted/generate-hosted-check-attestation.mjs"),
+  "utf8",
 );
-expectRoute(
-  "original reviewed main push",
-  originalMergeFacts,
-  originalMainContext,
-  "github_main_exact_reviewed_merge",
-);
-expectRoute(
-  "original reviewed main manual verification",
-  originalMergeFacts,
-  { ...originalMainContext, eventName: "workflow_dispatch" },
-  "github_main_exact_reviewed_merge",
-);
-for (const [label, context] of [
-  ["wrong main event", { ...originalMainContext, eventName: "schedule" }],
-  ["wrong main ref", { ...originalMainContext, ref: "refs/heads/other" }],
-  ["wrong main SHA", { ...originalMainContext, sha: "c".repeat(40) }],
-] as const) {
-  expectRoute(label, originalMergeFacts, context, null);
-}
-for (const [label, context] of [
-  [
-    "wrong original pull-request SHA",
-    { ...originalPullRequestContext, sha: "c".repeat(40) },
-  ],
-  [
-    "wrong original pull-request base",
-    { ...originalPullRequestContext, baseRef: "other" },
-  ],
-  [
-    "wrong original pull-request head",
-    { ...originalPullRequestContext, headRef: "other" },
-  ],
-] as const) {
-  expectRoute(
-    label,
-    { ...originalMergeFacts, head: originalPullRequestContext.sha },
-    context,
-    null,
-  );
-}
-expectRoute(
-  "wrong original review ancestry",
-  { ...originalMergeFacts, reviewHeadParentCommits: ["d".repeat(40)] },
-  originalMainContext,
-  null,
-);
-expectRoute(
-  "divergent original review tree",
-  { ...originalMergeFacts, reviewHeadTree: "d".repeat(40) },
-  originalMainContext,
-  null,
-);
-
-const guardReviewHead = "e".repeat(40);
-const guardMergeHead = "f".repeat(40);
-const guardMergeFacts: IntegratedReleaseMergeFacts = {
-  head: guardMergeHead,
-  parentCommits: [
-    integratedReleaseConnectorProjectionMergeCommit,
-    guardReviewHead,
-  ],
-  reviewHeadParentCommits: [integratedReleaseConnectorProjectionMergeCommit],
-  headTree: "1".repeat(40),
-  reviewHeadTree: "1".repeat(40),
-};
-const guardPullRequestContext: IntegratedReleaseGithubContext = {
-  eventName: "pull_request",
-  ref: "refs/pull/211/merge",
-  sha: guardMergeHead,
-  baseRef: "main",
-  headRef: "fix/main-push-release-guard-20260823",
-};
-const guardMainContext: IntegratedReleaseGithubContext = {
-  eventName: "push",
-  ref: "refs/heads/main",
-  sha: guardMergeHead,
-  baseRef: "",
-  headRef: "",
-};
-expectRoute(
-  "guard-fix hosted pull request",
-  guardMergeFacts,
-  guardPullRequestContext,
-  "post_merge_guard_fix_pull_request_merge",
-);
-expectRoute(
-  "guard-fix reviewed main push",
-  guardMergeFacts,
-  guardMainContext,
-  "post_merge_guard_fix_main_merge",
-);
-expectRoute(
-  "guard-fix reviewed main manual verification",
-  guardMergeFacts,
-  { ...guardMainContext, eventName: "workflow_dispatch" },
-  "post_merge_guard_fix_main_merge",
-);
-for (const [label, context] of [
-  [
-    "wrong guard-fix main event",
-    { ...guardMainContext, eventName: "schedule" },
-  ],
-  [
-    "wrong guard-fix main ref",
-    { ...guardMainContext, ref: "refs/heads/other" },
-  ],
-  ["wrong guard-fix main SHA", { ...guardMainContext, sha: "2".repeat(40) }],
-] as const) {
-  expectRoute(label, guardMergeFacts, context, null);
-}
-for (const [label, context] of [
-  [
-    "wrong guard-fix pull-request SHA",
-    { ...guardPullRequestContext, sha: "2".repeat(40) },
-  ],
-  [
-    "wrong guard-fix pull-request base",
-    { ...guardPullRequestContext, baseRef: "other" },
-  ],
-  [
-    "wrong guard-fix pull-request head",
-    { ...guardPullRequestContext, headRef: "other" },
-  ],
-] as const) {
-  expectRoute(label, guardMergeFacts, context, null);
-}
-expectRoute(
-  "guard-fix one-parent main push",
-  {
-    ...guardMergeFacts,
-    parentCommits: [integratedReleaseConnectorProjectionMergeCommit],
+const dispatchInputs = {
+  pull_request_number: {
+    description: "Contracted pull request number",
+    required: true,
+    type: "string",
   },
-  guardMainContext,
-  null,
-);
-if (
-  !looksLikeIntegratedReleaseLineage(guardMergeHead, [
-    integratedReleaseConnectorProjectionMergeCommit,
-  ])
-) {
-  failures.push(
-    "Malformed guard-fix lineage could fall through to a legacy dispatcher.",
-  );
-}
-if (
-  !isIntegratedReleaseSourceOnlyPostMergeRoute(
-    "github_main_exact_reviewed_merge",
-  ) ||
-  !isIntegratedReleaseSourceOnlyPostMergeRoute(
-    "post_merge_guard_fix_main_merge",
-  ) ||
-  isIntegratedReleaseSourceOnlyPostMergeRoute(
-    "github_pull_request_synthetic_merge",
-  )
-) {
-  failures.push(
-    "Post-merge routes do not share source-only attestation semantics.",
-  );
-}
-expectRoute(
-  "wrong guard-fix review ancestry",
-  { ...guardMergeFacts, reviewHeadParentCommits: ["2".repeat(40)] },
-  guardMainContext,
-  null,
-);
-expectRoute(
-  "divergent guard-fix review tree",
-  { ...guardMergeFacts, reviewHeadTree: "2".repeat(40) },
-  guardMainContext,
-  null,
-);
-
-const momoReviewHead = "3".repeat(40);
-const momoMergeHead = "4".repeat(40);
-const momoMergeFacts: IntegratedReleaseMergeFacts = {
-  head: momoMergeHead,
-  parentCommits: [
-    integratedReleaseMomoOwnerReadyV3CanonicalMainCommit,
-    momoReviewHead,
-  ],
-  reviewHeadParentCommits: [integratedReleaseMomoOwnerReadyV3LocalBaseCommit],
-  headTree: "5".repeat(40),
-  reviewHeadTree: "5".repeat(40),
+  expected_head: {
+    description: "Exact live main head SHA",
+    required: true,
+    type: "string",
+  },
 };
-const momoPullRequestContext: IntegratedReleaseGithubContext = {
-  eventName: "pull_request",
-  ref: "refs/pull/212/merge",
-  sha: momoMergeHead,
-  baseRef: "main",
-  headRef: integratedReleaseMomoOwnerReadyV3HeadRef,
-};
-const momoMainContext: IntegratedReleaseGithubContext = {
-  eventName: "push",
-  ref: "refs/heads/main",
-  sha: momoMergeHead,
-  baseRef: "",
-  headRef: "",
-};
-expectRoute(
-  "Momo owner/Ready v3 hosted pull request",
-  momoMergeFacts,
-  momoPullRequestContext,
-  "momo_owner_ready_v3_pull_request_merge",
-);
-expectRoute(
-  "Momo owner/Ready v3 reviewed main push",
-  momoMergeFacts,
-  momoMainContext,
-  "momo_owner_ready_v3_main_merge",
-);
-expectRoute(
-  "Momo owner/Ready v3 reviewed main manual verification",
-  momoMergeFacts,
-  { ...momoMainContext, eventName: "workflow_dispatch" },
-  "momo_owner_ready_v3_main_merge",
-);
-for (const [label, context] of [
-  ["wrong Momo v3 PR SHA", { ...momoPullRequestContext, sha: "6".repeat(40) }],
-  ["wrong Momo v3 PR base", { ...momoPullRequestContext, baseRef: "other" }],
-  ["wrong Momo v3 PR head", { ...momoPullRequestContext, headRef: "other" }],
-] as const) {
-  expectRoute(label, momoMergeFacts, context, null);
-}
-expectRoute(
-  "wrong Momo v3 review ancestry",
-  { ...momoMergeFacts, reviewHeadParentCommits: ["6".repeat(40)] },
-  momoMainContext,
-  null,
-);
-expectRoute(
-  "divergent Momo v3 review tree",
-  { ...momoMergeFacts, reviewHeadTree: "6".repeat(40) },
-  momoMainContext,
-  null,
-);
-if (
-  !looksLikeIntegratedReleaseLineage(momoReviewHead, [
-    integratedReleaseMomoOwnerReadyV3LocalBaseCommit,
-  ]) ||
-  !isIntegratedReleaseSourceOnlyPostMergeRoute(
-    "momo_owner_ready_v3_projection",
-  ) ||
-  !isIntegratedReleaseSourceOnlyPostMergeRoute(
-    "momo_owner_ready_v3_pull_request_merge",
-  ) ||
-  !isIntegratedReleaseSourceOnlyPostMergeRoute(
-    "momo_owner_ready_v3_main_merge",
-  )
-) {
-  failures.push("Momo owner/Ready v3 lineage or source-only routing drifted.");
-}
+const checkoutRef =
+  "${{ github.event_name == 'workflow_dispatch' && inputs.expected_head || '' }}";
+const requiredWorkflows = {
+  ".github/workflows/ci.yml": {
+    workflowName: "CI",
+    jobKey: "checks",
+    jobName: "CI Checks",
+    permissions: {
+      actions: "read",
+      checks: "read",
+      contents: "read",
+      issues: "read",
+    },
+    topLevelKeys: ["name", "on", "permissions", "concurrency", "jobs"],
+    triggerKeys: [
+      "workflow_dispatch",
+      "pull_request",
+      "push",
+      "issue_comment",
+      "issues",
+    ],
+    jobKeys: ["if", "name", "runs-on", "timeout-minutes", "steps"],
+    stepNames: [
+      "Checkout",
+      "Verify pristine exact checkout",
+      "Setup Node.js",
+      "Enable pnpm with Corepack",
+      "Install dependencies",
+      "Verify repository boundary and release policy",
+      "Typecheck",
+      "Build",
+      "Current Veroxa guardrails",
+      "Resolve prior durable release checkpoint",
+      "Validate final live structured release ledger",
+      "Generate gate-bound release checkpoint",
+      "Upload durable release checkpoint",
+    ],
+  },
+  ".github/workflows/sites-verify.yml": {
+    workflowName: "Sites Verify",
+    jobKey: "verify",
+    jobName: "Sites Verify",
+    permissions: { contents: "read" },
+    topLevelKeys: ["name", "on", "permissions", "concurrency", "jobs"],
+    triggerKeys: ["workflow_dispatch", "pull_request", "push"],
+    jobKeys: ["name", "runs-on", "timeout-minutes", "defaults", "steps"],
+    stepNames: [
+      "Checkout",
+      "Verify pristine exact checkout",
+      "Setup Node.js",
+      "Install Sites dependencies",
+      "Build, validate artifact, and test rendered routes",
+      "Lint Sites delivery layer",
+      "Generate exact hosted-check attestation",
+      "Upload exact hosted-check attestation",
+    ],
+  },
+  ".github/workflows/supabase-verify.yml": {
+    workflowName: "Supabase Verify",
+    jobKey: "database",
+    jobName: "Supabase Verify",
+    permissions: { contents: "read" },
+    topLevelKeys: ["name", "on", "permissions", "jobs"],
+    triggerKeys: ["workflow_dispatch", "pull_request", "push"],
+    jobKeys: ["name", "runs-on", "timeout-minutes", "steps"],
+    stepNames: [
+      checkoutPin,
+      "Verify pristine exact checkout",
+      "supabase/setup-cli@ab058987d8d6c725971f6cf9d0b5c98467e30bd1",
+      "denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed",
+      "Verify pinned CLI and reviewed config",
+      "Verify Edge functions",
+      "Apply the frozen v4 chain and four reviewed follow-ups",
+      "Run database tests",
+      "Verify tests queued no outbound database request",
+      "Lint database functions",
+      "Generate exact hosted-check attestation",
+      "Upload exact hosted-check attestation",
+    ],
+  },
+  ".github/workflows/veroxa-verify.yml": {
+    workflowName: "Veroxa Verify",
+    jobKey: "verify",
+    jobName: "Veroxa Verify",
+    permissions: { contents: "read", issues: "read" },
+    topLevelKeys: ["name", "on", "permissions", "concurrency", "jobs"],
+    triggerKeys: ["workflow_dispatch", "pull_request", "push"],
+    jobKeys: ["name", "runs-on", "timeout-minutes", "steps"],
+    stepNames: [
+      "Checkout",
+      "Verify pristine exact checkout",
+      "Setup Node.js",
+      "Enable pnpm with Corepack",
+      "Install dependencies",
+      "Typecheck",
+      "Veroxa verify",
+      "Generate exact hosted-check attestation",
+      "Upload exact hosted-check attestation",
+    ],
+  },
+} as const;
+const controllerPath = ".github/workflows/release-controller.yml";
 
-if (
-  JSON.stringify(integratedReleasePostMergeGuardFixAllowedPaths) !==
-    JSON.stringify(expectedGuardFixPaths) ||
-  integratedReleasePostMergeGuardFixPathListSha256 !==
-    expectedGuardFixPathListSha256
-) {
-  failures.push(
-    "Post-merge guard repair allowlist or anchored path hash drifted.",
-  );
-}
-if (
-  expectedGuardFixPaths.some(
-    (path) =>
-      path.startsWith("artifacts/veroxa-sites/") ||
-      path.startsWith("supabase/"),
-  )
-) {
-  failures.push("Post-merge guard repair allowlist includes runtime source.");
-}
-if (
-  !matchesExactChangedPathContract(
-    expectedGuardFixPaths,
-    [],
-    expectedGuardFixPaths,
-    expectedGuardFixPathListSha256,
-  ) ||
-  matchesExactChangedPathContract(
-    [...expectedGuardFixPaths, "unexpected-path"],
-    [],
-    expectedGuardFixPaths,
-    expectedGuardFixPathListSha256,
-  ) ||
-  matchesExactChangedPathContract(
-    expectedGuardFixPaths.slice(1),
-    [],
-    expectedGuardFixPaths,
-    expectedGuardFixPathListSha256,
-  ) ||
-  matchesExactChangedPathContract(
-    expectedGuardFixPaths,
-    [expectedGuardFixPaths[0]],
-    expectedGuardFixPaths,
-    expectedGuardFixPathListSha256,
-  )
-) {
-  failures.push(
-    "Post-merge guard repair changed-path contract is not fail-closed.",
-  );
-}
-if (
-  JSON.stringify(integratedReleaseMomoOwnerReadyV3AllowedPaths) !==
-    JSON.stringify(expectedMomoOwnerReadyV3Paths) ||
-  integratedReleaseMomoOwnerReadyV3PathListSha256 !==
-    expectedMomoOwnerReadyV3PathListSha256 ||
-  !matchesExactChangedPathContract(
-    expectedMomoOwnerReadyV3Paths,
-    [],
-    expectedMomoOwnerReadyV3Paths,
-    expectedMomoOwnerReadyV3PathListSha256,
-  ) ||
-  matchesExactChangedPathContract(
-    [...expectedMomoOwnerReadyV3Paths, "unexpected-path"],
-    [],
-    expectedMomoOwnerReadyV3Paths,
-    expectedMomoOwnerReadyV3PathListSha256,
-  ) ||
-  matchesExactChangedPathContract(
-    expectedMomoOwnerReadyV3Paths.slice(1),
-    [],
-    expectedMomoOwnerReadyV3Paths,
-    expectedMomoOwnerReadyV3PathListSha256,
-  )
-) {
-  failures.push(
-    "Momo owner/Ready v3 exact changed-path contract is not fail-closed.",
-  );
-}
+const stepsFor = (
+  workflow: Record<string, unknown>,
+  jobKey: string,
+): Record<string, unknown>[] =>
+  arrayAt(objectAt(objectAt(workflow.jobs)[jobKey]).steps).map(objectAt);
+const usesArePinned = (steps: readonly Record<string, unknown>[]): boolean =>
+  steps.every((step) => {
+    if (!("uses" in step)) return true;
+    return (
+      typeof step.uses === "string" &&
+      (step.uses.startsWith("./") || /@[a-f0-9]{40}$/u.test(step.uses))
+    );
+  });
 
-const ci = readFileSync(resolve(root, workflows.CI), "utf8");
-for (const marker of [
-  "check-deployment-manifest",
-  "check-release-workflow-policy",
-  "generate-deployment-attestation",
-  "actions/upload-artifact@v4",
-]) {
-  if (!ci.includes(marker))
-    failures.push(`CI must enforce release marker: ${marker}`);
-}
-
-// These two workflows execute the exact-candidate release-manifest guard.
-// It compares the checked-out PR merge commit with the recorded main baseline,
-// so their checkout must include that ancestor rather than a depth-1 clone.
-for (const [name, path] of [
-  ["CI", workflows.CI],
-  ["Veroxa Verify", workflows["Veroxa Verify"]],
-] as const) {
-  const source = readFileSync(resolve(root, path), "utf8");
-  if (
-    !/uses:\s*actions\/checkout@v4\s*\n\s*with:\s*\n\s*(?:#[^\n]*\n\s*)*fetch-depth:\s*0\b/m.test(
-      source,
-    )
-  ) {
-    failures.push(
-      `${path} must use fetch-depth: 0 because ${name} runs the exact-candidate release-manifest guard.`,
+const requiredWorkflowFailures = (
+  path: keyof typeof requiredWorkflows,
+  workflow: Record<string, unknown>,
+  source: string,
+): string[] => {
+  const problems: string[] = [];
+  const requireValue = (condition: boolean, message: string): void => {
+    if (!condition) problems.push(message);
+  };
+  const policy = requiredWorkflows[path];
+  requireValue(
+    exactKeys(workflow, policy.topLevelKeys),
+    "top-level workflow controls drifted",
+  );
+  requireValue(workflow.name === policy.workflowName, "workflow name drifted");
+  requireValue(
+    same(objectAt(workflow.permissions), policy.permissions),
+    "permissions are not the exact read-only allowlist",
+  );
+  const expectedConcurrency =
+    path === ".github/workflows/ci.yml"
+      ? {
+          group: "veroxa-release-controller-${{ github.repository }}",
+          "cancel-in-progress": false,
+        }
+      : path === ".github/workflows/sites-verify.yml"
+        ? {
+            group: "sites-verify-${{ github.workflow }}-${{ github.ref }}",
+            "cancel-in-progress": true,
+          }
+        : path === ".github/workflows/veroxa-verify.yml"
+          ? {
+              group: "veroxa-verify-${{ github.workflow }}-${{ github.ref }}",
+              "cancel-in-progress": true,
+            }
+          : undefined;
+  requireValue(
+    expectedConcurrency === undefined
+      ? !("concurrency" in workflow)
+      : same(objectAt(workflow.concurrency), expectedConcurrency),
+    "workflow concurrency controls drifted",
+  );
+  const triggers = objectAt(workflow.on);
+  requireValue(
+    exactKeys(triggers, policy.triggerKeys),
+    "trigger allowlist drifted",
+  );
+  const pullRequest = objectAt(triggers.pull_request);
+  const expectedPullRequest =
+    path === ".github/workflows/ci.yml"
+      ? {
+          types: [
+            "opened",
+            "synchronize",
+            "reopened",
+            "converted_to_draft",
+            "ready_for_review",
+          ],
+          branches: ["main"],
+        }
+      : { branches: ["main"] };
+  requireValue(
+    same(pullRequest, expectedPullRequest),
+    "pull-request trigger does not cover every change into main",
+  );
+  requireValue(
+    same(objectAt(triggers.push), { branches: ["main"] }),
+    "main push trigger drifted",
+  );
+  const workflowDispatch = objectAt(triggers.workflow_dispatch);
+  const expectedDispatchInputs =
+    path === ".github/workflows/ci.yml"
+      ? {
+          ...dispatchInputs,
+          expected_head: {
+            ...dispatchInputs.expected_head,
+            description: "Exact live pull-request or main head SHA",
+          },
+        }
+      : dispatchInputs;
+  requireValue(
+    same(workflowDispatch, { inputs: expectedDispatchInputs }),
+    "manual exact-head inputs drifted",
+  );
+  if (path === ".github/workflows/ci.yml") {
+    requireValue(
+      same(objectAt(triggers.issue_comment), {
+        types: ["created", "edited", "deleted"],
+      }) &&
+        same(objectAt(triggers.issues), {
+          types: ["edited", "closed", "reopened", "locked", "unlocked"],
+        }),
+      "release-ledger readback triggers drifted",
     );
   }
-}
+  const jobs = objectAt(workflow.jobs);
+  requireValue(
+    exactKeys(jobs, [policy.jobKey]),
+    `canonical ${policy.jobKey} job allowlist drifted`,
+  );
+  const job = objectAt(jobs[policy.jobKey]);
+  requireValue(exactKeys(job, policy.jobKeys), "job controls drifted");
+  requireValue(job.name === policy.jobName, "hosted check job name drifted");
+  requireValue(
+    job["runs-on"] === "ubuntu-latest" && job["timeout-minutes"] === 20,
+    "job runtime or timeout drifted",
+  );
+  if (path === ".github/workflows/ci.yml") {
+    requireValue(
+      job.if ===
+        "github.event_name != 'issue_comment' && github.event_name != 'issues' || github.event.issue.user.login == github.repository_owner && github.event.issue.number == 222",
+      "CI ledger-event job guard drifted",
+    );
+  }
+  if (path === ".github/workflows/sites-verify.yml") {
+    requireValue(
+      same(objectAt(job.defaults), {
+        run: { "working-directory": "artifacts/veroxa-sites" },
+      }),
+      "Sites working-directory boundary drifted",
+    );
+  }
+  const steps = stepsFor(workflow, policy.jobKey);
+  requireValue(steps.length > 0, "workflow has no steps");
+  requireValue(
+    same(
+      steps.map((step) => step.name ?? step.uses),
+      policy.stepNames,
+    ),
+    "critical step allowlist or order drifted",
+  );
+  requireValue(usesArePinned(steps), "remote action is not pinned by commit");
+  const checkout = steps.find((step) =>
+    String(step.uses ?? "").startsWith("actions/checkout@"),
+  );
+  requireValue(checkout?.uses === checkoutPin, "checkout action pin drifted");
+  requireValue(
+    objectAt(checkout?.with)["fetch-depth"] === 0 &&
+      objectAt(checkout?.with).ref === checkoutRef,
+    "checkout does not bind full history and manual exact head",
+  );
+  const checkoutIndex = checkout ? steps.indexOf(checkout) : -1;
+  const pristineCheckout = steps[checkoutIndex + 1];
+  requireValue(
+    checkoutIndex >= 0 &&
+      pristineCheckout?.name === "Verify pristine exact checkout" &&
+      pristineCheckout.run === pristineCheckoutCommand,
+    "pristine checkout is not proven immediately after checkout",
+  );
+  requireValue(
+    !/(?:wrangler|vercel)\s+deploy|supabase\s+functions\s+deploy|sites_(?:save|deploy)|deploy_site_version/iu.test(
+      source,
+    ),
+    "verification workflow contains a production deployment command",
+  );
+  requireValue(
+    !/VEROXA_AI_AUDIT_ENABLED:\s*["']?true/iu.test(source),
+    "verification workflow enables paid AI calls",
+  );
+  if (path === ".github/workflows/ci.yml") {
+    const finalSteps = steps.slice(-3);
+    requireValue(
+      same(
+        finalSteps.map((step) => step.name),
+        [
+          "Validate final live structured release ledger",
+          "Generate gate-bound release checkpoint",
+          "Upload durable release checkpoint",
+        ],
+      ) && finalSteps[2]?.uses === uploadPin,
+      "final live read, checkpoint generation, and pinned upload are not adjacent and terminal",
+    );
+    const policyStep = steps.find(
+      (step) => step.name === "Verify repository boundary and release policy",
+    );
+    const policyRun = String(policyStep?.run ?? "");
+    for (const command of [
+      "check-retired-source-removed",
+      "check-web-target-lock",
+      "check-current-release",
+      "check-release-checkpoint-continuity",
+      "check-trusted-controller-bundles",
+      "check-release-workflow-policy",
+      "check-trusted-release-controller",
+    ]) {
+      requireValue(policyRun.includes(command), `CI omits ${command}`);
+    }
+    for (const step of steps) {
+      requireValue(!("if" in step), "CI critical step is skippable");
+      requireValue(
+        !("continue-on-error" in step),
+        "CI critical step suppresses failure",
+      );
+    }
+  } else {
+    const finalSteps = steps.slice(-2);
+    requireValue(
+      finalSteps[0]?.name === "Generate exact hosted-check attestation" &&
+        finalSteps[1]?.name === "Upload exact hosted-check attestation" &&
+        finalSteps[1]?.uses === uploadPin,
+      "hosted attestation is not the final pinned generate/upload pair",
+    );
+    requireValue(
+      finalSteps.every(
+        (step) => step.if === "github.event_name == 'pull_request'",
+      ),
+      "hosted attestation is not restricted to immutable PR integration",
+    );
+    requireValue(
+      String(finalSteps[0]?.run ?? "").includes(
+        "scripts/trusted/generate-hosted-check-attestation.mjs",
+      ),
+      "hosted attestation generator drifted",
+    );
+    for (const step of steps.slice(0, -2)) {
+      requireValue(!("if" in step), "hosted verification step is skippable");
+      requireValue(
+        !("continue-on-error" in step),
+        "hosted verification step suppresses failure",
+      );
+    }
+    for (const step of finalSteps) {
+      requireValue(
+        !("continue-on-error" in step),
+        "hosted attestation step suppresses failure",
+      );
+    }
+  }
+  return problems;
+};
 
-if (failures.length) {
-  console.error("Four-workflow release policy guardrail failed:");
+const controllerFailures = (
+  workflow: Record<string, unknown>,
+  source: string,
+): string[] => {
+  const problems: string[] = [];
+  const requireValue = (condition: boolean, message: string): void => {
+    if (!condition) problems.push(message);
+  };
+  requireValue(
+    exactKeys(workflow, ["name", "on", "permissions", "concurrency", "jobs"]),
+    "top-level controller controls drifted",
+  );
+  requireValue(workflow.name === "Release Controller", "name drifted");
+  const triggers = objectAt(workflow.on);
+  requireValue(
+    exactKeys(triggers, ["workflow_dispatch", "issue_comment"]),
+    "controller trigger allowlist drifted",
+  );
+  requireValue(
+    same(objectAt(triggers.workflow_dispatch), {
+      inputs: {
+        request_base64: {
+          description: "Canonical base64-encoded trusted release request",
+          required: true,
+          type: "string",
+        },
+      },
+    }) && same(objectAt(triggers.issue_comment), { types: ["created"] }),
+    "controller request triggers drifted",
+  );
+  requireValue(
+    same(objectAt(workflow.permissions), {
+      actions: "write",
+      checks: "read",
+      contents: "write",
+      issues: "write",
+      "pull-requests": "read",
+    }),
+    "controller permissions drifted",
+  );
+  requireValue(
+    same(objectAt(workflow.concurrency), {
+      group: "veroxa-release-controller-${{ github.repository }}",
+      "cancel-in-progress": false,
+    }),
+    "controller is not globally serialized",
+  );
+  const jobs = objectAt(workflow.jobs);
+  requireValue(exactKeys(jobs, ["control"]), "controller contains extra jobs");
+  const job = objectAt(jobs.control);
+  requireValue(
+    typeof job.if === "string" &&
+      job.if.includes("github.actor == github.repository_owner") &&
+      job.if.includes("github.triggering_actor == github.repository_owner") &&
+      job.if.includes("github.event.issue.number == 222") &&
+      job.if.includes("github.event.sender.id == 287048686") &&
+      job.if.includes("veroxa-controller-request:v1"),
+    "owner, ledger, or canonical request guard drifted",
+  );
+  const steps = stepsFor(workflow, "control");
+  const expectedNames = [
+    "Checkout trusted workflow commit",
+    "Setup pinned Node.js",
+    "Prepare immutable operation intent",
+    "Upload immutable operation intent",
+    "Execute serialized operation",
+    "Dispatch exact verification",
+  ];
+  requireValue(
+    same(
+      steps.map((step) => step.name),
+      expectedNames,
+    ),
+    "controller step order drifted",
+  );
+  requireValue(usesArePinned(steps), "controller action is not commit-pinned");
+  requireValue(
+    steps[0]?.uses === checkoutPin &&
+      same(objectAt(steps[0]?.with), {
+        "fetch-depth": 0,
+        ref: "${{ github.workflow_sha }}",
+      }),
+    "controller does not checkout its exact trusted workflow commit",
+  );
+  requireValue(
+    steps[1]?.uses === nodePin &&
+      same(objectAt(steps[1]?.with), { "node-version": "22.19.0" }),
+    "controller Node runtime or action pin drifted",
+  );
+  requireValue(
+    steps[2]?.id === "prepare" &&
+      steps[2]?.run ===
+        "node scripts/dist/run-trusted-release-controller.mjs" &&
+      objectAt(steps[2]?.env).VEROXA_CONTROLLER_MODE === "prepare",
+    "controller immutable intent preparation drifted",
+  );
+  requireValue(
+    steps[3]?.uses === uploadPin &&
+      String(objectAt(steps[3]?.with).name).startsWith(
+        "veroxa-controller-operation-v1-${{ steps.prepare.outputs.operation-id }}-",
+      ) &&
+      objectAt(steps[3]?.with)["if-no-files-found"] === "error",
+    "controller intent is not durably uploaded before mutation",
+  );
+  requireValue(
+    steps[4]?.run === "node scripts/dist/run-trusted-release-controller.mjs" &&
+      objectAt(steps[4]?.env).VEROXA_CONTROLLER_MODE === "execute",
+    "controller execution bundle drifted",
+  );
+  requireValue(
+    steps[5]?.run ===
+      "node scripts/dist/dispatch-trusted-release-verification.mjs",
+    "controller explicit verification dispatch drifted",
+  );
+  for (const step of steps) {
+    requireValue(!("if" in step), "controller step is skippable");
+    requireValue(
+      !("continue-on-error" in step),
+      "controller step suppresses failure",
+    );
+  }
+  requireValue(
+    !/(?:pnpm|npm|yarn|corepack)\s+(?:install|ci|prepare)|tsx|ts-node/iu.test(
+      source,
+    ),
+    "controller executes mutable runtime dependencies",
+  );
+  return problems;
+};
+
+const repositoryAuthorityFailures = (
+  workflows: Record<string, Record<string, unknown>>,
+): string[] => {
+  const problems: string[] = [];
+  for (const [path, workflow] of Object.entries(workflows)) {
+    const permissions = objectAt(workflow.permissions);
+    if (Object.keys(permissions).length === 0) {
+      problems.push(`${path} lacks explicit top-level permissions`);
+    }
+    for (const [scope, level] of Object.entries(permissions)) {
+      if (level === "write" && path !== controllerPath) {
+        problems.push(`${path} unexpectedly grants ${scope}:write`);
+      }
+    }
+    const jobs = objectAt(workflow.jobs);
+    for (const [jobName, jobValue] of Object.entries(jobs)) {
+      if ("permissions" in objectAt(jobValue)) {
+        problems.push(`${path} job ${jobName} overrides permissions`);
+      }
+    }
+  }
+  return problems;
+};
+
+must(
+  same(workflowPaths, [
+    ".github/workflows/ci.yml",
+    ".github/workflows/release-controller.yml",
+    ".github/workflows/sites-verify.yml",
+    ".github/workflows/supabase-verify.yml",
+    ".github/workflows/veroxa-verify.yml",
+  ]),
+  "workflow file allowlist drifted.",
+);
+for (const [path] of Object.entries(requiredWorkflows) as [
+  keyof typeof requiredWorkflows,
+  unknown,
+][]) {
+  for (const problem of requiredWorkflowFailures(
+    path,
+    parsed[path] ?? {},
+    sources.get(path) ?? "",
+  )) {
+    failures.push(`${path}: ${problem}.`);
+  }
+}
+for (const problem of controllerFailures(
+  parsed[controllerPath] ?? {},
+  sources.get(controllerPath) ?? "",
+)) {
+  failures.push(`${controllerPath}: ${problem}.`);
+}
+for (const problem of repositoryAuthorityFailures(parsed)) {
+  failures.push(`${problem}.`);
+}
+must(
+  hostedAttestationGeneratorSource.includes(
+    'const liveCheckoutCommit = git("rev-parse", "HEAD")',
+  ) &&
+    hostedAttestationGeneratorSource.includes(
+      'const liveCheckoutTree = git("rev-parse", "HEAD^{tree}")',
+    ) &&
+    hostedAttestationGeneratorSource.includes(
+      'git("rev-list", "--parents", "-n", "1", "HEAD")',
+    ) &&
+    hostedAttestationGeneratorSource.includes(
+      "liveCheckoutCommit !== integrationCommit",
+    ) &&
+    hostedAttestationGeneratorSource.includes(
+      'const trackedStatus = git("status", "--porcelain", "--untracked-files=no")',
+    ) &&
+    hostedAttestationGeneratorSource.includes(
+      "hosted check tracked source or index is dirty",
+    ),
+  "hosted attestation does not prove tracked source and index remain unchanged after verification.",
+);
+let hostedGeneratorSelfTestPassed = false;
+try {
+  execFileSync(
+    process.execPath,
+    [
+      resolve(root, "scripts/trusted/generate-hosted-check-attestation.mjs"),
+      "--self-test",
+    ],
+    { stdio: "pipe" },
+  );
+  hostedGeneratorSelfTestPassed = true;
+} catch {
+  hostedGeneratorSelfTestPassed = false;
+}
+must(
+  hostedGeneratorSelfTestPassed,
+  "hosted attestation adversarial checkout self-test failed.",
+);
+
+const expectReject = (
+  name: string,
+  action: (fixture: Record<string, Record<string, unknown>>) => boolean,
+): void => {
+  const fixture = structuredClone(parsed);
+  must(action(fixture), `workflow policy accepted ${name}.`);
+};
+expectReject("a second workflow writer", (fixture) => {
+  objectAt(fixture[".github/workflows/sites-verify.yml"]!.permissions).issues =
+    "write";
+  return repositoryAuthorityFailures(fixture).length > 0;
+});
+expectReject("mutable controller action tag", (fixture) => {
+  stepsFor(fixture[controllerPath]!, "control")[0]!.uses =
+    "actions/checkout@v4";
+  return controllerFailures(fixture[controllerPath]!, "").length > 0;
+});
+expectReject("candidate controller checkout", (fixture) => {
+  objectAt(stepsFor(fixture[controllerPath]!, "control")[0]!.with).ref =
+    "${{ inputs.expected_head }}";
+  return controllerFailures(fixture[controllerPath]!, "").length > 0;
+});
+expectReject("intent upload after mutation", (fixture) => {
+  const steps = stepsFor(fixture[controllerPath]!, "control");
+  [steps[3], steps[4]] = [steps[4]!, steps[3]!];
+  objectAt(objectAt(fixture[controllerPath]!.jobs).control).steps = steps;
+  return controllerFailures(fixture[controllerPath]!, "").length > 0;
+});
+expectReject("suppressed controller failure", (fixture) => {
+  stepsFor(fixture[controllerPath]!, "control")[4]!["continue-on-error"] = true;
+  return controllerFailures(fixture[controllerPath]!, "").length > 0;
+});
+expectReject("mutable hosted action tag", (fixture) => {
+  const path = ".github/workflows/sites-verify.yml";
+  stepsFor(fixture[path]!, "verify")[0]!.uses = "actions/checkout@v4";
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("an extra verification trigger", (fixture) => {
+  const path = ".github/workflows/sites-verify.yml";
+  objectAt(fixture[path]!.on).schedule = [{ cron: "0 0 * * *" }];
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("an extra verification job", (fixture) => {
+  const path = ".github/workflows/veroxa-verify.yml";
+  objectAt(fixture[path]!.jobs).bypass = structuredClone(
+    objectAt(objectAt(fixture[path]!.jobs).verify),
+  );
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("job-level failure suppression", (fixture) => {
+  const path = ".github/workflows/supabase-verify.yml";
+  objectAt(objectAt(fixture[path]!.jobs).database)["continue-on-error"] = true;
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("missing hosted attestation", (fixture) => {
+  const path = ".github/workflows/veroxa-verify.yml";
+  const steps = stepsFor(fixture[path]!, "verify").slice(0, -2);
+  objectAt(objectAt(fixture[path]!.jobs).verify).steps = steps;
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("missing pristine checkout guard", (fixture) => {
+  const path = ".github/workflows/supabase-verify.yml";
+  const steps = stepsFor(fixture[path]!, "database");
+  steps.splice(1, 1);
+  objectAt(objectAt(fixture[path]!.jobs).database).steps = steps;
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("a clean but wrong hosted HEAD guard", (fixture) => {
+  const path = ".github/workflows/sites-verify.yml";
+  stepsFor(fixture[path]!, "verify")[1]!.run =
+    'test -z "$(git status --porcelain --untracked-files=all)"';
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("reordered CI final checkpoint steps", (fixture) => {
+  const path = ".github/workflows/ci.yml";
+  const steps = stepsFor(fixture[path]!, "checks");
+  [steps[10], steps[11]] = [steps[11]!, steps[10]!];
+  objectAt(objectAt(fixture[path]!.jobs).checks).steps = steps;
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("an intervening writer before CI upload", (fixture) => {
+  const path = ".github/workflows/ci.yml";
+  const steps = stepsFor(fixture[path]!, "checks");
+  steps.splice(12, 0, {
+    name: "Intervening writer",
+    run: "printf drift >> artifacts/veroxa/docs/release/CURRENT_RELEASE.json",
+  });
+  objectAt(objectAt(fixture[path]!.jobs).checks).steps = steps;
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("an intervening hosted writer", (fixture) => {
+  const path = ".github/workflows/veroxa-verify.yml";
+  const steps = stepsFor(fixture[path]!, "verify");
+  steps.splice(-1, 0, {
+    name: "Intervening writer",
+    run: "printf drift >> package.json",
+  });
+  objectAt(objectAt(fixture[path]!.jobs).verify).steps = steps;
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("skippable CI checkpoint generation", (fixture) => {
+  const path = ".github/workflows/ci.yml";
+  const step = stepsFor(fixture[path]!, "checks").find(
+    (value) => value.name === "Generate gate-bound release checkpoint",
+  );
+  if (step) step.if = false;
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("verification deployment command", (fixture) => {
+  const path = ".github/workflows/sites-verify.yml";
+  return (
+    requiredWorkflowFailures(path, fixture[path]!, "vercel deploy --prod")
+      .length > 0
+  );
+});
+
+if (failures.length > 0) {
+  console.error("Release workflow policy failed:");
   for (const failure of failures) console.error(`- ${failure}`);
   process.exit(1);
 }
-
 console.log(
-  "Four-workflow release policy passed: CI, Sites, Supabase, and Veroxa checks cover pull requests, main pushes, and manual verification without deploying or activating AI.",
+  "PASS: exactly one pinned owner controller holds write authority; its immutable intent precedes mutation; all four exact-head hosted checks start pristine, preserve tracked source, stay read-only, commit-pinned, unskippable, deployment-free, and produce immutable PR evidence.",
 );

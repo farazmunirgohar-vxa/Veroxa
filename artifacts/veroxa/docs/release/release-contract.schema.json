@@ -1,0 +1,320 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://veroxasystems.com/schemas/release-contract-v1.json",
+  "title": "Veroxa Release Contract v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "recordKind",
+    "releaseId",
+    "createdAt",
+    "mutableStateAuthority",
+    "outcome",
+    "requiredGates",
+    "acceptanceCriteria",
+    "connectedSystems",
+    "review",
+    "controllerAuthority",
+    "authorityContract",
+    "externalActionLocks",
+    "evidencePolicy"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "recordKind": { "const": "veroxa_release_contract" },
+    "releaseId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{2,80}$"
+    },
+    "createdAt": { "type": "string", "format": "date-time" },
+    "mutableStateAuthority": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "repository",
+        "issueNumber",
+        "url",
+        "eventMarker",
+        "issueBodySha256",
+        "genesisCommentId",
+        "genesisEventSha256",
+        "durablePrefixAnchor",
+        "durableCheckpointHighWater"
+      ],
+      "properties": {
+        "kind": { "const": "github_issue" },
+        "repository": { "type": "string", "minLength": 3 },
+        "issueNumber": { "type": "integer", "minimum": 1 },
+        "url": { "type": "string", "format": "uri" },
+        "eventMarker": { "const": "veroxa-release-transition:v1" },
+        "issueBodySha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "genesisCommentId": { "type": "integer", "minimum": 1 },
+        "genesisEventSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "durablePrefixAnchor": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "eventCount",
+            "finalCommentId",
+            "finalEventSha256",
+            "checkpointContinuityStartedAt"
+          ],
+          "properties": {
+            "eventCount": { "type": "integer", "minimum": 1 },
+            "finalCommentId": { "type": "integer", "minimum": 1 },
+            "finalEventSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "checkpointContinuityStartedAt": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        },
+        "durableCheckpointHighWater": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "runId",
+            "runAttempt",
+            "checkRunId",
+            "artifactId",
+            "artifactName",
+            "artifactDigest",
+            "headSha",
+            "contractSha256",
+            "eventCount",
+            "finalCommentId",
+            "finalEventSha256"
+          ],
+          "properties": {
+            "runId": { "type": "integer", "minimum": 1 },
+            "runAttempt": { "type": "integer", "minimum": 1 },
+            "checkRunId": { "type": "integer", "minimum": 1 },
+            "artifactId": { "type": "integer", "minimum": 1 },
+            "artifactName": {
+              "type": "string",
+              "pattern": "^veroxa-release-checkpoint-v1-[a-z0-9][a-z0-9-]{2,80}-[a-f0-9]{40}-[1-9][0-9]*-[1-9][0-9]*$"
+            },
+            "artifactDigest": {
+              "type": "string",
+              "pattern": "^sha256:[a-f0-9]{64}$"
+            },
+            "headSha": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
+            },
+            "contractSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "eventCount": { "type": "integer", "minimum": 1 },
+            "finalCommentId": { "type": "integer", "minimum": 1 },
+            "finalEventSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        }
+      }
+    },
+    "outcome": { "type": "string", "minLength": 20 },
+    "requiredGates": {
+      "type": "array",
+      "prefixItems": [
+        { "const": "planned" },
+        { "const": "built" },
+        { "const": "reviewed" },
+        { "const": "merged" },
+        { "const": "database_applied" },
+        { "const": "site_deployed" },
+        { "const": "live_verified" },
+        { "const": "closed" }
+      ],
+      "items": false,
+      "minItems": 8,
+      "maxItems": 8
+    },
+    "acceptanceCriteria": {
+      "type": "array",
+      "minItems": 3,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 10 }
+    },
+    "connectedSystems": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["github", "supabase", "sites"],
+      "properties": {
+        "github": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "repository",
+            "branch",
+            "pullRequestNumber",
+            "sourceBranch"
+          ],
+          "properties": {
+            "repository": { "type": "string", "minLength": 3 },
+            "branch": { "const": "main" },
+            "pullRequestNumber": { "type": "integer", "minimum": 1 },
+            "sourceBranch": {
+              "type": "string",
+              "minLength": 3,
+              "pattern": "^[A-Za-z0-9._/-]+$",
+              "not": { "const": "main" }
+            }
+          }
+        },
+        "supabase": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["projectId", "plan"],
+          "properties": {
+            "projectId": { "type": "string", "minLength": 10 },
+            "plan": { "const": "pro" }
+          }
+        },
+        "sites": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["projectId", "liveUrl"],
+          "properties": {
+            "projectId": { "type": "string", "minLength": 10 },
+            "liveUrl": { "type": "string", "format": "uri" }
+          }
+        }
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "required",
+        "route",
+        "copilotQuotaAvailable",
+        "exactHeadRequired",
+        "materialFixRequiresFreshReview"
+      ],
+      "properties": {
+        "required": { "const": true },
+        "route": { "enum": ["independent_agent", "copilot"] },
+        "copilotQuotaAvailable": { "type": "boolean" },
+        "exactHeadRequired": { "const": true },
+        "materialFixRequiresFreshReview": { "const": true }
+      }
+    },
+    "controllerAuthority": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "workflowPath",
+        "workflowName",
+        "dispatcherLogin",
+        "dispatcherId",
+        "commentAuthorLogin",
+        "commentAuthorId",
+        "commentAuthorType",
+        "requestMarker",
+        "provenanceEvidenceKind",
+        "provenanceArtifactPrefix",
+        "bootstrapOwnerEventsAllowedThroughMerge",
+        "controllerRequiredAfterMerge"
+      ],
+      "properties": {
+        "workflowPath": {
+          "const": ".github/workflows/release-controller.yml"
+        },
+        "workflowName": { "const": "Release Controller" },
+        "dispatcherLogin": { "const": "farazmunirgohar-vxa" },
+        "dispatcherId": { "const": 287048686 },
+        "commentAuthorLogin": { "const": "github-actions[bot]" },
+        "commentAuthorId": { "const": 41898282 },
+        "commentAuthorType": { "const": "Bot" },
+        "requestMarker": { "const": "veroxa-controller-request:v1" },
+        "provenanceEvidenceKind": { "const": "controller_operation" },
+        "provenanceArtifactPrefix": {
+          "const": "veroxa-controller-operation-v1"
+        },
+        "bootstrapOwnerEventsAllowedThroughMerge": { "const": true },
+        "controllerRequiredAfterMerge": { "const": true }
+      }
+    },
+    "authorityContract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "momoOwnerAccount",
+        "momoOwnerEvidenceClass",
+        "clientCanConfirmRestaurantTruth",
+        "teamCanConfirmRestaurantTruth",
+        "adminUiAuthorized",
+        "mediaUploadDependsOnConnectedPlatforms"
+      ],
+      "properties": {
+        "momoOwnerAccount": { "type": "string", "format": "email" },
+        "momoOwnerEvidenceClass": { "const": "real_owner" },
+        "clientCanConfirmRestaurantTruth": { "const": true },
+        "teamCanConfirmRestaurantTruth": { "const": false },
+        "adminUiAuthorized": { "const": false },
+        "mediaUploadDependsOnConnectedPlatforms": { "const": false }
+      }
+    },
+    "externalActionLocks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "providerConnections",
+        "providerWrites",
+        "externalScheduling",
+        "posting",
+        "publishing",
+        "messaging",
+        "reviewReplies",
+        "websiteWrites",
+        "advertising"
+      ],
+      "properties": {
+        "providerConnections": { "const": false },
+        "providerWrites": { "const": false },
+        "externalScheduling": { "const": false },
+        "posting": { "const": false },
+        "publishing": { "const": false },
+        "messaging": { "const": false },
+        "reviewReplies": { "const": false },
+        "websiteWrites": { "const": false },
+        "advertising": { "const": false }
+      }
+    },
+    "evidencePolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "connectedReadbackOutranksRepositorySnapshots",
+        "sourceIntentIsNotProductionEvidence",
+        "failedAttemptsRemainInLedger",
+        "unchangedPlatformsRequireReadback",
+        "secretsAndPrivatePayloadsForbidden",
+        "ledgerTailBoundIntoAttestation"
+      ],
+      "properties": {
+        "connectedReadbackOutranksRepositorySnapshots": { "const": true },
+        "sourceIntentIsNotProductionEvidence": { "const": true },
+        "failedAttemptsRemainInLedger": { "const": true },
+        "unchangedPlatformsRequireReadback": { "const": true },
+        "secretsAndPrivatePayloadsForbidden": { "const": true },
+        "ledgerTailBoundIntoAttestation": { "const": true }
+      }
+    }
+  }
+}

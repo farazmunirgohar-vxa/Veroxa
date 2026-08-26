@@ -2,6 +2,15 @@ name: Veroxa Verify
 
 on:
   workflow_dispatch:
+    inputs:
+      pull_request_number:
+        description: Contracted pull request number
+        required: true
+        type: string
+      expected_head:
+        description: Exact live main head SHA
+        required: true
+        type: string
   pull_request:
     branches:
       - main
@@ -11,6 +20,7 @@ on:
 
 permissions:
   contents: read
+  issues: read
 
 concurrency:
   group: veroxa-verify-${{ github.workflow }}-${{ github.ref }}
@@ -23,15 +33,17 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          # The release-manifest guard verifies the exact candidate diff
-          # against its recorded main baseline; a depth-1 PR merge checkout
-          # does not contain that baseline and must fail closed.
+          # The release controller and exact-head checks use full repository history.
           fetch-depth: 0
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.expected_head || '' }}
+
+      - name: Verify pristine exact checkout
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA" && test -z "$(git status --porcelain --untracked-files=all)"
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
 
@@ -48,4 +60,24 @@ jobs:
         run: pnpm run typecheck
 
       - name: Veroxa verify
-        run: pnpm run verify:veroxa
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pnpm --filter @workspace/scripts run check-current-release
+          pnpm --filter @workspace/scripts run check-release-ledger
+          pnpm run verify:veroxa
+
+      - name: Generate exact hosted-check attestation
+        if: github.event_name == 'pull_request'
+        env:
+          VEROXA_HOSTED_CHECK_ATTESTATION_OUTPUT: ${{ runner.temp }}/veroxa-hosted-check-attestation.json
+        run: node scripts/trusted/generate-hosted-check-attestation.mjs
+
+      - name: Upload exact hosted-check attestation
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: veroxa-hosted-check-attestation-v1-veroxa-verify-${{ github.event.pull_request.head.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/veroxa-hosted-check-attestation.json
+          if-no-files-found: error
+          retention-days: 90

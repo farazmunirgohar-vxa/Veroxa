@@ -1,0 +1,218 @@
+// scripts/src/dispatch-trusted-release-verification.ts
+import { readFileSync } from "node:fs";
+
+// scripts/src/trusted-verification-dispatch-core.ts
+var isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var commitPattern = /^[a-f0-9]{40}$/;
+var digestPattern = /^[a-f0-9]{64}$/;
+var parseTrustedVerificationDispatchResult = (raw) => {
+  if (!isObject(raw)) {
+    throw new Error("controller result is malformed.");
+  }
+  const expectedKeys = /* @__PURE__ */ new Set([
+    "schemaVersion",
+    "recordKind",
+    "operationId",
+    "operation",
+    "releaseId",
+    "pullRequestNumber",
+    "candidateHead",
+    "baseHead",
+    "gate",
+    "status",
+    "mergeCommit",
+    "eventSequence",
+    "eventCommentId"
+  ]);
+  if (Object.keys(raw).some((key) => !expectedKeys.has(key)) || Object.keys(raw).length !== expectedKeys.size || raw.schemaVersion !== 1 || raw.recordKind !== "veroxa_controller_operation_result" || raw.operation !== "append_event" && raw.operation !== "merge" || typeof raw.operationId !== "string" || !digestPattern.test(raw.operationId) || typeof raw.releaseId !== "string" || typeof raw.pullRequestNumber !== "number" || !Number.isInteger(raw.pullRequestNumber) || raw.pullRequestNumber < 1 || typeof raw.candidateHead !== "string" || !commitPattern.test(raw.candidateHead) || typeof raw.baseHead !== "string" || !commitPattern.test(raw.baseHead) || typeof raw.gate !== "string" || raw.status !== "WORKING" && raw.status !== "BLOCKED" && raw.status !== "LIVE_VERIFIED" && raw.status !== "CLOSED" || raw.mergeCommit !== null && (typeof raw.mergeCommit !== "string" || !commitPattern.test(raw.mergeCommit)) || typeof raw.eventSequence !== "number" || !Number.isInteger(raw.eventSequence) || raw.eventSequence < 0 || typeof raw.eventCommentId !== "number" || !Number.isInteger(raw.eventCommentId) || raw.eventCommentId < 1) {
+    throw new Error("controller result identity is invalid.");
+  }
+  return {
+    schemaVersion: 1,
+    recordKind: "veroxa_controller_operation_result",
+    operationId: raw.operationId,
+    operation: raw.operation,
+    releaseId: raw.releaseId,
+    pullRequestNumber: raw.pullRequestNumber,
+    candidateHead: raw.candidateHead,
+    baseHead: raw.baseHead,
+    gate: raw.gate,
+    status: raw.status,
+    mergeCommit: raw.mergeCommit,
+    eventSequence: raw.eventSequence,
+    eventCommentId: raw.eventCommentId
+  };
+};
+var verificationDispatchInputs = (result2, expectedHead) => {
+  if (!commitPattern.test(expectedHead)) {
+    throw new Error("verification dispatch expected head is invalid.");
+  }
+  return {
+    pull_request_number: String(result2.pullRequestNumber),
+    expected_head: expectedHead
+  };
+};
+var verificationRunSelectionInput = (result2, repository2, workflowPath) => ({
+  repository: repository2,
+  workflowPath,
+  pullRequestNumber: result2.pullRequestNumber,
+  candidateHead: result2.candidateHead,
+  baseHead: result2.baseHead
+});
+
+// scripts/src/verification-run-selection.ts
+var isObject2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var commitPattern2 = /^[a-f0-9]{40}$/u;
+function selectExactVerificationRun(value, expected) {
+  if (!isObject2(value) || !Array.isArray(value.workflow_runs) || !commitPattern2.test(expected.candidateHead) || !commitPattern2.test(expected.baseHead) || !Number.isInteger(expected.pullRequestNumber) || expected.pullRequestNumber < 1) {
+    throw new Error("verification run selection input is malformed.");
+  }
+  const matching = [];
+  for (const raw of value.workflow_runs) {
+    if (!isObject2(raw) || raw.head_sha !== expected.candidateHead || raw.event !== "pull_request" || raw.path !== expected.workflowPath) {
+      continue;
+    }
+    const repository2 = isObject2(raw.repository) ? raw.repository : {};
+    const headRepository = isObject2(raw.head_repository) ? raw.head_repository : {};
+    if (typeof raw.id !== "number" || !Number.isInteger(raw.id) || raw.id < 1 || typeof raw.run_number !== "number" || !Number.isInteger(raw.run_number) || raw.run_number < 1 || typeof raw.run_attempt !== "number" || !Number.isInteger(raw.run_attempt) || raw.run_attempt < 1 || typeof raw.created_at !== "string" || Number.isNaN(Date.parse(raw.created_at)) || typeof raw.status !== "string" || repository2.full_name !== expected.repository || headRepository.full_name !== expected.repository || !Array.isArray(raw.pull_requests)) {
+      throw new Error(
+        `verification run ${String(raw.id)} identity is malformed.`
+      );
+    }
+    const associations = raw.pull_requests.filter((association2) => {
+      if (!isObject2(association2)) return false;
+      return association2.number === expected.pullRequestNumber;
+    });
+    if (associations.length !== 1 || !isObject2(associations[0])) {
+      continue;
+    }
+    const association = associations[0];
+    const head = isObject2(association.head) ? association.head : {};
+    const base = isObject2(association.base) ? association.base : {};
+    if (head.sha !== expected.candidateHead || base.sha !== expected.baseHead) {
+      continue;
+    }
+    matching.push({
+      id: raw.id,
+      runNumber: raw.run_number,
+      runAttempt: raw.run_attempt,
+      createdAt: raw.created_at,
+      status: raw.status
+    });
+  }
+  matching.sort(
+    (left, right) => right.runNumber - left.runNumber || Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.id - left.id || (right.id === left.id ? right.runAttempt - left.runAttempt : 0)
+  );
+  const selected = matching[0];
+  if (!selected) {
+    throw new Error(
+      "no exact current-base pull-request verification run exists."
+    );
+  }
+  if (selected.status !== "completed") {
+    throw new Error(
+      `newest exact current-base verification run ${selected.id} is not completed.`
+    );
+  }
+  return selected;
+}
+
+// scripts/src/dispatch-trusted-release-verification.ts
+var repository = process.env.GITHUB_REPOSITORY;
+var actor = process.env.GITHUB_ACTOR;
+var triggeringActor = process.env.GITHUB_TRIGGERING_ACTOR;
+if (repository !== "farazmunirgohar-vxa/Veroxa" || actor !== "farazmunirgohar-vxa" || triggeringActor !== "farazmunirgohar-vxa") {
+  throw new Error(
+    "verification dispatch requires the pinned owner controller."
+  );
+}
+var token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
+var resultPath = process.env.VEROXA_CONTROLLER_RESULT_INPUT;
+if (!token || !resultPath) {
+  throw new Error(
+    "verification dispatch requires token and controller result."
+  );
+}
+var result = parseTrustedVerificationDispatchResult(
+  JSON.parse(readFileSync(resultPath, "utf8"))
+);
+var apiRoot = process.env.GITHUB_API_URL || "https://api.github.com";
+var repositoryApi = `${apiRoot}/repos/${repository}`;
+var headers = {
+  Accept: "application/vnd.github+json",
+  Authorization: `Bearer ${token}`,
+  "X-GitHub-Api-Version": "2022-11-28",
+  "User-Agent": "veroxa-controller-verification-dispatch-v1"
+};
+var request = async (url, init = {}) => {
+  const response = await fetch(url, {
+    ...init,
+    headers: { ...headers, ...init.headers ?? {} },
+    signal: AbortSignal.timeout(3e4)
+  });
+  if (!response.ok) {
+    throw new Error(
+      `verification dispatch failed with HTTP ${response.status}.`
+    );
+  }
+  return response;
+};
+var dispatchWorkflow = async (workflow, expectedHead) => {
+  await request(`${repositoryApi}/actions/workflows/${workflow}/dispatches`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      ref: "main",
+      inputs: verificationDispatchInputs(result, expectedHead)
+    })
+  });
+};
+var rerunPullRequestWorkflow = async (workflow) => {
+  const response = await request(
+    `${repositoryApi}/actions/workflows/${workflow}/runs?event=pull_request&per_page=100`
+  );
+  const value = await response.json();
+  const selected = selectExactVerificationRun(
+    value,
+    verificationRunSelectionInput(
+      result,
+      repository,
+      `.github/workflows/${workflow}`
+    )
+  );
+  await request(`${repositoryApi}/actions/runs/${selected.id}/rerun`, {
+    method: "POST"
+  });
+};
+var workflows = [
+  "ci.yml",
+  "sites-verify.yml",
+  "supabase-verify.yml",
+  "veroxa-verify.yml"
+];
+if (result.status === "BLOCKED" || result.gate === "closed") {
+  console.log(
+    "PASS: blocked or terminal event requires no verification dispatch."
+  );
+} else if (result.operation === "merge") {
+  if (typeof result.mergeCommit !== "string") {
+    throw new Error("merge result requires its exact merge commit.");
+  }
+  for (const workflow of workflows) {
+    await dispatchWorkflow(workflow, result.mergeCommit);
+  }
+  console.log(
+    "PASS: dispatched all exact-main post-merge verification workflows."
+  );
+} else if (result.gate === "built" || result.gate === "reviewed") {
+  for (const workflow of workflows) {
+    await rerunPullRequestWorkflow(workflow);
+  }
+  console.log("PASS: reran all exact-candidate pull-request workflows.");
+} else {
+  if (typeof result.mergeCommit !== "string") {
+    throw new Error("post-merge event requires its exact merge commit.");
+  }
+  await dispatchWorkflow("ci.yml", result.mergeCommit);
+  console.log("PASS: dispatched exact-main ledger readback verification.");
+}

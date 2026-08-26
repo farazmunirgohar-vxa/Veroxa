@@ -2,6 +2,15 @@ name: Supabase Verify
 
 on:
   workflow_dispatch:
+    inputs:
+      pull_request_number:
+        description: Contracted pull request number
+        required: true
+        type: string
+      expected_head:
+        description: Exact live main head SHA
+        required: true
+        type: string
   pull_request:
     branches:
       - main
@@ -14,16 +23,20 @@ permissions:
 
 jobs:
   database:
+    name: Supabase Verify
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          fetch-depth: 2
-      - uses: supabase/setup-cli@v1
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.expected_head || '' }}
+      - name: Verify pristine exact checkout
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA" && test -z "$(git status --porcelain --untracked-files=all)"
+      - uses: supabase/setup-cli@ab058987d8d6c725971f6cf9d0b5c98467e30bd1
         with:
           version: 2.109.1
-      - uses: denoland/setup-deno@v2
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
         with:
           deno-version: v2.1.14
       - name: Verify pinned CLI and reviewed config
@@ -454,3 +467,16 @@ jobs:
           grep -qx '0' "$RUNNER_TEMP/veroxa-outbound-request-count"
       - name: Lint database functions
         run: supabase db lint --level error --fail-on error
+      - name: Generate exact hosted-check attestation
+        if: github.event_name == 'pull_request'
+        env:
+          VEROXA_HOSTED_CHECK_ATTESTATION_OUTPUT: ${{ runner.temp }}/veroxa-hosted-check-attestation.json
+        run: node scripts/trusted/generate-hosted-check-attestation.mjs
+      - name: Upload exact hosted-check attestation
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: veroxa-hosted-check-attestation-v1-supabase-verify-${{ github.event.pull_request.head.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/veroxa-hosted-check-attestation.json
+          if-no-files-found: error
+          retention-days: 90
