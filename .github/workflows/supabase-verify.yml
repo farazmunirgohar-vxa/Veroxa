@@ -31,6 +31,8 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.expected_head || '' }}
+      - name: Verify pristine exact checkout
+        run: test -z "$(git status --porcelain --untracked-files=all)"
       - uses: supabase/setup-cli@ab058987d8d6c725971f6cf9d0b5c98467e30bd1
         with:
           version: 2.109.1

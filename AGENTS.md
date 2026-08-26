@@ -68,8 +68,10 @@ Rules:
   checkpoint before any replacement candidate; deletion of that recorded run,
   check, or artifact is a blocker, never permission to fall back. Re-runs must
   extend the latest successful earlier attempt. CI uploads a new immutable
-  checkpoint only after all tests, a final live/base reread, a clean checkout,
-  and strict envelope self-validation. Ready PRs require exact
+  checkpoint only after all tests, a final live/base reread, a pristine initial
+  checkout, unchanged tracked source and index after verification, and strict
+  envelope self-validation. Untracked runtime scratch is not reviewed source
+  drift. Ready PRs require exact
   `reviewed/WORKING`; manual CI dispatch is main-only.
 - Once `.github/workflows/release-controller.yml` exists on `main`, every
   authoritative ledger append and every merge must use that owner-triggered,

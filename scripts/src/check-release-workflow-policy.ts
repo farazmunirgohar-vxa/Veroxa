@@ -50,6 +50,12 @@ const checkoutPin = "actions/checkout@11d5960a326750d5838078e36cf38b85af677262";
 const nodePin = "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020";
 const uploadPin =
   "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02";
+const pristineCheckoutCommand =
+  'test -z "$(git status --porcelain --untracked-files=all)"';
+const hostedAttestationGeneratorSource = readFileSync(
+  resolve(root, "scripts/trusted/generate-hosted-check-attestation.mjs"),
+  "utf8",
+);
 const dispatchInputs = {
   pull_request_number: {
     description: "Contracted pull request number",
@@ -177,6 +183,14 @@ const requiredWorkflowFailures = (
     objectAt(checkout?.with)["fetch-depth"] === 0 &&
       objectAt(checkout?.with).ref === checkoutRef,
     "checkout does not bind full history and manual exact head",
+  );
+  const checkoutIndex = checkout ? steps.indexOf(checkout) : -1;
+  const pristineCheckout = steps[checkoutIndex + 1];
+  requireValue(
+    checkoutIndex >= 0 &&
+      pristineCheckout?.name === "Verify pristine exact checkout" &&
+      pristineCheckout.run === pristineCheckoutCommand,
+    "pristine checkout is not proven immediately after checkout",
   );
   requireValue(
     !/(?:wrangler|vercel)\s+deploy|supabase\s+functions\s+deploy|sites_(?:save|deploy)|deploy_site_version/iu.test(
@@ -442,6 +456,15 @@ for (const problem of controllerFailures(
 for (const problem of repositoryAuthorityFailures(parsed)) {
   failures.push(`${problem}.`);
 }
+must(
+  hostedAttestationGeneratorSource.includes(
+    'git(\n  "status",\n  "--porcelain",\n  "--untracked-files=no",\n)',
+  ) &&
+    hostedAttestationGeneratorSource.includes(
+      "hosted check tracked source or index is dirty",
+    ),
+  "hosted attestation does not prove tracked source and index remain unchanged after verification.",
+);
 
 const expectReject = (
   name: string,
@@ -486,6 +509,13 @@ expectReject("missing hosted attestation", (fixture) => {
   objectAt(objectAt(fixture[path]!.jobs).verify).steps = steps;
   return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
 });
+expectReject("missing pristine checkout guard", (fixture) => {
+  const path = ".github/workflows/supabase-verify.yml";
+  const steps = stepsFor(fixture[path]!, "database");
+  steps.splice(1, 1);
+  objectAt(objectAt(fixture[path]!.jobs).database).steps = steps;
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
 expectReject("skippable CI checkpoint generation", (fixture) => {
   const path = ".github/workflows/ci.yml";
   const step = stepsFor(fixture[path]!, "checks").find(
@@ -508,5 +538,5 @@ if (failures.length > 0) {
   process.exit(1);
 }
 console.log(
-  "PASS: exactly one pinned owner controller holds write authority; its immutable intent precedes mutation; all four exact-head hosted checks are read-only, commit-pinned, unskippable, deployment-free, and produce immutable PR evidence.",
+  "PASS: exactly one pinned owner controller holds write authority; its immutable intent precedes mutation; all four exact-head hosted checks start pristine, preserve tracked source, stay read-only, commit-pinned, unskippable, deployment-free, and produce immutable PR evidence.",
 );

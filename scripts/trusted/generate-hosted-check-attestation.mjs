@@ -56,8 +56,15 @@ const integrationTree = git("rev-parse", `${integrationCommit}^{tree}`);
 if (candidateTree !== integrationTree) {
   throw new Error("hosted check integration tree differs from candidate.");
 }
-if (git("status", "--porcelain") !== "") {
-  throw new Error("hosted check checkout is dirty.");
+const trackedStatus = git(
+  "status",
+  "--porcelain",
+  "--untracked-files=no",
+);
+if (trackedStatus !== "") {
+  throw new Error(
+    `hosted check tracked source or index is dirty: ${trackedStatus}`,
+  );
 }
 const attestation = {
   schemaVersion: 1,

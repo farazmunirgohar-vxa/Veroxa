@@ -41,8 +41,10 @@ comments. Never copy those mutable fields into this body or `CURRENT_STATE`.
    interpreted as ledger events.
 6. CI proves the contract anchor and latest successful canonical CI checkpoint
    are prefixes of the live chain, then uploads a new gate-bound checkpoint
-   only after all tests, exact live head/base reread, clean checkout, and strict
-   envelope self-validation. A ready PR must be `reviewed`/`WORKING`. Manual CI
+   only after all tests, exact live head/base reread, a pristine initial
+   checkout, unchanged tracked source and index after verification, and strict
+   envelope self-validation. Untracked runtime scratch is not reviewed source
+   drift. A ready PR must be `reviewed`/`WORKING`. Manual CI
    dispatch is main-only. Re-runs extend successful earlier attempts; a missing
    recorded run/check/artifact fails closed.
 7. After the trusted controller reaches `main`, add every event and perform
