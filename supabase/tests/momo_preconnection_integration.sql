@@ -661,9 +661,12 @@ begin
       '{"target":"Google Business Profile","operation":"Add separate manager"}'::jsonb,
       now() + interval '7 days'
     );
-    raise exception 'momo_unbounded_consent_was_accepted';
-  exception when sqlstate '22023' then
-    null;
+    raise exception 'momo_pre_ready_access_consent_was_accepted';
+  exception when object_not_in_prerequisite_state then
+    if sqlerrm <>
+      'momo_connected_platform_workflow_deferred_until_ready_v1' then
+      raise;
+    end if;
   end;
   begin
     perform public.veroxa_request_momo_action_consent_v1(
@@ -945,57 +948,30 @@ set evidence_class = 'development_proxy', notes = 'Temporary Momo development pr
 where authority.restaurant_id = current_setting('veroxa.test.restaurant_id')::uuid
   and authority.user_id = current_setting('veroxa.test.proxy_id')::uuid;
 
--- Expired pending requests transition to history and can be safely renewed.
+-- Access-connection requests remain deferred until a canonical upload reaches
+-- Ready; historical renewal semantics are exercised only after that proof.
 select set_config('request.jwt.claim.sub', current_setting('veroxa.test.team_id'), true);
 select set_config('request.jwt.claim.role', 'authenticated', true);
 set local role authenticated;
 
 do $$
-declare
-  old_id uuid;
 begin
-  old_id := public.veroxa_request_momo_action_consent_v1(
-    current_setting('veroxa.test.restaurant_id')::uuid,
-    'access_connection',
-    'rr_expiry_renewal_v1',
-    'Allow one separate Veroxa manager connection without sharing an owner password.',
-    '{"target":"Momo House Google Business Profile","operation":"Add separate manager","batchSize":1}'::jsonb,
-    now() + interval '1 day'
-  );
-  perform set_config('veroxa.test.expired_consent_id', old_id::text, true);
-end $$;
-
-reset role;
-
-update public.veroxa_momo_action_consents
-set requested_at = now() - interval '2 days', expires_at = now() - interval '1 day'
-where id = current_setting('veroxa.test.expired_consent_id')::uuid;
-
-select set_config('request.jwt.claim.sub', current_setting('veroxa.test.team_id'), true);
-select set_config('request.jwt.claim.role', 'authenticated', true);
-set local role authenticated;
-
-do $$
-declare
-  renewed_id uuid;
-begin
-  renewed_id := public.veroxa_request_momo_action_consent_v1(
-    current_setting('veroxa.test.restaurant_id')::uuid,
-    'access_connection',
-    'rr_expiry_renewal_v1',
-    'Allow one separate Veroxa manager connection without sharing an owner password.',
-    '{"target":"Momo House Google Business Profile","operation":"Add separate manager","batchSize":1}'::jsonb,
-    now() + interval '7 days'
-  );
-  if renewed_id = current_setting('veroxa.test.expired_consent_id')::uuid
-    or (select count(*) from public.veroxa_momo_action_consents consent
-        where consent.subject_key = 'rr_expiry_renewal_v1') <> 2
-    or (select count(*) from public.veroxa_momo_action_consents consent
-        where consent.subject_key = 'rr_expiry_renewal_v1' and consent.status = 'expired') <> 1
-    or (select count(*) from public.veroxa_momo_action_consents consent
-        where consent.subject_key = 'rr_expiry_renewal_v1' and consent.status = 'pending') <> 1 then
-    raise exception 'momo_expired_consent_renewal_failed';
-  end if;
+  begin
+    perform public.veroxa_request_momo_action_consent_v1(
+      current_setting('veroxa.test.restaurant_id')::uuid,
+      'access_connection',
+      'rr_expiry_renewal_v1',
+      'Allow one separate Veroxa manager connection without sharing an owner password.',
+      '{"target":"Momo House Google Business Profile","operation":"Add separate manager","batchSize":1}'::jsonb,
+      now() + interval '7 days'
+    );
+    raise exception 'momo_pre_ready_access_renewal_was_accepted';
+  exception when object_not_in_prerequisite_state then
+    if sqlerrm <>
+      'momo_connected_platform_workflow_deferred_until_ready_v1' then
+      raise;
+    end if;
+  end;
 end $$;
 
 -- Cache data is readable only through the TTL-aware RPC; direct Team SELECT is
@@ -7376,21 +7352,21 @@ select set_config('request.jwt.claim.sub', current_setting('veroxa.test.team_id'
 select set_config('request.jwt.claim.role', 'authenticated', true);
 set local role authenticated;
 
--- The internal Media AI pilot intentionally keeps the broader preconnection
--- gate blocked. It does not authorize an owner-access request or activation.
+-- The internal Media AI pilot does not substitute for the exact automatic
+-- upload-to-Ready proof required before the broader preconnection gate.
 do $$
-declare gate_record record;
 begin
-  select * into gate_record
-  from public.veroxa_run_momo_preconnection_gate_v1(
-    current_setting('veroxa.test.restaurant_id')::uuid
-  );
-  if gate_record.status <> 'blocked'
-    or gate_record.can_request_owner_access
-    or gate_record.can_activate
-    or not gate_record.blockers @> '["runtimeControlsLocked"]'::jsonb then
-    raise exception 'momo_media_ai_pilot_did_not_keep_preconnection_blocked:%', gate_record.blockers;
-  end if;
+  begin
+    perform * from public.veroxa_run_momo_preconnection_gate_v1(
+      current_setting('veroxa.test.restaurant_id')::uuid
+    );
+    raise exception 'momo_preconnection_ran_without_upload_ready_proof';
+  exception when object_not_in_prerequisite_state then
+    if sqlerrm <>
+      'momo_connected_platform_workflow_deferred_until_ready_v1' then
+      raise;
+    end if;
+  end;
 end $$;
 
 reset role;
@@ -7406,19 +7382,18 @@ select set_config('request.jwt.claim.role', 'authenticated', true);
 set local role authenticated;
 
 do $$
-declare gate_record record;
 begin
-  select * into gate_record
-  from public.veroxa_run_momo_preconnection_gate_v1(
-    current_setting('veroxa.test.restaurant_id')::uuid
-  );
-  if gate_record.status <> 'blocked'
-    or gate_record.can_request_owner_access
-    or gate_record.can_activate
-    or not gate_record.blockers @>
-      '["clientBundleIsolated","runtimeControlsLocked"]'::jsonb then
-    raise exception 'momo_preconnection_gate_negative_mutation_did_not_fail_closed';
-  end if;
+  begin
+    perform * from public.veroxa_run_momo_preconnection_gate_v1(
+      current_setting('veroxa.test.restaurant_id')::uuid
+    );
+    raise exception 'momo_preconnection_ran_after_unrelated_release_mutation';
+  exception when object_not_in_prerequisite_state then
+    if sqlerrm <>
+      'momo_connected_platform_workflow_deferred_until_ready_v1' then
+      raise;
+    end if;
+  end;
 end $$;
 
 reset role;

@@ -43,6 +43,21 @@ const durableUploadReadyMigration = read(
 const durableUploadReadyPgTap = read(
   "supabase/tests/momo_durable_upload_ready_coordinator_v1.sql",
 );
+const uploadReadyStatusBridgeMigration = read(
+  "supabase/migrations/20260826214500_momo_upload_ready_status_bridges_v1.sql",
+);
+const uploadReadyStatusBridgeMirror = read(
+  "artifacts/veroxa-sites/supabase/migrations/20260826214500_momo_upload_ready_status_bridges_v1.sql",
+);
+const uploadReadyStatusBridgePgTap = read(
+  "supabase/tests/momo_upload_ready_status_bridges_v1.sql",
+);
+const uploadReadyMonitorContract = read(
+  "artifacts/veroxa-sites/app/momo-upload-ready-monitor.ts",
+);
+const uploadReadyMonitorTests = read(
+  "artifacts/veroxa-sites/tests/momo-upload-ready-monitor.test.mjs",
+);
 const mediaLifecycleEdge = read(
   "supabase/functions/momo-media-ai-lifecycle/index.ts",
 );
@@ -318,7 +333,8 @@ for (const marker of [
   'rpc("veroxa_queue_momo_publication_v1"',
   'rpc("veroxa_create_truth_revisions_v1"',
   'rpc("veroxa_revoke_momo_media_rights_v1"',
-  'rpc("veroxa_save_momo_contact_prefill_v1"',
+  '"veroxa_owner_apply_contact_confirmation_v1"',
+  '"veroxa_register_primary_contact_v2"',
   'rpc("veroxa_add_momo_media_tag_v1"',
   'rpc("veroxa_create_manual_variant_v1"',
   'rpc("veroxa_revise_momo_report_draft_v1"',
@@ -355,9 +371,11 @@ must(
   "Client snapshot must use the post-confirmation profile contract",
 );
 must(
-  clientUi.includes("Confirm restaurant details first.") &&
-    clientUi.includes("Platform access and profile status"),
-  "Restaurant details must lead directly to connected platforms",
+  !clientUi.includes('services: "/client/services"') &&
+    !clientUi.includes('view === "services"') &&
+    !clientUi.includes("Open connected platforms") &&
+    !clientUi.includes("Review platforms"),
+  "Client connected-platform navigation, cards, profile panels, and Services CTAs must stay deferred",
 );
 must(
   ui.includes("must confirm restaurant details first.") &&
@@ -365,8 +383,7 @@ must(
   "Team connected-platform views must remain gated by complete owner-confirmed restaurant details",
 );
 must(
-  clientUi.includes("A connected platform is required only for") &&
-    clientUi.includes("not for uploading or preparing this media") &&
+  /not for\s+uploading or preparing this media/u.test(clientUi) &&
     ui.includes("Missing connections never block media intake or private preparation"),
   "Connected platforms must be represented as a publishing-only gate, never a media-work prerequisite",
 );
@@ -418,6 +435,82 @@ must(
     "finalization and enqueue are atomic; trigger/backfill replay cannot duplicate work",
   ),
   "Executable DB compatibility and atomic-enqueue regression coverage is missing",
+);
+must(
+  uploadReadyStatusBridgeMigration === uploadReadyStatusBridgeMirror,
+  "The upload-to-Ready status bridge migration and Sites mirror must be byte-identical",
+);
+for (const marker of [
+  "veroxa_momo_team_upload_ready_monitor_v1",
+  "veroxa_current_user_is_team_for_restaurant",
+  "veroxa_momo_client_upload_ready_status_v1",
+  "veroxa_current_user_has_active_restaurant",
+  "automatic_preparation_terminal_failure",
+  "exception_incident_id",
+  "momo_upload_ready_provider_reviews_v1",
+  "not provider_review.second_provider_call_allowed",
+  "not provider_review.external_write_allowed",
+  "capacity_exceeded",
+  "ranked_workflow as materialized",
+  "active_workflow_count",
+  "completed_workflow_rank",
+  "state <> 'completed'",
+  "limit 101",
+  "from public, anon, authenticated, service_role",
+  "to authenticated",
+]) {
+  must(
+    uploadReadyStatusBridgeMigration.includes(marker),
+    `Sanitized upload-to-Ready status bridge is missing: ${marker}`,
+  );
+}
+for (const forbiddenOutput of [
+  "storage_path",
+  "prompt",
+  "caption",
+  "lease_token",
+  "event_payload",
+  "client_email",
+]) {
+  const returnContracts = [...uploadReadyStatusBridgeMigration.matchAll(
+    /returns table \(([\s\S]*?)\)\s*language/gu,
+  )].map((match) => match[1]).join("\n");
+  must(
+    !returnContracts.includes(forbiddenOutput),
+    `Status bridge exposes forbidden output: ${forbiddenOutput}`,
+  );
+}
+for (const marker of [
+  "select plan(9);",
+  "RPC ACL, exact output, tenant checks, and raw-table privacy are fail-closed",
+  "Team and Client receive tenant-bound retry, dead-letter, and Ready truth without raw failure detail",
+  "platform authority RPCs, private predecessors, and service readbacks are exact and fail-closed",
+  "all connected-platform entry points defer before Ready while exact revokes and negative decisions remain available",
+  "platform work opens only for a durable owner profile plus the exact automatic upload-to-Ready lineage and stays historically proven after later rejection or discard",
+  "the platform gate is read-only and exact-Team-only, and all eight wrapped paths delegate after proof without opening any external write",
+  "Client projection keeps every active workflow and only the newest completed rows after lifetime history exceeds 100",
+  "Client projection returns the 101st active sentinel for strict parser rejection instead of truncating current truth",
+  "status RPC reads do not mutate workflow or event evidence",
+]) {
+  must(
+    uploadReadyStatusBridgePgTap.includes(marker),
+    `Executable status-bridge pgTAP coverage is missing: ${marker}`,
+  );
+}
+must(
+  uploadReadyMonitorContract.includes("exactKeys") &&
+    uploadReadyMonitorContract.includes("TEAM_FAILURE_CODES") &&
+    uploadReadyMonitorContract.includes("exception_incident_id") &&
+    uploadReadyMonitorTests.includes(
+      "Client retry and dead-letter bridge overrides stale processing truth safely",
+    ) &&
+    uploadReadyMonitorTests.includes(
+      "coordinator Ready stays unavailable until canonical v4 evidence exists",
+    ) &&
+    uploadReadyMonitorTests.includes(
+      "coordinator Ready cannot resurrect an authoritative v4 tombstone",
+    ),
+  "Strict UI parsing and Client dead-letter regression coverage are missing",
 );
 for (const [source, marker] of [
   [mediaFinalizeCore, "observedSha256: contentSha256"],
@@ -476,9 +569,14 @@ for (const [name, nextName] of [
 
 for (const [name, nextName, rpc] of [
   [
+    "applyMomoOwnerContactConfirmation",
+    "registerMomoPrimaryContactV2",
+    "veroxa_owner_apply_contact_confirmation_v1",
+  ],
+  [
+    "registerMomoPrimaryContactV2",
     "saveMomoContact",
-    "reviewMomoConfirmation",
-    "veroxa_save_momo_contact_prefill_v1",
+    "veroxa_register_primary_contact_v2",
   ],
   ["addMomoMediaTag", "getMomoMediaPreviewUrl", "veroxa_add_momo_media_tag_v1"],
   [
@@ -545,11 +643,15 @@ must(
 );
 must(
   !data.includes('.from("veroxa_restaurant_contacts").insert'),
-  "Sites Team contact prefills must use the protected server contract",
+  "Sites contact creation must use the real-owner server contract",
 );
 must(
   !data.includes('.from("veroxa_restaurant_contacts").update'),
-  "Sites Team contact edits must use the protected server contract",
+  "Sites contact corrections must use the atomic real-owner server contract",
+);
+must(
+  !data.includes('rpc("veroxa_save_momo_contact_prefill_v1"'),
+  "Sites must not expose the Team contact-prefill RPC",
 );
 must(
   !data.includes('.from("veroxa_media_tags").upsert'),
@@ -939,6 +1041,9 @@ for (const marker of [
   "data.veroxaReadyPackagesV2 ?? []",
   "new Set(identityLinks.map((item) => item.identity_id)).size",
   "latestAutomationRunByIdentity.get(item.identity_id)?.id === item.content_ai_run_id",
+  "openProviderReviewIncidentIds",
+  "attentionToneRank",
+  ".slice(0, 5)",
 ]) {
   must(
     teamSummary.includes(marker),
@@ -1071,6 +1176,7 @@ for (const fixture of [
   "v2 pending_review means automatic finalization, never Team review",
   "canonical and duplicate cards share Ready while naming the concrete rights-bearing source",
   "v2 UI fails closed when Ready points at a different source or an incident is open",
+  "connected-platform workflow requires exact profile plus canonical Ready proof",
 ]) {
   must(
     v2AssetPipelineTests.includes(fixture),
@@ -1082,12 +1188,56 @@ for (const fixture of [
   "raw provider and routine media rows cannot overstate readiness or create an exception",
   "v2 completion is Veroxa Ready without treating legacy scheduled rows as current",
   "exact duplicate uploads count as one identity and only its latest run can be Ready",
+  "automatic retry stays read-only while only a terminal coordinator failure reaches Team attention",
+  "an automatic retry never becomes a Team task or outranks an urgent alert",
+  "an exact provider-review incident link deduplicates beyond 200 identity rows",
+  "a missing or resolved provider-review incident keeps generic terminal truth",
+  "severity and recency sorting preserves urgent items before top-five truncation",
+  "restaurant setup requires the exact current canonical 18-field set",
 ]) {
   must(
     teamSummaryTests.includes(fixture),
     `Executable v36 Team summary fixture missing: ${fixture}`,
   );
 }
+for (const marker of [
+  "momoCanonicalOwnerTruthCompletion",
+  "currentFields.length === MOMO_OWNER_TRUTH_FIELD_INPUTS.length",
+  "momoConnectedPlatformWorkflowAvailable",
+]) {
+  must(
+    operatingGates.includes(marker),
+    `Exact owner-truth/platform deferral gate missing: ${marker}`,
+  );
+}
+for (const marker of [
+  "veroxa_momo_team_platform_workflow_gate_v1",
+  "parseMomoTeamPlatformWorkflowGate",
+  "teamPlatformWorkflowGate",
+]) {
+  must(
+    data.includes(marker),
+    `Server-owned Team platform gate readback missing: ${marker}`,
+  );
+}
+must(
+  !operatingGates.includes("momoHasCanonicalUploadReadyProof") &&
+    operatingGates.includes("teamPlatformWorkflowGate") &&
+    uploadReadyStatusBridgeMigration.includes(
+      "momo_team_platform_workflow_gate_v1",
+    ) &&
+    uploadReadyStatusBridgeMigration.includes(
+      "momo_client_owned_profile_locks_v1",
+    ),
+  "Connected-platform authority must come only from the tenant-bound durable server gate",
+);
+must(
+  (ui.match(/momoConnectedPlatformWorkflowAvailable\(data\)/gu) ?? [])
+    .length >= 3 &&
+    ui.includes("Connected platforms stay deferred") &&
+    ui.includes("platformConnectionGateComplete"),
+  "Profile, connections, and readiness surfaces must share the exact profile plus Ready proof gate",
+);
 for (const marker of [
   "processing selects one deterministic current exact link and never unions or copies rights",
   "duplicateRightsCombined', false",

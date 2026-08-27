@@ -446,7 +446,7 @@ test("Team navigation exposes only live daily work while focused routes remain r
   assert.match(center, /openIncidents\.map\(\(incident\)/, "Only unresolved consolidated v2 incidents must enter the visible Team attention queue");
   assert.match(center, /legacyReviewRuns\.map\(\(item\) =>\s*\(?\s*<ContentPackageReviewCard/, "Legacy manual review controls must remain available only inside history and recovery");
   assert.match(center, /VEROXA READY · TEAM DECISION/, "Veroxa Ready must expose the Team decision boundary");
-  assert.match(center, /No external action\s+happens automatically\./, "A scheduling approval must explicitly exclude automatic external action");
+  assert.match(center, /No external action\s+happens\s+automatically\./, "A scheduling approval must explicitly exclude automatic external action");
 });
 
 test("Momo operating center uses live tenant data and exact production contracts", async () => {
@@ -562,7 +562,17 @@ test("Momo operating center uses live tenant data and exact production contracts
   assert.match(data, /\.rpc\("veroxa_update_momo_presence_v1"/, "Team presence state must use the confirmation-aware RPC");
   assert.match(data, /table:\s*"veroxa_content_input_ledger"/, "Team content reads must include immutable input provenance");
   assert.match(data, /table:\s*"veroxa_activation_decisions"/, "Team readiness reads must include immutable activation decisions");
-  assert.match(data, /\.rpc\("veroxa_register_primary_contact_v1"/, "Initial owner contact must use the narrow bootstrap contract");
+  assert.match(data, /\.rpc\("veroxa_register_primary_contact_v2"/, "Initial owner contact must use the idempotent owner-only contract");
+  assert.doesNotMatch(data, /\.rpc\("veroxa_register_primary_contact_v1"/, "Client contact registration must not retain the non-idempotent bootstrap RPC");
+  assert.match(data, /\.rpc\("veroxa_owner_apply_contact_confirmation_v1"/, "Existing contact confirmation must apply atomically for the real owner");
+  assert.match(clientData, /"veroxa_register_primary_contact_v2"/, "The dedicated Client adapter must register an initial contact idempotently");
+  assert.match(clientData, /"veroxa_owner_apply_contact_confirmation_v1"/, "The dedicated Client adapter must bind contact confirmation to the exact snapshot");
+  assert.match(clientData, /p_expected_subject_snapshot_sha256:\s*input\.expectedSubjectSnapshotSha256/, "The contact authority RPC must receive the sanitized snapshot hash");
+  assert.doesNotMatch(data + clientData, /veroxa_save_momo_contact_prefill_v1/, "No browser adapter may expose the retired Team contact-prefill path");
+  assert.match(data, /item\.subject_type !== "contact"/, "Legacy contact decisions must not enter Team's pending-review queue");
+  assert.match(data, /key:\s*"confirmations"[\s\S]*?notEquals:\s*\{ subject_type: "contact" \}/, "Team must exclude contact confirmations before they reach the browser");
+  assert.match(clientData, /row\.subjectType !== "contact"/, "Legacy contact decisions must not return as a Client Team-review task");
+  assert.match(clientData, /owner_contact_confirmation_stale/, "Stale contact snapshots must retain a refreshable error state");
   assert.match(data, /source:\s*String\(item\.source\)/, "Client truth mapping must preserve the sanitized provenance");
   assert.match(data, /if \(item\.reviewStatus\)\s*result\.mediaReviews\.push/, "Client media mapping must not invent a pending review");
   assert.match(data, /display_name:\s*String\(item\.displayFileName/, "Client media mapping must use the safe display filename");
@@ -588,7 +598,10 @@ test("Momo operating center uses live tenant data and exact production contracts
   assert.match(data, /rpc\("veroxa_transition_momo_alert_v1"/, "Monitoring alerts must use the audited lifecycle RPC");
   assert.doesNotMatch(data, /from\("veroxa_media_(?:asset_)?tags"\)\.upsert/, "Media tagging must not mutate provenance tables directly");
   assert.doesNotMatch(data, /from\("veroxa_content_variants"\)\.insert/, "Manual variants must not bypass their protected RPC");
-  assert.match(data, /input\.role === "client"[\s\S]*?submitMomoConfirmation/, "Owner truth and contact changes must use append-only subject-validating confirmations");
+  assert.match(data, /input\.role === "client"[\s\S]*?applyMomoOwnerContactConfirmation/, "Owner contact changes must use the atomic subject-validating confirmation contract");
+  assert.match(center, /contact\.status !== "owner_confirmed"[\s\S]*?applyMomoOwnerContactConfirmation/, "An already owner-confirmed contact must not render another unchanged confirm action");
+  assert.match(center, /!contact\.is_primary[\s\S]*?contact\.status !== "owner_confirmed"/, "The primary correction form must be the only primary-contact action surface");
+  assert.doesNotMatch(center, /Contact (?:confirmation|correction)[^\n.]*Team review/i, "Contact authority must never be represented as queued for Team review");
   assert.doesNotMatch(data, /from\("veroxa_provider_connections"\)\.update/, "Client UI must not mutate provider connection state");
   assert.doesNotMatch(data, /from\("veroxa_reports"\)\.insert/, "Report creation must not bypass server-side evidence-period validation");
   assert.doesNotMatch(data, /from\("veroxa_media_usage"\)\.insert/, "Approved reuse must not bypass the rights/review gate");
@@ -597,7 +610,7 @@ test("Momo operating center uses live tenant data and exact production contracts
   assert.match(center, /Other restaurants remain Restaurant Audit Center records only/, "Runtime readiness must preserve the Momo-only operating boundary");
   assert.match(center, /No cached or sample records are being shown/, "Load failure must fail closed");
   assert.match(center, /No provider is connected/, "Missing integrations must have an honest safe-empty state");
-  assert.match(center, /Confirm as shown/, "Owners must be able to confirm an unchanged Team prefill");
+  assert.match(center, /Confirm contact/, "Owners must be able to atomically confirm an unchanged unconfirmed contact");
   assert.match(center, /Run no-credential preflight/, "Team must be able to prove Meta and Google fail closed without credentials");
   assert.match(center, /Recheck readiness/, "Team must be able to persist a final No-Go rehearsal without activation");
   assert.match(center, /Connected platforms/, "Team must move directly from restaurant truth to connected platforms");

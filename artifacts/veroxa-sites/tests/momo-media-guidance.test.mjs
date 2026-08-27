@@ -562,8 +562,8 @@ test("Client v4 readback adds sanitized assessment, association, and source-medi
       }],
     },
   }]);
-  assert.equal(malformed.mediaPipelineReadbackAvailable, true);
-  assert.equal(malformed.mediaAssessmentReadbackAvailable, true);
+  assert.equal(malformed.mediaPipelineReadbackAvailable, false);
+  assert.equal(malformed.mediaAssessmentReadbackAvailable, false);
   assert.equal(malformed.media[0].privateAssessmentStatus, null);
   assert.equal(malformed.media[0].privateAssessment, null);
   assert.equal(malformed.media[0].restaurantAssociation, null);
@@ -576,6 +576,8 @@ test("Client v4 readback adds sanitized assessment, association, and source-medi
   assert.ok(v4 >= 0, "Client readback must use the tombstone-aware v4 contract");
   assert.equal(v3, -1, "Client must not fall back to v3, which cannot represent a terminal source tombstone");
   assert.match(clientData.slice(v4), /const withPipeline = !pipelineV4\.error/u);
-  assert.match(clientData.slice(v4), /return withPipeline/u);
+  assert.match(clientData.slice(v4), /const withCoordinatorStatus = mergeMomoClientUploadReadyStatusV1/u);
+  assert.match(clientData.slice(v4), /return withCoordinatorStatus/u);
+  assert.doesNotMatch(clientData.slice(v4), /return withPipeline/u);
   assert.match(clientData, /source_media_discarded[\s\S]*?source_media_discarded_at/u);
 });

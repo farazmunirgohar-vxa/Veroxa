@@ -36,8 +36,10 @@ export type MomoUploadReadyImageCandidateStatus =
 
 export function momoUploadReadyBoundImageAction(
   status: MomoUploadReadyImageCandidateStatus,
-): "resume_provider" | "reconcile_database" {
-  return status === "reserved" ? "resume_provider" : "reconcile_database";
+): "resume_provider" | "provider_review" | "reconcile_database" {
+  if (status === "reserved") return "resume_provider";
+  if (status === "provider_running") return "provider_review";
+  return "reconcile_database";
 }
 
 export type MomoUploadReadyClaim = {

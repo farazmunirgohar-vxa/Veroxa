@@ -3,6 +3,7 @@ import {
   MOMO_CONTENT_AI_MAX_SOURCE_HEIGHT,
   MOMO_CONTENT_AI_MAX_SOURCE_WIDTH,
 } from "./momo-content-ai-contract.ts";
+import { MOMO_OWNER_TRUTH_FIELD_INPUTS } from "./momo-owner-truth-contract.ts";
 
 export type MomoPublicPlatform = "facebook" | "instagram" | "google_business";
 export type MomoMediaScope = MomoPublicPlatform | "website" | "internal";
@@ -383,6 +384,54 @@ export const momoTruthFieldIsCurrentlyUsable = (
     .sort((left, right) => (Number.isFinite(right.timestamp) ? right.timestamp : 0) - (Number.isFinite(left.timestamp) ? left.timestamp : 0) || left.index - right.index)[0]?.item;
   return !latest || (latest.status === "approved" && ["confirm", "correct"].includes(latest.decision || ""));
 };
+
+export type MomoCanonicalOwnerTruthCompletion = {
+  complete: boolean;
+  canonicalFieldCount: number;
+  currentFieldCount: number;
+  usableFieldCount: number;
+};
+
+export const momoCanonicalOwnerTruthCompletion = (
+  data: Pick<MomoWorkspaceData, "truth" | "confirmations">,
+): MomoCanonicalOwnerTruthCompletion => {
+  const canonicalKeys = new Set(
+    MOMO_OWNER_TRUTH_FIELD_INPUTS.map(([fieldKey]) => fieldKey),
+  );
+  const currentFields = data.truth.filter((field) => field.is_current);
+  const currentByKey = new Map<string, typeof currentFields>();
+  for (const field of currentFields) {
+    const rows = currentByKey.get(field.field_key) ?? [];
+    rows.push(field);
+    currentByKey.set(field.field_key, rows);
+  }
+  const usableFieldCount = MOMO_OWNER_TRUTH_FIELD_INPUTS.filter(
+    ([fieldKey]) => {
+      const rows = currentByKey.get(fieldKey) ?? [];
+      return rows.length === 1 &&
+        momoTruthFieldIsCurrentlyUsable(data, rows[0].id);
+    },
+  ).length;
+  return {
+    complete:
+      currentFields.length === MOMO_OWNER_TRUTH_FIELD_INPUTS.length &&
+      currentFields.every((field) => canonicalKeys.has(field.field_key)) &&
+      MOMO_OWNER_TRUTH_FIELD_INPUTS.every(
+        ([fieldKey]) => (currentByKey.get(fieldKey) ?? []).length === 1,
+      ) &&
+      usableFieldCount === MOMO_OWNER_TRUTH_FIELD_INPUTS.length,
+    canonicalFieldCount: MOMO_OWNER_TRUTH_FIELD_INPUTS.length,
+    currentFieldCount: currentFields.length,
+    usableFieldCount,
+  };
+};
+
+export const momoConnectedPlatformWorkflowAvailable = (
+  data: Pick<MomoWorkspaceData, "teamPlatformWorkflowGate">,
+): boolean =>
+  data.teamPlatformWorkflowGate?.profile_lock_recorded === true &&
+  data.teamPlatformWorkflowGate?.canonical_ready_proof_recorded === true &&
+  data.teamPlatformWorkflowGate?.connected_platform_workflow_available === true;
 
 export const MOMO_MANUAL_REPORT_NARRATIVES = [
   "Manual operating update: Team completed reviewed internal workflow steps for this period. No external outcome is claimed.",

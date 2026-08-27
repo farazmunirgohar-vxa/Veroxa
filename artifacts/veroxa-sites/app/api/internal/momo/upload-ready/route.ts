@@ -272,6 +272,15 @@ async function responseError(response: Response): Promise<string> {
 }
 
 function stageFailure(code: string, status: number): MomoUploadReadyStageError {
+  const providerReviewCode =
+    code === "private_media_assessment_in_progress"
+      ? "upload_ready_assessment_provider_result_unreconciled"
+      : code === "media_ai_in_progress"
+        ? "upload_ready_image_provider_result_unreconciled"
+        : null;
+  if (providerReviewCode) {
+    return new MomoUploadReadyStageError(providerReviewCode, false);
+  }
   const retryable = status === 503 || status === 504 ||
     /in_progress|refresh_required/iu.test(code);
   return new MomoUploadReadyStageError(
@@ -560,8 +569,14 @@ async function runImage(claim: MomoUploadReadyClaim): Promise<unknown> {
       );
     }
     const reservation = await reserveImage(null);
-    if (momoUploadReadyBoundImageAction(reservation.status) ===
-      "reconcile_database") {
+    const boundAction = momoUploadReadyBoundImageAction(reservation.status);
+    if (boundAction === "provider_review") {
+      throw new MomoUploadReadyStageError(
+        "upload_ready_image_provider_result_unreconciled",
+        false,
+      );
+    }
+    if (boundAction === "reconcile_database") {
       return completeStage(claim, claim.imageCandidateId);
     }
   }

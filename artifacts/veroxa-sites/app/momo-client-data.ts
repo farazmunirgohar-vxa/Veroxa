@@ -8,8 +8,12 @@ import {
   type MomoMediaFinalizeApiResult,
   type MomoMediaFinalizeFailureReceipt,
 } from "./momo-media-finalize-contract.ts";
+import {
+  parseMomoClientUploadReadyStatuses,
+  type MomoClientUploadReadyStatus,
+} from "./momo-upload-ready-monitor.ts";
 import { updateHardenedVeroxaPassword } from "./veroxa-password-update.ts";
-import { VEROXA_MEDIA_RESTAURANT_ASSOCIATIONS, VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_SOURCE_BYTES, VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_SOURCE_BYTES, VEROXA_PRIVATE_MEDIA_MIME_TYPES, parseVeroxaPrivateMediaAssessment, type VeroxaMediaEvidenceClass, type VeroxaMediaRestaurantAssociation, type VeroxaPrivateMediaAssessment } from "./veroxa-private-media-assessment.ts";
+import { VEROXA_MEDIA_RESTAURANT_ASSOCIATIONS, VEROXA_PRIVATE_MEDIA_ASSESSMENT_MAX_SOURCE_BYTES, VEROXA_PRIVATE_MEDIA_ASSESSMENT_MIN_SOURCE_BYTES, VEROXA_PRIVATE_MEDIA_MIME_TYPES, hasStrongPrivateFoodEvidence, parseVeroxaPrivateMediaAssessment, type VeroxaMediaEvidenceClass, type VeroxaMediaRestaurantAssociation, type VeroxaPrivateMediaAssessment } from "./veroxa-private-media-assessment.ts";
 
 export type MomoClientPublicConfig = {
   url: string;
@@ -40,6 +44,36 @@ export type MomoOwnerTruthConfirmationItem = MomoOwnerTruthSubjectSnapshot & {
   notes: string | null;
 };
 
+export type MomoOwnerContactValue = {
+  name: string;
+  email: string | null;
+  phone: string | null;
+  isPrimary: boolean;
+};
+
+export type MomoOwnerContactConfirmationResult = {
+  confirmationId: string;
+  contactId: string;
+  status: "approved";
+  appliedSubjectSnapshotSha256: string;
+  appliedAt: string;
+};
+
+const momoContactRpcMessage = (error: unknown): string =>
+  error && typeof error === "object" && "message" in error &&
+  typeof error.message === "string"
+    ? error.message
+    : "";
+
+const momoContactRpcWasRejected = (error: unknown): boolean =>
+  Boolean(
+    error &&
+      typeof error === "object" &&
+      "code" in error &&
+      typeof error.code === "string" &&
+      /^[0-9A-Z]{5}$/u.test(error.code),
+  );
+
 export type MomoClientSnapshot = {
   mediaReadbackAvailable: boolean;
   mediaPipelineReadbackAvailable: boolean;
@@ -63,6 +97,7 @@ export type MomoClientSnapshot = {
       phone: string | null;
       isPrimary: boolean;
       status: string;
+      subjectSnapshotSha256: string | null;
     }>;
     presence: Array<{
       id: string;
@@ -119,6 +154,10 @@ export type MomoClientSnapshot = {
     pipelineVerificationStatus: "verified" | null;
     exactDuplicate: boolean;
     pipelineAttentionReasons: MomoClientAttentionReason[];
+    uploadReadyPreparationStage: MomoClientUploadReadyStatus["preparation_stage"] | null;
+    uploadReadyPreparationStatus: MomoClientUploadReadyStatus["preparation_status"] | null;
+    uploadReadyRetryAt: string | null;
+    uploadReadyExceptionRecordedAt: string | null;
     sourceContentSha256: string | null;
     platformReady: boolean;
     privateAssessmentStatus: "reserved" | "provider_running" | "completed" | "failed" | null;
@@ -292,6 +331,11 @@ export function parseMomoClientSnapshot(value: unknown): MomoClientSnapshot {
           phone: textValue(row.phone),
           isPrimary: row.isPrimary === true,
           status: String(row.status || "unknown"),
+          subjectSnapshotSha256: isMomoContentHash(
+            row.subjectSnapshotSha256,
+          )
+            ? row.subjectSnapshotSha256
+            : null,
         }))
         .filter((row) => row.id && row.name),
       presence: records(profile.presence)
@@ -322,7 +366,9 @@ export function parseMomoClientSnapshot(value: unknown): MomoClientSnapshot {
         (row) =>
           row.id &&
           row.subjectType !== "onboarding_step" &&
-          row.kind !== "onboarding",
+          row.kind !== "onboarding" &&
+          row.subjectType !== "contact" &&
+          row.kind !== "contact",
       ),
     actionConsents: records(root.actionConsents)
       .map((row) => ({
@@ -364,6 +410,10 @@ export function parseMomoClientSnapshot(value: unknown): MomoClientSnapshot {
         pipelineVerificationStatus: null,
         exactDuplicate: false,
         pipelineAttentionReasons: [],
+        uploadReadyPreparationStage: null,
+        uploadReadyPreparationStatus: null,
+        uploadReadyRetryAt: null,
+        uploadReadyExceptionRecordedAt: null,
         sourceContentSha256: null,
         platformReady: false,
         privateAssessmentStatus: null,
@@ -422,7 +472,7 @@ export function parseMomoClientSnapshot(value: unknown): MomoClientSnapshot {
 }
 
 const MOMO_CLIENT_PIPELINE_STATUSES = new Set(["uploaded", "verified", "processing", "needs_attention", "veroxa_ready"]);
-const MOMO_CLIENT_ATTENTION_ORDER = ["permission_needs_update", "image_needs_replacement", "checking_temporarily_unavailable", "preparation_needs_veroxa_review"] as const;
+const MOMO_CLIENT_ATTENTION_ORDER = ["permission_needs_update", "image_needs_replacement", "checking_temporarily_unavailable", "preparation_needs_veroxa_review", "preparation_exception_recorded"] as const;
 export type MomoClientAttentionReason = (typeof MOMO_CLIENT_ATTENTION_ORDER)[number];
 const MOMO_CLIENT_ATTENTION_REASONS = new Set<MomoClientAttentionReason>(MOMO_CLIENT_ATTENTION_ORDER);
 
@@ -443,6 +493,10 @@ export function mergeMomoClientUploadPipelineV3(snapshot: MomoClientSnapshot, va
       pipelineVerificationStatus: null,
       exactDuplicate: false,
       pipelineAttentionReasons: [],
+      uploadReadyPreparationStage: null,
+      uploadReadyPreparationStatus: null,
+      uploadReadyRetryAt: null,
+      uploadReadyExceptionRecordedAt: null,
       sourceContentSha256: null,
       platformReady: false,
       privateAssessmentStatus: null,
@@ -463,20 +517,23 @@ export function mergeMomoClientUploadPipelineV3(snapshot: MomoClientSnapshot, va
   const knownAssetIds = new Set(mediaById.keys());
   const byAsset = new Map<string, PipelineReadback>();
   const duplicates = new Set<string>();
+  const seenKnownAssets = new Set<string>();
   for (const candidate of value) {
     if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) continue;
     const row = candidate as Record<string, unknown>;
     const assetId = typeof row.asset_id === "string" ? row.asset_id.toLowerCase() : "";
-    const pipelineStatus = typeof row.pipeline_status === "string" ? row.pipeline_status : "";
-    const attentionReasons = Array.isArray(row.attention_reasons) ? row.attention_reasons.filter((item): item is MomoClientAttentionReason => typeof item === "string" && MOMO_CLIENT_ATTENTION_REASONS.has(item as MomoClientAttentionReason)) : [];
-    const sortedReasons = attentionReasons.every((item, index) => index === 0 || MOMO_CLIENT_ATTENTION_ORDER.indexOf(attentionReasons[index - 1]) < MOMO_CLIENT_ATTENTION_ORDER.indexOf(item));
-    const verificationStatus = row.verification_status === null ? null : row.verification_status === "verified" ? "verified" : "invalid";
-    if (!knownAssetIds.has(assetId) || !MOMO_CLIENT_PIPELINE_STATUSES.has(pipelineStatus) || typeof row.is_exact_duplicate !== "boolean" || row.external_write_allowed !== false || verificationStatus === "invalid" || !Array.isArray(row.attention_reasons) || attentionReasons.length !== row.attention_reasons.length || attentionReasons.length > MOMO_CLIENT_ATTENTION_ORDER.length || new Set(attentionReasons).size !== attentionReasons.length || !sortedReasons || (["verified", "processing", "veroxa_ready"].includes(pipelineStatus) && verificationStatus !== "verified") || (pipelineStatus === "needs_attention") !== attentionReasons.length > 0) continue;
-    if (byAsset.has(assetId)) {
+    if (!knownAssetIds.has(assetId)) continue;
+    if (seenKnownAssets.has(assetId)) {
       duplicates.add(assetId);
       byAsset.delete(assetId);
       continue;
     }
+    seenKnownAssets.add(assetId);
+    const pipelineStatus = typeof row.pipeline_status === "string" ? row.pipeline_status : "";
+    const attentionReasons = Array.isArray(row.attention_reasons) ? row.attention_reasons.filter((item): item is MomoClientAttentionReason => typeof item === "string" && MOMO_CLIENT_ATTENTION_REASONS.has(item as MomoClientAttentionReason)) : [];
+    const sortedReasons = attentionReasons.every((item, index) => index === 0 || MOMO_CLIENT_ATTENTION_ORDER.indexOf(attentionReasons[index - 1]) < MOMO_CLIENT_ATTENTION_ORDER.indexOf(item));
+    const verificationStatus = row.verification_status === null ? null : row.verification_status === "verified" ? "verified" : "invalid";
+    if (!MOMO_CLIENT_PIPELINE_STATUSES.has(pipelineStatus) || typeof row.is_exact_duplicate !== "boolean" || row.external_write_allowed !== false || verificationStatus === "invalid" || !Array.isArray(row.attention_reasons) || attentionReasons.length !== row.attention_reasons.length || attentionReasons.length > MOMO_CLIENT_ATTENTION_ORDER.length || new Set(attentionReasons).size !== attentionReasons.length || !sortedReasons || (["verified", "processing", "veroxa_ready"].includes(pipelineStatus) && verificationStatus !== "verified") || (pipelineStatus === "needs_attention") !== attentionReasons.length > 0) continue;
     const mediaItem = mediaById.get(assetId)!;
     const rightsCurrent = momoClientMediaRightsCurrent(mediaItem);
     const effectivePipelineStatus = rightsCurrent ? (pipelineStatus as PipelineReadback["pipelineStatus"]) : "needs_attention";
@@ -508,19 +565,21 @@ export function mergeMomoClientUploadPipelineV4(snapshot: MomoClientSnapshot, va
   const byAsset = new Map<string, AssessmentReadback>();
   const baseRowByAsset = new Map<string, unknown>();
   const duplicates = new Set<string>();
+  const seenKnownAssets = new Set<string>();
   for (const candidate of value) {
     if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
       continue;
     }
     const row = candidate as Record<string, unknown>;
     const assetId = typeof row.asset_id === "string" ? row.asset_id.toLowerCase() : "";
-    if (!known.has(assetId) || duplicates.has(assetId)) continue;
-    if (byAsset.has(assetId)) {
+    if (!known.has(assetId)) continue;
+    if (seenKnownAssets.has(assetId)) {
       duplicates.add(assetId);
       byAsset.delete(assetId);
       baseRowByAsset.delete(assetId);
       continue;
     }
+    seenKnownAssets.add(assetId);
     const sourceContentSha256 = typeof row.source_content_sha256 === "string" && /^[0-9a-f]{64}$/u.test(row.source_content_sha256) ? row.source_content_sha256 : null;
     const status = row.private_assessment_status === null ? null : typeof row.private_assessment_status === "string" && VEROXA_PRIVATE_ASSESSMENT_STATUSES.has(row.private_assessment_status) ? (row.private_assessment_status as AssessmentReadback["privateAssessmentStatus"]) : "invalid";
     const assessment = row.private_assessment === null ? null : parseVeroxaPrivateMediaAssessment(row.private_assessment);
@@ -536,7 +595,16 @@ export function mergeMomoClientUploadPipelineV4(snapshot: MomoClientSnapshot, va
     const sourceMediaDiscarded = hasSourceMediaDiscarded && typeof row.source_media_discarded === "boolean" ? row.source_media_discarded : null;
     const sourceMediaDiscardedAt = !hasSourceMediaDiscardedAt ? "invalid" : row.source_media_discarded_at === null ? null : (dateValue(row.source_media_discarded_at) ?? "invalid");
     const sourceDiscardFieldsCoherent = sourceMediaDiscarded === true ? sourceMediaDiscardedAt !== null && sourceMediaDiscardedAt !== "invalid" && row.pipeline_status === "verified" : sourceMediaDiscarded === false && sourceMediaDiscardedAt === null;
-    if (!sourceContentSha256 || typeof row.platform_ready !== "boolean" || status === "invalid" || reusedFrom === "invalid" || association === "invalid" || associationEvidenceClass === "invalid" || associationId === "invalid" || (status === "completed") !== Boolean(assessment) || (reusedFrom !== null && status !== "completed") || (!associationFieldsNull && !associationFieldsPresent) || sourceMediaDiscarded === null || !sourceDiscardFieldsCoherent || row.external_write_allowed !== false) continue;
+    const mediaItem = snapshot.media.find((item) => item.id === assetId);
+    const readyEvidenceComplete = status === "completed" &&
+      hasStrongPrivateFoodEvidence(assessment || null) &&
+      Boolean(mediaItem && VEROXA_PRIVATE_MEDIA_MIME_TYPES.some(
+        (mimeType) => mimeType === mediaItem.mimeType,
+      )) &&
+      row.platform_ready === true &&
+      association === "represents_current_restaurant_offering" &&
+      associationEvidenceClass === "real_owner" && associationFieldsPresent;
+    if (!sourceContentSha256 || typeof row.platform_ready !== "boolean" || status === "invalid" || reusedFrom === "invalid" || association === "invalid" || associationEvidenceClass === "invalid" || associationId === "invalid" || (status === "completed") !== Boolean(assessment) || (reusedFrom !== null && status !== "completed") || (!associationFieldsNull && !associationFieldsPresent) || sourceMediaDiscarded === null || !sourceDiscardFieldsCoherent || (row.pipeline_status === "veroxa_ready" && !readyEvidenceComplete) || row.external_write_allowed !== false) continue;
     byAsset.set(assetId, {
       sourceContentSha256,
       platformReady: row.platform_ready,
@@ -557,6 +625,10 @@ export function mergeMomoClientUploadPipelineV4(snapshot: MomoClientSnapshot, va
     baseRowByAsset.delete(assetId);
   }
   const withPipeline = mergeMomoClientUploadPipelineV3(snapshot, [...baseRowByAsset.values()]);
+  if (
+    byAsset.size !== known.size ||
+    withPipeline.media.some((item) => item.pipelineStatus === null)
+  ) return mergeMomoClientUploadPipelineV3(snapshot, null);
   return {
     ...withPipeline,
     mediaAssessmentReadbackAvailable: true,
@@ -572,6 +644,161 @@ export function mergeMomoClientUploadPipelineV4(snapshot: MomoClientSnapshot, va
             pipelineAttentionReasons: [],
           }
         : { ...item, ...assessment };
+    }),
+  };
+}
+
+export function mergeMomoClientUploadReadyStatusV1(
+  snapshot: MomoClientSnapshot,
+  value: unknown,
+): MomoClientSnapshot {
+  const clearCoordinatorAndPipeline = (): MomoClientSnapshot => ({
+    ...snapshot,
+    mediaPipelineReadbackAvailable: false,
+    media: snapshot.media.map((item) => ({
+      ...item,
+      pipelineStatus: null,
+      pipelineVerificationStatus: null,
+      exactDuplicate: false,
+      pipelineAttentionReasons: [],
+      uploadReadyPreparationStage: null,
+      uploadReadyPreparationStatus: null,
+      uploadReadyRetryAt: null,
+      uploadReadyExceptionRecordedAt: null,
+    })),
+  });
+  const statuses = parseMomoClientUploadReadyStatuses(value);
+  const knownAssetIds = new Set(snapshot.media.map((item) => item.id));
+  if (!statuses || statuses.some((item) => !knownAssetIds.has(item.asset_id))) {
+    return clearCoordinatorAndPipeline();
+  }
+
+  const byAsset = new Map(statuses.map((item) => [item.asset_id, item]));
+  const hasCanonicalV4Readback = (
+    item: MomoClientSnapshot["media"][number],
+  ): boolean =>
+    snapshot.mediaPipelineReadbackAvailable &&
+    snapshot.mediaAssessmentReadbackAvailable &&
+    item.pipelineStatus !== null &&
+    Boolean(item.sourceContentSha256);
+  const hasCanonicalReadyEvidence = (
+    item: MomoClientSnapshot["media"][number],
+  ): boolean =>
+    hasCanonicalV4Readback(item) &&
+    item.pipelineVerificationStatus === "verified" &&
+    item.pipelineStatus === "veroxa_ready" &&
+    item.pipelineAttentionReasons.length === 0 &&
+    item.privateAssessmentStatus === "completed" &&
+    hasStrongPrivateFoodEvidence(item.privateAssessment) &&
+    VEROXA_PRIVATE_MEDIA_MIME_TYPES.some(
+      (mimeType) => mimeType === item.mimeType,
+    ) &&
+    item.platformReady &&
+    momoClientMediaRightsCurrent(item) &&
+    !item.sourceMediaDiscarded &&
+    item.restaurantAssociation ===
+      "represents_current_restaurant_offering" &&
+    item.associationEvidenceClass === "real_owner" &&
+    Boolean(item.associationId) &&
+    Boolean(item.associationRecordedAt);
+  const bridgeReadyWithoutCanonicalEvidence = snapshot.media.some((item) =>
+    byAsset.get(item.id)?.preparation_status === "ready" &&
+    !item.sourceMediaDiscarded &&
+    !hasCanonicalReadyEvidence(item)
+  );
+  const coordinatorWithoutCanonicalV4 = snapshot.media.some((item) =>
+    byAsset.has(item.id) && !hasCanonicalV4Readback(item)
+  );
+  return {
+    ...snapshot,
+    mediaPipelineReadbackAvailable:
+      snapshot.mediaPipelineReadbackAvailable &&
+      !coordinatorWithoutCanonicalV4 &&
+      !bridgeReadyWithoutCanonicalEvidence,
+    media: snapshot.media.map((item) => {
+      const coordinator = byAsset.get(item.id);
+      const base = {
+        ...item,
+        uploadReadyPreparationStage: coordinator?.preparation_stage ?? null,
+        uploadReadyPreparationStatus: coordinator?.preparation_status ?? null,
+        uploadReadyRetryAt: coordinator?.retry_at ?? null,
+        uploadReadyExceptionRecordedAt:
+          coordinator?.exception_recorded_at ?? null,
+      };
+      if (!coordinator) return base;
+      if (!hasCanonicalV4Readback(item)) {
+        return {
+          ...base,
+          uploadReadyPreparationStage: null,
+          uploadReadyPreparationStatus: null,
+          uploadReadyRetryAt: null,
+          uploadReadyExceptionRecordedAt: null,
+        };
+      }
+      if (item.sourceMediaDiscarded) {
+        return {
+          ...base,
+          uploadReadyPreparationStage: null,
+          uploadReadyPreparationStatus: null,
+          uploadReadyRetryAt: null,
+          uploadReadyExceptionRecordedAt: null,
+        };
+      }
+      if (!momoClientMediaRightsCurrent(item)) {
+        return {
+          ...base,
+          pipelineStatus: "needs_attention" as const,
+          pipelineVerificationStatus: item.pipelineVerificationStatus,
+          pipelineAttentionReasons: ["permission_needs_update"] as MomoClientAttentionReason[],
+          uploadReadyPreparationStage: null,
+          uploadReadyPreparationStatus: null,
+          uploadReadyRetryAt: null,
+          uploadReadyExceptionRecordedAt: null,
+        };
+      }
+      if (
+        coordinator.preparation_status === "ready" &&
+        !hasCanonicalReadyEvidence(item)
+      ) {
+        const clearInvalidReady = item.pipelineStatus === "veroxa_ready";
+        return {
+          ...base,
+          pipelineStatus: clearInvalidReady ? null : item.pipelineStatus,
+          pipelineVerificationStatus: clearInvalidReady
+            ? null
+            : item.pipelineVerificationStatus,
+          exactDuplicate: clearInvalidReady ? false : item.exactDuplicate,
+          pipelineAttentionReasons: clearInvalidReady
+            ? []
+            : item.pipelineAttentionReasons,
+          uploadReadyPreparationStage: null,
+          uploadReadyPreparationStatus: null,
+          uploadReadyRetryAt: null,
+          uploadReadyExceptionRecordedAt: null,
+        };
+      }
+      if (coordinator.preparation_status === "needs_veroxa_attention") {
+        return {
+          ...base,
+          pipelineStatus: "needs_attention" as const,
+          pipelineVerificationStatus: "verified" as const,
+          pipelineAttentionReasons: ["preparation_exception_recorded"] as MomoClientAttentionReason[],
+        };
+      }
+      if (coordinator.preparation_status === "ready") {
+        return {
+          ...base,
+          pipelineStatus: "veroxa_ready" as const,
+          pipelineVerificationStatus: "verified" as const,
+          pipelineAttentionReasons: [] as MomoClientAttentionReason[],
+        };
+      }
+      return {
+        ...base,
+        pipelineStatus: "processing" as const,
+        pipelineVerificationStatus: "verified" as const,
+        pipelineAttentionReasons: [] as MomoClientAttentionReason[],
+      };
     }),
   };
 }
@@ -648,14 +875,22 @@ export async function loadMomoClientSnapshot(restaurantId: string): Promise<Momo
     p_restaurant_id: restaurantId,
   });
   const withPipeline = !pipelineV4.error ? mergeMomoClientUploadPipelineV4(withRenditions, pipelineV4.data) : withRenditions;
+  const uploadReadyStatus = await client.rpc(
+    "veroxa_momo_client_upload_ready_status_v1",
+    { p_restaurant_id: restaurantId },
+  );
+  const withCoordinatorStatus = mergeMomoClientUploadReadyStatusV1(
+    withPipeline,
+    uploadReadyStatus.error ? null : uploadReadyStatus.data,
+  );
   const instructions = await client.rpc("veroxa_momo_media_upload_instructions_v1", { p_restaurant_id: restaurantId });
   if (!instructions.error) {
-    return mergeMomoClientMediaUploadInstructions(withPipeline, instructions.data);
+    return mergeMomoClientMediaUploadInstructions(withCoordinatorStatus, instructions.data);
   }
   // v3 cannot represent the terminal source-media tombstone. Falling back
   // could therefore show discarded bytes as Ready during a transient v4
   // failure. Keep all pipeline/Ready state unavailable until v4 is readable.
-  return withPipeline;
+  return withCoordinatorStatus;
 }
 
 export function mergeMomoClientMediaUploadInstructions(snapshot: MomoClientSnapshot, value: unknown): MomoClientSnapshot {
@@ -813,7 +1048,159 @@ export async function appendMomoClientMessage(requestId: string, body: string, i
   return row.message_id;
 }
 
-export async function submitMomoClientDecision(input: { restaurantId: string; subjectType: "truth_field" | "contact" | "presence_profile" | "media_rights" | "content_item"; subjectId: string; kind: "business_truth" | "contact" | "presence" | "usage_rights" | "content_direction"; decision: "confirm" | "correct" | "reject" | "needs_help"; proposedValue?: unknown; notes?: string }): Promise<void> {
+export async function registerMomoClientPrimaryContact(input: {
+  restaurantId: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  clientIdempotencyKey: string;
+}): Promise<string> {
+  const name = input.name.trim();
+  const email = input.email?.trim().toLowerCase() || null;
+  const phone = input.phone?.trim() || null;
+  if (
+    !isMomoContentUuid(input.restaurantId) ||
+    !isMomoContentUuid(input.clientIdempotencyKey) ||
+    !name ||
+    (!email && !phone)
+  ) {
+    throw new Error("owner_contact_confirmation_invalid");
+  }
+  const client = requiredClient();
+  const parameters = {
+    p_restaurant_id: input.restaurantId.toLowerCase(),
+    p_name: name,
+    p_email: email,
+    p_phone: phone,
+    p_client_idempotency_key: input.clientIdempotencyKey.toLowerCase(),
+  };
+  let response = await client.rpc(
+    "veroxa_register_primary_contact_v2",
+    parameters,
+  );
+  if (response.error && !momoContactRpcWasRejected(response.error)) {
+    response = await client.rpc(
+      "veroxa_register_primary_contact_v2",
+      parameters,
+    );
+  }
+  if (response.error) {
+    throw new Error(
+      momoContactRpcWasRejected(response.error)
+        ? "owner_contact_confirmation_failed"
+        : "owner_contact_confirmation_uncertain",
+    );
+  }
+  if (!isMomoContentUuid(response.data)) {
+    throw new Error("owner_contact_confirmation_uncertain");
+  }
+  return response.data.toLowerCase();
+}
+
+export async function applyMomoClientContactConfirmation(input: {
+  restaurantId: string;
+  contactId: string;
+  expectedSubjectSnapshotSha256: string;
+  decision: "confirm" | "correct";
+  proposedValue: MomoOwnerContactValue | null;
+  notes?: string;
+  clientIdempotencyKey: string;
+}): Promise<MomoOwnerContactConfirmationResult> {
+  const proposedValue = input.proposedValue
+    ? {
+        name: input.proposedValue.name.trim(),
+        email: input.proposedValue.email?.trim().toLowerCase() || null,
+        phone: input.proposedValue.phone?.trim() || null,
+        isPrimary: input.proposedValue.isPrimary,
+      }
+    : null;
+  if (
+    !isMomoContentUuid(input.restaurantId) ||
+    !isMomoContentUuid(input.contactId) ||
+    !isMomoContentHash(input.expectedSubjectSnapshotSha256) ||
+    !isMomoContentUuid(input.clientIdempotencyKey) ||
+    (input.decision === "confirm" && proposedValue !== null) ||
+    (input.decision === "correct" &&
+      (!proposedValue ||
+        !proposedValue.name ||
+        (!proposedValue.email && !proposedValue.phone))) ||
+    (input.notes?.trim().length ?? 0) > 2000
+  ) {
+    throw new Error("owner_contact_confirmation_invalid");
+  }
+  const client = requiredClient();
+  const parameters = {
+    p_restaurant_id: input.restaurantId.toLowerCase(),
+    p_contact_id: input.contactId.toLowerCase(),
+    p_expected_subject_snapshot_sha256:
+      input.expectedSubjectSnapshotSha256,
+    p_decision: input.decision,
+    p_proposed_value: proposedValue,
+    p_notes: input.notes?.trim() || null,
+    p_client_idempotency_key: input.clientIdempotencyKey.toLowerCase(),
+  };
+  let response = await client.rpc(
+    "veroxa_owner_apply_contact_confirmation_v1",
+    parameters,
+  );
+  if (
+    response.error &&
+    momoContactRpcMessage(response.error).includes(
+      "contact_subject_changed_refresh_required",
+    )
+  ) {
+    throw new Error("owner_contact_confirmation_stale");
+  }
+  if (response.error && !momoContactRpcWasRejected(response.error)) {
+    response = await client.rpc(
+      "veroxa_owner_apply_contact_confirmation_v1",
+      parameters,
+    );
+  }
+  if (
+    response.error &&
+    momoContactRpcMessage(response.error).includes(
+      "contact_subject_changed_refresh_required",
+    )
+  ) {
+    throw new Error("owner_contact_confirmation_stale");
+  }
+  if (response.error) {
+    throw new Error(
+      momoContactRpcWasRejected(response.error)
+        ? "owner_contact_confirmation_failed"
+        : "owner_contact_confirmation_uncertain",
+    );
+  }
+  const data = response.data;
+  const raw = Array.isArray(data) ? (data.length === 1 ? data[0] : null) : data;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("owner_contact_confirmation_uncertain");
+  }
+  const row = raw as Record<string, unknown>;
+  if (
+    Object.keys(row).sort().join(",") !==
+      "applied_at,applied_subject_snapshot_sha256,confirmation_id,contact_id,status" ||
+    !isMomoContentUuid(row.confirmation_id) ||
+    !isMomoContentUuid(row.contact_id) ||
+    row.contact_id.toLowerCase() !== input.contactId.toLowerCase() ||
+    row.status !== "approved" ||
+    !isMomoContentHash(row.applied_subject_snapshot_sha256) ||
+    typeof row.applied_at !== "string" ||
+    Number.isNaN(Date.parse(row.applied_at))
+  ) {
+    throw new Error("owner_contact_confirmation_uncertain");
+  }
+  return {
+    confirmationId: row.confirmation_id.toLowerCase(),
+    contactId: row.contact_id.toLowerCase(),
+    status: "approved",
+    appliedSubjectSnapshotSha256: row.applied_subject_snapshot_sha256,
+    appliedAt: row.applied_at,
+  };
+}
+
+export async function submitMomoClientDecision(input: { restaurantId: string; subjectType: "truth_field" | "presence_profile" | "media_rights" | "content_item"; subjectId: string; kind: "business_truth" | "presence" | "usage_rights" | "content_direction"; decision: "confirm" | "correct" | "reject" | "needs_help"; proposedValue?: unknown; notes?: string }): Promise<void> {
   const { data, error } = await requiredClient().rpc("veroxa_submit_momo_confirmation_v1", {
     p_restaurant_id: input.restaurantId,
     p_subject_type: input.subjectType,

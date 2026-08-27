@@ -156,6 +156,19 @@ revoke all on function public.veroxa_record_media_restaurant_association_v1(
   uuid,uuid,uuid,text,text,text
 ) from public, anon, authenticated, service_role;
 
+-- Provider calls are synchronous and do not expose a safe result lookup from
+-- the durable identifier available before completion. Preserve that ambiguity
+-- as its own Team-readable, non-auto-resolvable incident class.
+alter table public.veroxa_momo_exception_incidents_v2
+  drop constraint veroxa_momo_exception_incidents_v2_stage_check;
+alter table public.veroxa_momo_exception_incidents_v2
+  add constraint veroxa_momo_exception_incidents_v2_stage_check check (
+    stage in (
+      'media_intake','rights_reconciliation','automation_reservation',
+      'content_processing','content_validation','provider_review'
+    )
+  );
+
 -- -------------------------------------------------------------------------
 -- Private workflow and append-only transition evidence.
 -- -------------------------------------------------------------------------
@@ -331,6 +344,33 @@ before update or delete
 on veroxa_private.momo_upload_ready_workflow_events_v1
 for each row execute function veroxa_private.momo_v2_append_only_guard();
 
+create table veroxa_private.momo_upload_ready_provider_reviews_v1 (
+  workflow_id uuid primary key references
+    veroxa_private.momo_upload_ready_workflows_v1(id) on delete restrict,
+  incident_id uuid not null unique references
+    public.veroxa_momo_exception_incidents_v2(id) on delete restrict,
+  provider_operation_kind text not null
+    check (provider_operation_kind in ('assessment','image')),
+  provider_operation_id uuid not null,
+  provider_started_at timestamptz not null,
+  accounted_microusd bigint not null
+    check (accounted_microusd between 1 and 20000000),
+  resolution_state text not null default 'provider_review_required'
+    check (resolution_state = 'provider_review_required'),
+  second_provider_call_allowed boolean not null default false
+    check (not second_provider_call_allowed),
+  external_write_allowed boolean not null default false
+    check (not external_write_allowed),
+  recorded_at timestamptz not null default pg_catalog.clock_timestamp(),
+  unique (provider_operation_kind, provider_operation_id)
+);
+alter table veroxa_private.momo_upload_ready_provider_reviews_v1
+  enable row level security;
+alter table veroxa_private.momo_upload_ready_provider_reviews_v1
+  force row level security;
+revoke all on table veroxa_private.momo_upload_ready_provider_reviews_v1
+  from public, anon, authenticated, service_role;
+
 create or replace function
   veroxa_private.record_momo_upload_ready_event_v1(
     p_workflow_id uuid,
@@ -405,6 +445,432 @@ revoke all on function
   veroxa_private.record_momo_upload_ready_event_v1(
     uuid,text,text,integer,uuid,text,jsonb,text
   ) from public, anon, authenticated, service_role;
+
+-- A provider-running row means the paid boundary may already have been
+-- crossed. OpenAI's synchronous assessment/image APIs do not provide a safe
+-- lookup key before completion, so this function never calls the provider.
+-- It conservatively settles the exact bound child and returns the only
+-- permitted review code. The caller and the incident projection share the
+-- same transaction, so any incomplete evidence rolls everything back.
+create or replace function
+  veroxa_private.settle_momo_upload_ready_provider_ambiguity_v1(
+    p_workflow_id uuid,
+    p_lease_token uuid,
+    p_require_expired_lease boolean
+  )
+returns text
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  workflow veroxa_private.momo_upload_ready_workflows_v1%rowtype;
+  assessment public.veroxa_private_media_assessments_v1%rowtype;
+  assessment_link
+    public.veroxa_private_media_assessment_asset_links_v1%rowtype;
+  candidate public.veroxa_momo_media_ai_candidates%rowtype;
+  failure_code text;
+begin
+  if p_workflow_id is null or p_lease_token is null
+     or p_require_expired_lease is null then
+    raise exception using errcode = '22023',
+      message = 'momo_provider_ambiguity_input_invalid_v1';
+  end if;
+  select target.* into workflow
+  from veroxa_private.momo_upload_ready_workflows_v1 target
+  where target.id = p_workflow_id
+  for update;
+  if workflow.id is null or workflow.state <> 'leased'
+     or workflow.lease_token is distinct from p_lease_token
+     or (
+       p_require_expired_lease
+       and workflow.lease_expires_at > pg_catalog.clock_timestamp()
+     )
+     or (
+       not p_require_expired_lease
+       and workflow.lease_expires_at <= pg_catalog.clock_timestamp()
+     ) then
+    raise exception using errcode = '40001',
+      message = 'momo_provider_ambiguity_lease_invalid_v1';
+  end if;
+
+  if workflow.stage = 'assessment' then
+    select child.* into assessment
+    from public.veroxa_private_media_assessments_v1 child
+    join public.veroxa_private_media_assessment_asset_links_v1 link
+      on link.assessment_id = child.id
+     and link.restaurant_id = child.restaurant_id
+     and link.asset_id = workflow.asset_id
+     and link.intake_id = workflow.intake_id
+     and link.source_content_sha256 = workflow.source_content_sha256
+    where child.restaurant_id = workflow.restaurant_id
+      and child.request_hash = workflow.assessment_request_hash
+      and child.idempotency_hash = workflow.assessment_idempotency_hash
+    for update of child;
+    if assessment.id is null or assessment.status <> 'provider_running' then
+      return null;
+    end if;
+    if not assessment.provider_called
+       or assessment.provider_started_at is null
+       or (
+         not p_require_expired_lease
+         and assessment.provider_started_at >= workflow.last_transition_at
+       ) then
+      raise exception using errcode = '23514',
+        message = 'momo_assessment_provider_ambiguity_not_reclaimable_v1';
+    end if;
+    failure_code :=
+      'upload_ready_assessment_provider_result_unreconciled';
+    update public.veroxa_private_media_assessments_v1 target
+    set status = 'failed',
+        provider_response_id = null,
+        provider_usage = null,
+        accounted_microusd = target.reserved_microusd,
+        accounting_basis = 'conservative_reservation',
+        provider_error_code = failure_code,
+        completed_at = pg_catalog.clock_timestamp(),
+        updated_at = pg_catalog.clock_timestamp()
+    where target.id = assessment.id
+      and target.status = 'provider_running';
+    select link.* into strict assessment_link
+    from public.veroxa_private_media_assessment_asset_links_v1 link
+    where link.assessment_id = assessment.id
+      and link.restaurant_id = workflow.restaurant_id
+      and link.asset_id = workflow.asset_id
+      and link.intake_id = workflow.intake_id
+      and link.source_content_sha256 = workflow.source_content_sha256;
+    insert into public.veroxa_private_media_assessment_events_v1 (
+      restaurant_id, assessment_id, asset_id, event_kind,
+      event_payload, actor_id
+    ) values (
+      workflow.restaurant_id, assessment.id, workflow.asset_id, 'failed',
+      pg_catalog.jsonb_build_object(
+        'errorCode', failure_code,
+        'providerCalled', true,
+        'accountingBasis', 'conservative_reservation',
+        'accountedMicrousd', assessment.reserved_microusd,
+        'secondProviderCallAllowed', false,
+        'externalWriteAllowed', false
+      ),
+      workflow.actor_id
+    );
+    return failure_code;
+  end if;
+
+  if workflow.stage = 'image' then
+    select child.* into candidate
+    from public.veroxa_momo_media_ai_candidates child
+    where child.id = workflow.image_candidate_id
+      and child.restaurant_id = workflow.restaurant_id
+      and child.content_ai_run_id = workflow.content_ai_run_id
+      and child.workflow_reference_id = workflow.association_id
+      and child.source_asset_id = workflow.processing_asset_id
+      and child.source_content_sha256 = workflow.source_content_sha256
+      and child.request_hash = workflow.image_request_hash
+      and child.idempotency_hash = workflow.image_idempotency_hash
+      and child.requested_by = workflow.actor_id
+      and child.workflow_mode = 'veroxa_ready_v4'
+    for update;
+    if candidate.id is null or candidate.status <> 'provider_running' then
+      return null;
+    end if;
+    if not candidate.provider_called
+       or candidate.provider_started_at is null
+       or (
+         not p_require_expired_lease
+         and candidate.provider_started_at >= workflow.last_transition_at
+       ) then
+      raise exception using errcode = '23514',
+        message = 'momo_image_provider_ambiguity_not_reclaimable_v1';
+    end if;
+    failure_code := 'upload_ready_image_provider_result_unreconciled';
+    update public.veroxa_momo_media_ai_candidates target
+    set status = 'failed',
+        accounted_microusd = target.reserved_microusd,
+        accounting_basis = 'conservative_reservation',
+        provider_usage = null,
+        provider_error_code = failure_code,
+        updated_at = pg_catalog.clock_timestamp()
+    where target.id = candidate.id
+      and target.status = 'provider_running';
+    return failure_code;
+  end if;
+  return null;
+end;
+$$;
+revoke all on function
+  veroxa_private.settle_momo_upload_ready_provider_ambiguity_v1(
+    uuid,uuid,boolean
+  ) from public, anon, authenticated, service_role;
+
+create or replace function
+  veroxa_private.record_momo_upload_ready_provider_review_v1(
+    p_workflow_id uuid
+  )
+returns uuid
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  workflow veroxa_private.momo_upload_ready_workflows_v1%rowtype;
+  assessment public.veroxa_private_media_assessments_v1%rowtype;
+  candidate public.veroxa_momo_media_ai_candidates%rowtype;
+  run public.veroxa_momo_content_ai_runs%rowtype;
+  canonical_asset_id uuid;
+  source_asset_id uuid;
+  run_id uuid;
+  operation_id uuid;
+  provider_started_at timestamptz;
+  accounted_microusd bigint;
+  review_blockers jsonb;
+  review_warnings jsonb := '[]'::jsonb;
+  snapshot jsonb;
+  canonical text;
+  evidence_hash text;
+  blocker_hash text;
+  event_hash text;
+  incident public.veroxa_momo_exception_incidents_v2%rowtype;
+  existing_event public.veroxa_momo_exception_events_v2%rowtype;
+  event_kind text;
+begin
+  select target.* into workflow
+  from veroxa_private.momo_upload_ready_workflows_v1 target
+  where target.id = p_workflow_id
+  for update;
+  if workflow.id is null or workflow.state <> 'dead_letter'
+     or workflow.last_failure_code not in (
+       'upload_ready_assessment_provider_result_unreconciled',
+       'upload_ready_image_provider_result_unreconciled'
+     ) then
+    raise exception using errcode = '23514',
+      message = 'momo_provider_review_workflow_invalid_v1';
+  end if;
+
+  if workflow.last_failure_code =
+      'upload_ready_assessment_provider_result_unreconciled' then
+    select child.* into assessment
+    from public.veroxa_private_media_assessments_v1 child
+    join public.veroxa_private_media_assessment_asset_links_v1 link
+      on link.assessment_id = child.id
+     and link.restaurant_id = child.restaurant_id
+     and link.asset_id = workflow.asset_id
+     and link.intake_id = workflow.intake_id
+     and link.source_content_sha256 = workflow.source_content_sha256
+    where child.restaurant_id = workflow.restaurant_id
+      and child.request_hash = workflow.assessment_request_hash
+      and child.idempotency_hash = workflow.assessment_idempotency_hash;
+    if assessment.id is null or assessment.status <> 'failed'
+       or not assessment.provider_called
+       or assessment.provider_error_code is distinct from
+         workflow.last_failure_code
+       or assessment.accounting_basis <> 'conservative_reservation'
+       or assessment.accounted_microusd <> assessment.reserved_microusd
+       or assessment.provider_started_at is null then
+      raise exception using errcode = '23514',
+        message = 'momo_assessment_provider_review_evidence_invalid_v1';
+    end if;
+    canonical_asset_id := workflow.asset_id;
+    source_asset_id := workflow.asset_id;
+    operation_id := assessment.id;
+    provider_started_at := assessment.provider_started_at;
+    accounted_microusd := assessment.accounted_microusd;
+  else
+    select child.* into candidate
+    from public.veroxa_momo_media_ai_candidates child
+    where child.id = workflow.image_candidate_id
+      and child.restaurant_id = workflow.restaurant_id
+      and child.content_ai_run_id = workflow.content_ai_run_id
+      and child.status = 'failed';
+    select child_run.* into run
+    from public.veroxa_momo_content_ai_runs child_run
+    where child_run.id = workflow.content_ai_run_id
+      and child_run.restaurant_id = workflow.restaurant_id
+      and child_run.source_asset_id = workflow.processing_asset_id;
+    select identity.canonical_asset_id into canonical_asset_id
+    from public.veroxa_momo_media_canonical_identities_v2 identity
+    join public.veroxa_momo_media_asset_identity_links_v2 link
+      on link.identity_id = identity.id
+     and link.restaurant_id = identity.restaurant_id
+     and link.asset_id = run.source_asset_id
+    where identity.id = run.automation_identity_id
+      and identity.restaurant_id = workflow.restaurant_id;
+    if candidate.id is null or run.id is null or canonical_asset_id is null
+       or not candidate.provider_called
+       or candidate.provider_error_code is distinct from
+         workflow.last_failure_code
+       or candidate.accounting_basis <> 'conservative_reservation'
+       or candidate.accounted_microusd <> candidate.reserved_microusd
+       or candidate.provider_started_at is null then
+      raise exception using errcode = '23514',
+        message = 'momo_image_provider_review_evidence_invalid_v1';
+    end if;
+    source_asset_id := run.source_asset_id;
+    run_id := run.id;
+    operation_id := candidate.id;
+    provider_started_at := candidate.provider_started_at;
+    accounted_microusd := candidate.accounted_microusd;
+  end if;
+
+  review_blockers :=
+    pg_catalog.jsonb_build_array(workflow.last_failure_code);
+  snapshot := pg_catalog.jsonb_build_object(
+    'schemaVersion', 1,
+    'workflowId', workflow.id,
+    'workflowStage', workflow.stage,
+    'workflowState', workflow.state,
+    'sourceAssetId', source_asset_id,
+    'canonicalAssetId', canonical_asset_id,
+    'contentAiRunId', run_id,
+    'providerOperationId', operation_id,
+    'providerStartedAt', provider_started_at,
+    'providerCalled', true,
+    'providerResponseRecorded', false,
+    'accountingBasis', 'conservative_reservation',
+    'accountedMicrousd', accounted_microusd,
+    'secondProviderCallAllowed', false,
+    'externalWriteAllowed', false
+  );
+  canonical := veroxa_private.momo_canonical_json_v1(
+    pg_catalog.jsonb_build_object(
+      'stage', 'provider_review',
+      'policyVersion',
+        'momo-upload-ready-provider-review-2026-08-26-v1',
+      'blockers', review_blockers,
+      'warnings', review_warnings,
+      'evidenceSnapshot', snapshot
+    )
+  );
+  evidence_hash := pg_catalog.encode(extensions.digest(
+    pg_catalog.convert_to(canonical, 'UTF8'), 'sha256'
+  ), 'hex');
+  blocker_hash := pg_catalog.encode(extensions.digest(
+    pg_catalog.convert_to(
+      veroxa_private.momo_canonical_json_v1(review_blockers), 'UTF8'
+    ), 'sha256'
+  ), 'hex');
+  event_hash := pg_catalog.encode(extensions.digest(
+    pg_catalog.convert_to(
+      'momo-upload-ready-provider-review-v1:' || workflow.id::text || ':' ||
+        operation_id::text || ':' || evidence_hash,
+      'UTF8'
+    ), 'sha256'
+  ), 'hex');
+
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+    'momo-provider-review-v1:' || workflow.restaurant_id::text || ':' ||
+      canonical_asset_id::text,
+    0
+  ));
+  select event.* into existing_event
+  from public.veroxa_momo_exception_events_v2 event
+  where event.restaurant_id = workflow.restaurant_id
+    and event.event_idempotency_sha256 = event_hash;
+  if existing_event.id is not null then
+    return existing_event.incident_id;
+  end if;
+  select target.* into incident
+  from public.veroxa_momo_exception_incidents_v2 target
+  where target.restaurant_id = workflow.restaurant_id
+    and target.canonical_asset_id = canonical_asset_id
+    and target.stage = 'provider_review'
+    and target.policy_version =
+      'momo-upload-ready-provider-review-2026-08-26-v1'
+    and target.status = 'open'
+  for update;
+  if incident.id is null then
+    event_kind := 'opened';
+    insert into public.veroxa_momo_exception_incidents_v2 (
+      restaurant_id, canonical_asset_id, stage, policy_version,
+      blocker_set_sha256, blockers, warnings, evidence_sha256
+    ) values (
+      workflow.restaurant_id, canonical_asset_id, 'provider_review',
+      'momo-upload-ready-provider-review-2026-08-26-v1',
+      blocker_hash, review_blockers, review_warnings, evidence_hash
+    ) returning * into incident;
+  else
+    event_kind := 'repeated';
+    update public.veroxa_momo_exception_incidents_v2 target
+    set blocker_set_sha256 = blocker_hash,
+        blockers = review_blockers,
+        warnings = review_warnings,
+        evidence_sha256 = evidence_hash,
+        occurrence_count = target.occurrence_count + 1,
+        last_seen_at = pg_catalog.clock_timestamp()
+    where target.id = incident.id
+    returning target.* into incident;
+  end if;
+  insert into public.veroxa_momo_exception_events_v2 (
+    incident_id, restaurant_id, canonical_asset_id, source_asset_id,
+    content_ai_run_id, stage, event_kind, policy_version, blockers,
+    warnings, evidence_snapshot, evidence_canonical, evidence_sha256,
+    event_idempotency_sha256
+  ) values (
+    incident.id, workflow.restaurant_id, canonical_asset_id,
+    source_asset_id, run_id, 'provider_review', event_kind,
+    'momo-upload-ready-provider-review-2026-08-26-v1', review_blockers,
+    review_warnings, snapshot, canonical, evidence_hash, event_hash
+  );
+  insert into veroxa_private.momo_upload_ready_provider_reviews_v1 (
+    workflow_id, incident_id, provider_operation_kind,
+    provider_operation_id, provider_started_at, accounted_microusd
+  ) values (
+    workflow.id, incident.id, workflow.stage, operation_id,
+    provider_started_at, accounted_microusd
+  ) on conflict (workflow_id) do nothing;
+  if not exists (
+    select 1
+    from veroxa_private.momo_upload_ready_provider_reviews_v1 review
+    where review.workflow_id = workflow.id
+      and review.incident_id = incident.id
+      and review.provider_operation_kind = workflow.stage
+      and review.provider_operation_id = operation_id
+      and review.provider_started_at = provider_started_at
+      and review.accounted_microusd = accounted_microusd
+      and review.resolution_state = 'provider_review_required'
+      and not review.second_provider_call_allowed
+      and not review.external_write_allowed
+  ) then
+    raise exception using errcode = '23505',
+      message = 'momo_provider_review_replay_conflict_v1';
+  end if;
+  return incident.id;
+end;
+$$;
+revoke all on function
+  veroxa_private.record_momo_upload_ready_provider_review_v1(uuid)
+  from public, anon, authenticated, service_role;
+
+create or replace function
+  veroxa_private.project_momo_upload_ready_provider_review_v1()
+returns trigger
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+begin
+  if new.event_kind = 'dead_lettered'
+     and new.error_code in (
+       'upload_ready_assessment_provider_result_unreconciled',
+       'upload_ready_image_provider_result_unreconciled'
+     ) then
+    perform veroxa_private.record_momo_upload_ready_provider_review_v1(
+      new.workflow_id
+    );
+  end if;
+  return new;
+end;
+$$;
+revoke all on function
+  veroxa_private.project_momo_upload_ready_provider_review_v1()
+  from public, anon, authenticated, service_role;
+create trigger momo_upload_ready_provider_review_projection_v1
+after insert on veroxa_private.momo_upload_ready_workflow_events_v1
+for each row execute function
+  veroxa_private.project_momo_upload_ready_provider_review_v1();
 
 create or replace function
   veroxa_private.enqueue_momo_upload_ready_workflow_v1(
@@ -932,6 +1398,7 @@ declare
   accepted_nonce boolean;
   retry_seconds integer;
   terminal boolean;
+  provider_review_code text;
 begin
   if p_wake_nonce is null or p_lease_token is null
      or p_wake_nonce = '00000000-0000-0000-0000-000000000000'::uuid
@@ -987,6 +1454,38 @@ begin
     for update;
     if stale.id is null or stale.state <> 'leased'
        or stale.lease_expires_at > pg_catalog.clock_timestamp() then
+      continue;
+    end if;
+    provider_review_code :=
+      veroxa_private.settle_momo_upload_ready_provider_ambiguity_v1(
+        stale.id, stale.lease_token, true
+      );
+    if provider_review_code is not null then
+      update veroxa_private.momo_upload_ready_workflows_v1 target
+      set state = 'dead_letter',
+          next_attempt_at = null,
+          lease_token = null,
+          lease_expires_at = null,
+          last_failure_stage = stale.stage,
+          last_failure_code = provider_review_code,
+          dead_lettered_at = pg_catalog.clock_timestamp(),
+          last_transition_at = pg_catalog.clock_timestamp(),
+          updated_at = pg_catalog.clock_timestamp()
+      where target.id = stale.id
+        and target.state = 'leased'
+        and target.lease_token = stale.lease_token;
+      perform veroxa_private.record_momo_upload_ready_event_v1(
+        stale.id, stale.stage, 'dead_lettered',
+        stale.total_claim_count, null, provider_review_code,
+        pg_catalog.jsonb_build_object(
+          'providerCalled', true,
+          'providerResultReconciled', false,
+          'accountingBasis', 'conservative_reservation',
+          'secondProviderCallAllowed', false
+        ),
+        'provider-review-lease-expired:' || stale.stage || ':' ||
+          stale.total_claim_count::text
+      );
       continue;
     end if;
     terminal := stale.stage_attempt_count >= stale.max_stage_attempts
@@ -2372,6 +2871,7 @@ declare
   terminal boolean;
   terminal_lifecycle boolean;
   provider_called boolean := false;
+  provider_review_code text;
 begin
   if p_stage not in ('assessment','association','image')
      or p_error_code is null
@@ -2400,6 +2900,29 @@ begin
      or workflow.lease_expires_at <= pg_catalog.clock_timestamp() then
     raise exception using errcode = '40001',
       message = 'momo_upload_ready_failure_lease_invalid_v1';
+  end if;
+
+  if p_error_code in (
+       'upload_ready_assessment_provider_result_unreconciled',
+       'upload_ready_image_provider_result_unreconciled'
+     ) then
+    if p_retryable or not (
+         (p_stage = 'assessment' and p_error_code =
+           'upload_ready_assessment_provider_result_unreconciled')
+         or (p_stage = 'image' and p_error_code =
+           'upload_ready_image_provider_result_unreconciled')
+       ) then
+      raise exception using errcode = '23514',
+        message = 'momo_provider_review_failure_contract_invalid_v1';
+    end if;
+    provider_review_code :=
+      veroxa_private.settle_momo_upload_ready_provider_ambiguity_v1(
+        workflow.id, workflow.lease_token, false
+      );
+    if provider_review_code is distinct from p_error_code then
+      raise exception using errcode = '40001',
+        message = 'momo_provider_review_state_refresh_required_v1';
+    end if;
   end if;
 
   if p_stage = 'assessment' then

@@ -10,6 +10,10 @@ import {
   type MomoContentAiPackageOutput,
   type MomoContentPlatform,
 } from "./momo-content-ai-contract.ts";
+import {
+  parseMomoTeamUploadReadyMonitor,
+  type MomoTeamUploadReadyMonitor,
+} from "./momo-upload-ready-monitor.ts";
 
 export type MomoWorkspaceSection =
   | "dashboard"
@@ -45,6 +49,7 @@ export type MomoContact = {
   phone: string | null;
   is_primary: boolean;
   status: string;
+  subject_snapshot_sha256?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -312,6 +317,7 @@ export type MomoExceptionIncidentV2 = {
     | "media_intake"
     | "rights_reconciliation"
     | "automation_reservation"
+    | "provider_review"
     | "content_processing"
     | "content_validation";
   policy_version: string;
@@ -821,6 +827,12 @@ export type MomoActivationDecision = {
   created_at: string;
 };
 
+export type MomoTeamPlatformWorkflowGate = {
+  profile_lock_recorded: boolean;
+  canonical_ready_proof_recorded: boolean;
+  connected_platform_workflow_available: boolean;
+};
+
 export type MomoWorkspaceData = {
   truth: MomoTruthField[];
   contacts: MomoContact[];
@@ -867,6 +879,8 @@ export type MomoWorkspaceData = {
   recovery: MomoRecoveryRun[];
   contentInputs: MomoContentInputLedgerEntry[];
   activationDecisions: MomoActivationDecision[];
+  uploadReadyTeamMonitor: MomoTeamUploadReadyMonitor[];
+  teamPlatformWorkflowGate: MomoTeamPlatformWorkflowGate | null;
 };
 
 export const emptyMomoWorkspaceData = (): MomoWorkspaceData => ({
@@ -915,7 +929,38 @@ export const emptyMomoWorkspaceData = (): MomoWorkspaceData => ({
   recovery: [],
   contentInputs: [],
   activationDecisions: [],
+  uploadReadyTeamMonitor: [],
+  teamPlatformWorkflowGate: null,
 });
+
+export function parseMomoTeamPlatformWorkflowGate(
+  value: unknown,
+): MomoTeamPlatformWorkflowGate | null {
+  const rows = Array.isArray(value) ? value : value ? [value] : [];
+  if (rows.length !== 1 || !rows[0] || typeof rows[0] !== "object") {
+    return null;
+  }
+  const row = rows[0] as Record<string, unknown>;
+  if (
+    Object.keys(row).sort().join(",") !== [
+      "canonical_ready_proof_recorded",
+      "connected_platform_workflow_available",
+      "profile_lock_recorded",
+    ].sort().join(",") ||
+    typeof row.profile_lock_recorded !== "boolean" ||
+    typeof row.canonical_ready_proof_recorded !== "boolean" ||
+    typeof row.connected_platform_workflow_available !== "boolean" ||
+    row.connected_platform_workflow_available !==
+      (row.profile_lock_recorded && row.canonical_ready_proof_recorded)
+  ) return null;
+  return {
+    profile_lock_recorded: row.profile_lock_recorded,
+    canonical_ready_proof_recorded:
+      row.canonical_ready_proof_recorded,
+    connected_platform_workflow_available:
+      row.connected_platform_workflow_available,
+  };
+}
 
 type QueryDefinition = {
   key: keyof MomoWorkspaceData;
@@ -927,6 +972,7 @@ type QueryDefinition = {
   secondaryAscending?: boolean;
   limit?: number;
   equals?: Record<string, string | boolean>;
+  notEquals?: Record<string, string | boolean>;
   isNull?: string | readonly string[];
 };
 
@@ -958,6 +1004,7 @@ const intelligenceQueries: QueryDefinition[] = [
     table: "veroxa_confirmations",
     columns:
       "id, restaurant_id, subject_type, subject_id, confirmation_kind, decision, proposed_value, notes, status, submitted_by, reviewed_by, reviewed_at, created_at, updated_at",
+    notEquals: { subject_type: "contact" },
     order: "created_at",
     ascending: false,
   },
@@ -1372,6 +1419,9 @@ export function hydrateMomoClientSnapshot(
     phone: item.phone ? String(item.phone) : null,
     is_primary: Boolean(item.isPrimary),
     status: String(item.status),
+    subject_snapshot_sha256: isMomoContentHash(item.subjectSnapshotSha256)
+      ? item.subjectSnapshotSha256
+      : null,
     created_at: "",
     updated_at: "",
   }));
@@ -1401,7 +1451,9 @@ export function hydrateMomoClientSnapshot(
   })).filter(
     (item) =>
       item.subject_type !== "onboarding_step" &&
-      item.confirmation_kind !== "onboarding",
+      item.confirmation_kind !== "onboarding" &&
+      item.subject_type !== "contact" &&
+      item.confirmation_kind !== "contact",
   );
   for (const item of rows(raw.media)) {
     const assetId = String(item.id);
@@ -2325,6 +2377,10 @@ export async function loadMomoWorkspaceData(
         .eq("restaurant_id", restaurantId);
       for (const [column, value] of Object.entries(definition.equals ?? {}))
         query = query.eq(column, value);
+      for (const [column, value] of Object.entries(
+        definition.notEquals ?? {},
+      ))
+        query = query.neq(column, value);
       const nullColumns =
         typeof definition.isNull === "string"
           ? [definition.isNull]
@@ -2352,9 +2408,38 @@ export async function loadMomoWorkspaceData(
   result.confirmations = result.confirmations.filter(
     (item) =>
       item.subject_type !== "onboarding_step" &&
-      item.confirmation_kind !== "onboarding",
+      item.confirmation_kind !== "onboarding" &&
+      item.subject_type !== "contact" &&
+      item.confirmation_kind !== "contact",
   );
   result.aiJobs = filterMomoRoutineAiJobs(result.aiJobs, result.media);
+  if (section === "dashboard" || section === "media") {
+    const monitorResponse = await client.rpc(
+      "veroxa_momo_team_upload_ready_monitor_v1",
+      { p_restaurant_id: restaurantId },
+    );
+    const monitor = monitorResponse.error
+      ? null
+      : parseMomoTeamUploadReadyMonitor(monitorResponse.data);
+    const mediaIds = new Set(result.media.map((item) => item.id));
+    if (!monitor || monitor.some((item) => !mediaIds.has(item.asset_id))) {
+      throw new Error("workspace_data_unavailable");
+    }
+    result.uploadReadyTeamMonitor = monitor;
+  }
+  if (["dashboard", "intelligence", "connections", "readiness"].includes(
+    section,
+  )) {
+    const gateResponse = await client.rpc(
+      "veroxa_momo_team_platform_workflow_gate_v1",
+      { p_restaurant_id: restaurantId },
+    );
+    const gate = gateResponse.error
+      ? null
+      : parseMomoTeamPlatformWorkflowGate(gateResponse.data);
+    if (!gate) throw new Error("workspace_data_unavailable");
+    result.teamPlatformWorkflowGate = gate;
+  }
   if (shouldLoadReadyVariantsV2 && result.veroxaReadyPackagesV2.length > 0) {
     const readyPackageIds = result.veroxaReadyPackagesV2.map((item) => item.id);
     const definition = contentQueries.find(
@@ -2931,14 +3016,12 @@ export async function submitMomoConfirmation(input: {
   restaurantId: string;
   subjectType:
     | "truth_field"
-    | "contact"
     | "presence_profile"
     | "media_rights"
     | "content_item";
   subjectId: string;
   confirmationKind:
     | "business_truth"
-    | "contact"
     | "presence"
     | "usage_rights"
     | "content_direction";
@@ -2962,65 +3045,221 @@ export async function submitMomoConfirmation(input: {
   if (error || !data) throw new Error("confirmation_save_failed");
 }
 
+export type MomoOwnerContactValue = {
+  name: string;
+  email: string | null;
+  phone: string | null;
+  isPrimary: boolean;
+};
+
+export type MomoOwnerContactConfirmationResult = {
+  confirmationId: string;
+  contactId: string;
+  status: "approved";
+  appliedSubjectSnapshotSha256: string;
+  appliedAt: string;
+};
+
+const momoContactRpcMessage = (error: unknown): string =>
+  error && typeof error === "object" && "message" in error &&
+  typeof error.message === "string"
+    ? error.message
+    : "";
+
+const momoContactRpcWasRejected = (error: unknown): boolean =>
+  Boolean(
+    error &&
+      typeof error === "object" &&
+      "code" in error &&
+      typeof error.code === "string" &&
+      /^[0-9A-Z]{5}$/u.test(error.code),
+  );
+
+export async function applyMomoOwnerContactConfirmation(input: {
+  restaurantId: string;
+  contactId: string;
+  expectedSubjectSnapshotSha256: string;
+  decision: "confirm" | "correct";
+  proposedValue: MomoOwnerContactValue | null;
+  notes?: string;
+  clientIdempotencyKey: string;
+}): Promise<MomoOwnerContactConfirmationResult> {
+  if (
+    !isMomoContentUuid(input.restaurantId) ||
+    !isMomoContentUuid(input.contactId) ||
+    !isMomoContentHash(input.expectedSubjectSnapshotSha256) ||
+    !isMomoContentUuid(input.clientIdempotencyKey) ||
+    (input.decision === "confirm" && input.proposedValue !== null) ||
+    (input.decision === "correct" && input.proposedValue === null) ||
+    (input.notes?.trim().length ?? 0) > 2000
+  ) {
+    throw new Error("owner_contact_confirmation_invalid");
+  }
+  const client = requiredClient();
+  const parameters = {
+    p_restaurant_id: input.restaurantId.toLowerCase(),
+    p_contact_id: input.contactId.toLowerCase(),
+    p_expected_subject_snapshot_sha256:
+      input.expectedSubjectSnapshotSha256,
+    p_decision: input.decision,
+    p_proposed_value: input.proposedValue,
+    p_notes: input.notes?.trim() || null,
+    p_client_idempotency_key: input.clientIdempotencyKey.toLowerCase(),
+  };
+  let response = await client.rpc(
+    "veroxa_owner_apply_contact_confirmation_v1",
+    parameters,
+  );
+  if (
+    response.error &&
+    momoContactRpcMessage(response.error).includes(
+      "contact_subject_changed_refresh_required",
+    )
+  ) {
+    throw new Error("owner_contact_confirmation_stale");
+  }
+  if (response.error && !momoContactRpcWasRejected(response.error)) {
+    response = await client.rpc(
+      "veroxa_owner_apply_contact_confirmation_v1",
+      parameters,
+    );
+  }
+  if (
+    response.error &&
+    momoContactRpcMessage(response.error).includes(
+      "contact_subject_changed_refresh_required",
+    )
+  ) {
+    throw new Error("owner_contact_confirmation_stale");
+  }
+  if (response.error) {
+    throw new Error(
+      momoContactRpcWasRejected(response.error)
+        ? "owner_contact_confirmation_failed"
+        : "owner_contact_confirmation_uncertain",
+    );
+  }
+  const data = response.data;
+  const raw = Array.isArray(data) ? (data.length === 1 ? data[0] : null) : data;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("owner_contact_confirmation_uncertain");
+  }
+  const row = raw as Record<string, unknown>;
+  if (
+    Object.keys(row).sort().join(",") !==
+      "applied_at,applied_subject_snapshot_sha256,confirmation_id,contact_id,status" ||
+    !isMomoContentUuid(row.confirmation_id) ||
+    !isMomoContentUuid(row.contact_id) ||
+    row.contact_id.toLowerCase() !== input.contactId.toLowerCase() ||
+    row.status !== "approved" ||
+    !isMomoContentHash(row.applied_subject_snapshot_sha256) ||
+    typeof row.applied_at !== "string" ||
+    Number.isNaN(Date.parse(row.applied_at))
+  ) {
+    throw new Error("owner_contact_confirmation_uncertain");
+  }
+  return {
+    confirmationId: row.confirmation_id.toLowerCase(),
+    contactId: row.contact_id.toLowerCase(),
+    status: "approved",
+    appliedSubjectSnapshotSha256: row.applied_subject_snapshot_sha256,
+    appliedAt: row.applied_at,
+  };
+}
+
+export async function registerMomoPrimaryContactV2(input: {
+  restaurantId: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  clientIdempotencyKey: string;
+}): Promise<string> {
+  if (
+    !isMomoContentUuid(input.restaurantId) ||
+    !isMomoContentUuid(input.clientIdempotencyKey)
+  ) {
+    throw new Error("contact_save_failed");
+  }
+  const client = requiredClient();
+  const parameters = {
+    p_restaurant_id: input.restaurantId.toLowerCase(),
+    p_name: input.name.trim(),
+    p_email: input.email,
+    p_phone: input.phone,
+    p_client_idempotency_key: input.clientIdempotencyKey.toLowerCase(),
+  };
+  let response = await client.rpc(
+    "veroxa_register_primary_contact_v2",
+    parameters,
+  );
+  if (response.error && !momoContactRpcWasRejected(response.error)) {
+    response = await client.rpc(
+      "veroxa_register_primary_contact_v2",
+      parameters,
+    );
+  }
+  if (response.error) {
+    throw new Error(
+      momoContactRpcWasRejected(response.error)
+        ? "contact_save_failed"
+        : "owner_contact_confirmation_uncertain",
+    );
+  }
+  if (!isMomoContentUuid(response.data)) {
+    throw new Error("owner_contact_confirmation_uncertain");
+  }
+  return response.data.toLowerCase();
+}
+
 export async function saveMomoContact(input: {
   restaurantId: string;
   existingId?: string;
-  existingStatus?: string;
-  contactKind: string;
   name: string;
   email?: string;
   phone?: string;
   isPrimary: boolean;
-  role: "team" | "client";
+  expectedSubjectSnapshotSha256?: string;
+  decision?: "confirm" | "correct";
+  idempotencyKey?: string;
 }): Promise<void> {
-  const client = requiredClient();
   const proposed = {
-    contact_kind: input.contactKind,
     name: input.name.trim(),
     email: input.email?.trim().toLowerCase() || null,
     phone: input.phone?.trim() || null,
     is_primary: input.isPrimary,
   };
-  if (input.role === "client") {
-    if (!input.existingId) {
-      const bootstrap = await client.rpc("veroxa_register_primary_contact_v1", {
-        p_restaurant_id: input.restaurantId,
-        p_name: proposed.name,
-        p_email: proposed.email,
-        p_phone: proposed.phone,
-      });
-      if (bootstrap.error || !bootstrap.data)
-        throw new Error("contact_save_failed");
-      return;
-    }
-    return submitMomoConfirmation({
+  if (!input.existingId) {
+    await registerMomoPrimaryContactV2({
       restaurantId: input.restaurantId,
-      subjectType: "contact",
-      subjectId: input.existingId,
-      confirmationKind: "contact",
-      decision: "correct",
-      proposedValue: {
-        name: proposed.name,
-        email: proposed.email,
-        phone: proposed.phone,
-        isPrimary: proposed.is_primary,
-      },
-      notes: "Owner submitted a contact correction.",
+      name: proposed.name,
+      email: proposed.email,
+      phone: proposed.phone,
+      clientIdempotencyKey: input.idempotencyKey || "",
     });
+    return;
   }
-  if (input.existingId && input.existingStatus === "owner_confirmed") {
-    throw new Error("owner_confirmation_locked");
-  }
-  const response = await client.rpc("veroxa_save_momo_contact_prefill_v1", {
-    p_restaurant_id: input.restaurantId,
-    p_contact_id: input.existingId || null,
-    p_contact_kind: proposed.contact_kind,
-    p_name: proposed.name,
-    p_email: proposed.email,
-    p_phone: proposed.phone,
-    p_is_primary: proposed.is_primary,
+  const decision = input.decision || "correct";
+  await applyMomoOwnerContactConfirmation({
+    restaurantId: input.restaurantId,
+    contactId: input.existingId,
+    expectedSubjectSnapshotSha256:
+      input.expectedSubjectSnapshotSha256 || "",
+    decision,
+    proposedValue:
+      decision === "correct"
+        ? {
+            name: proposed.name,
+            email: proposed.email,
+            phone: proposed.phone,
+            isPrimary: proposed.is_primary,
+          }
+        : null,
+    notes:
+      decision === "correct"
+        ? "Restaurant owner corrected this contact directly."
+        : undefined,
+    clientIdempotencyKey: input.idempotencyKey || "",
   });
-  if (response.error || !response.data) throw new Error("contact_save_failed");
 }
 
 export async function updateMomoPresenceProfile(input: {

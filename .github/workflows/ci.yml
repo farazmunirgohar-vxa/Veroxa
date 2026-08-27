@@ -23,18 +23,6 @@ on:
   push:
     branches:
       - main
-  issue_comment:
-    types:
-      - created
-      - edited
-      - deleted
-  issues:
-    types:
-      - edited
-      - closed
-      - reopened
-      - locked
-      - unlocked
 
 permissions:
   actions: read
@@ -48,10 +36,6 @@ concurrency:
 
 jobs:
   checks:
-    if: >-
-      github.event_name != 'issue_comment' && github.event_name != 'issues' ||
-      github.event.issue.user.login == github.repository_owner &&
-      github.event.issue.number == 222
     name: CI Checks
     runs-on: ubuntu-latest
     timeout-minutes: 20

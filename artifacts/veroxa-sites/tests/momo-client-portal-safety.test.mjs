@@ -80,6 +80,23 @@ test("the real dedicated Client portal exposes truthful list/thread states and s
     "malformed thread RPC payloads must not collapse to an empty conversation");
 });
 
+test("connected-platform navigation and decisions stay absent from Client until upload-to-Ready is proven", async () => {
+  const [route, portal, shell] = await Promise.all([
+    readApp("client/[[...slug]]/page.tsx"),
+    readApp("momo-client-portal.tsx"),
+    readApp("page.tsx"),
+  ]);
+  for (const source of [route, portal, shell]) assert.doesNotMatch(source, /\/client\/services/u);
+  for (const marker of [
+    'services: "Platforms"', 'view === "services"', "Open connected platforms",
+    "Review platforms", "function Services(", "decideMomoClientAction",
+    "revokeMomoClientAction",
+  ]) assert.ok(!portal.includes(marker), `${marker} must stay outside Client`);
+  assert.match(route,
+    /if \(!allowedPaths\.has\(requestedPath\)\) redirect\("\/client\/dashboard"\)/u,
+    "a bookmarked retired platform path must fail closed to the Client dashboard");
+});
+
 test("dedicated Client request and message attempts retire keys only after exact readback", async () => {
   const [portal, data] = await Promise.all([
     readApp("momo-client-portal.tsx"),

@@ -12,11 +12,13 @@ import {
   MOMO_READY_V3_SCHEDULING_ATTESTATION,
 } from "../app/momo-content-ai-contract.ts";
 import {
+  hydrateMomoClientSnapshot,
   momoReadyReviewAllowsSchedulingHandoff,
   momoReadyReviewCanApproveForScheduling,
   momoReadyReviewCanReject,
   parseMomoReadyReviewStatusV3,
 } from "../app/momo-data.ts";
+import { parseMomoClientSnapshot } from "../app/momo-client-data.ts";
 
 const migrationUrl = new URL(
   "../supabase/migrations/20260824120000_momo_owner_truth_and_ready_workflow_v3.sql",
@@ -92,9 +94,21 @@ test("Momo's complete owner-confirmed profile is locked against Team prefills", 
     profileLockMigration,
     /restaurant\.status = 'active'::public\.veroxa_account_status_v1/u,
   );
-  assert.match(profileLockMigration, /field\.is_current/u);
-  assert.match(profileLockMigration, /field\.status is distinct from 'owner_confirmed'/u);
-  assert.match(profileLockMigration, /field\.evidence_class is distinct from 'real_owner'/u);
+  assert.equal(MOMO_OWNER_TRUTH_FIELD_INPUTS.length, 18);
+  for (const [fieldKey] of MOMO_OWNER_TRUTH_FIELD_INPUTS) {
+    assert.ok(
+      profileLockMigration.includes(`'${fieldKey}'`),
+      `${fieldKey} must remain in the permanent profile-completion contract`,
+    );
+  }
+  assert.match(profileLockMigration,
+    /momo_complete_canonical_profile_owner_v1[\s\S]*?pg_catalog\.count\(\*\) = 18[\s\S]*?pg_catalog\.array_agg\(field\.field_key order by field\.field_key\)/u);
+  assert.match(profileLockMigration,
+    /pg_catalog\.bool_and\([\s\S]*?field\.status = 'owner_confirmed'[\s\S]*?field\.evidence_class = 'real_owner'[\s\S]*?field\.owner_confirmed_by is not null[\s\S]*?field\.owner_confirmed_at is not null/u);
+  assert.match(profileLockMigration,
+    /pg_catalog\.count\(distinct field\.owner_confirmed_by\) = 1/u);
+  assert.match(profileLockMigration, /momo_complete_profile_canonical_fields_required/u);
+  assert.match(profileLockMigration, /momo_complete_profile_owner_confirmation_incomplete/u);
   assert.match(
     profileLockMigration,
     /create table veroxa_private\.momo_client_owned_profile_locks_v1/u,
@@ -145,7 +159,24 @@ test("Momo's complete owner-confirmed profile is locked against Team prefills", 
   );
   assert.match(
     profileLockMigration,
+    /revoke all on function\s+veroxa_private\.momo_complete_canonical_profile_owner_v1\(uuid\)[\s\S]*?from public, anon, authenticated, service_role/u,
+  );
+  assert.match(
+    profileLockMigration,
     /revoke all on table\s+veroxa_private\.momo_client_owned_profile_locks_v1\s+from public, anon, authenticated, service_role/u,
+  );
+  const ownerWrapper = profileLockMigration.slice(
+    profileLockMigration.indexOf(
+      "create or replace function public.veroxa_owner_confirm_all_truth_v2",
+    ),
+    profileLockMigration.indexOf(
+      "create or replace function public.veroxa_create_truth_revisions_v1",
+    ),
+  );
+  assert.ok(
+    ownerWrapper.indexOf("pg_advisory_xact_lock") <
+      ownerWrapper.indexOf("momo_owner_confirm_all_truth_unchecked_v2"),
+    "the exact 18-field profile snapshot must be serialized before delegation",
   );
 });
 
@@ -177,7 +208,7 @@ test("only the Client Portal exposes owner confirmation; Team profile is disable
   assert.match(operatingCenter, /Restaurant profile is restaurant-owned/u);
   assert.match(
     operatingCenter,
-    /useState<MomoProfileSection>\(role === "team" \? "owner" : "profile"\)/u,
+    /useState<MomoProfileSection>\(\s*role === "team" \? "owner" : "profile",?\s*\)/u,
   );
   assert.doesNotMatch(teamProfileForm, /TEAM PREFILL/u);
   assert.doesNotMatch(teamProfileForm, /Save Team prefill/u);
@@ -187,6 +218,124 @@ test("only the Client Portal exposes owner confirmation; Team profile is disable
   assert.doesNotMatch(
     operatingCenter,
     /confirmation queued for Team review\.`\)\}>Confirm as shown/u,
+  );
+});
+
+test("Client contact confirmation is atomic, snapshot-bound, and never queued for Team", () => {
+  const contactForm = operatingCenter.slice(
+    operatingCenter.indexOf("function ContactForm"),
+    operatingCenter.indexOf("function MediaPanel"),
+  );
+  assert.match(clientData, /veroxa_register_primary_contact_v2/u);
+  assert.match(clientData, /veroxa_owner_apply_contact_confirmation_v1/u);
+  assert.match(
+    clientData,
+    /p_expected_subject_snapshot_sha256:\s*input\.expectedSubjectSnapshotSha256/u,
+  );
+  assert.match(
+    clientData,
+    /p_client_idempotency_key:\s*input\.clientIdempotencyKey\.toLowerCase\(\)/u,
+  );
+  assert.match(
+    clientData,
+    /"applied_at,applied_subject_snapshot_sha256,confirmation_id,contact_id,status"/u,
+  );
+  assert.match(workspaceData, /veroxa_register_primary_contact_v2/u);
+  assert.match(workspaceData, /veroxa_owner_apply_contact_confirmation_v1/u);
+  assert.match(workspaceData, /item\.subject_type !== "contact"/u);
+  assert.match(
+    workspaceData,
+    /key:\s*"confirmations"[\s\S]*?notEquals:\s*\{ subject_type: "contact" \}/u,
+  );
+  assert.match(clientData, /row\.subjectType !== "contact"/u);
+  assert.doesNotMatch(
+    clientData + workspaceData,
+    /veroxa_save_momo_contact_prefill_v1/u,
+  );
+  assert.match(clientPortal, /applyMomoClientContactConfirmation/u);
+  assert.match(clientPortal, /registerMomoClientPrimaryContact/u);
+  assert.match(clientPortal, /contact\.subjectSnapshotSha256/u);
+  assert.match(clientPortal, /setIdempotencyKey\(crypto\.randomUUID\(\)\)/u);
+  assert.match(clientPortal, /clientIdempotencyKey:\s*idempotencyKey/u);
+  assert.match(
+    clientPortal,
+    /await refresh\(\{ showLoading: false, requireFresh: true \}\)/u,
+  );
+  assert.match(clientData, /owner_contact_confirmation_stale/u);
+  assert.match(clientData, /owner_contact_confirmation_uncertain/u);
+  assert.match(clientData, /momoContactRpcWasRejected/u);
+  assert.match(
+    clientPortal,
+    /Team Faraz cannot apply them\./u,
+  );
+  assert.match(contactForm, /applyMomoOwnerContactConfirmation/u);
+  assert.match(contactForm, /contact\.status !== "owner_confirmed"/u);
+  assert.match(contactForm, /!contact\.is_primary/u);
+  assert.doesNotMatch(contactForm, /submitMomoConfirmation/u);
+  assert.doesNotMatch(
+    contactForm,
+    /role === "team"|TEAM PREFILL|Save contact prefill/u,
+  );
+  assert.doesNotMatch(
+    clientPortal + contactForm,
+    /Contact (?:confirmation|correction)[^\n.]*Team review/iu,
+  );
+  assert.doesNotMatch(
+    clientData,
+    /subjectType:\s*"truth_field"\s*\|\s*"contact"/u,
+  );
+
+  const snapshotSha256 = hash("contact-snapshot");
+  const contact = {
+    id: uuid(90),
+    kind: "owner",
+    name: "Restaurant owner",
+    email: "owner@example.com",
+    phone: null,
+    isPrimary: true,
+    status: "team_prefilled",
+    subjectSnapshotSha256: snapshotSha256,
+  };
+  assert.equal(
+    parseMomoClientSnapshot({ profile: { contacts: [contact] } }).profile
+      .contacts[0].subjectSnapshotSha256,
+    snapshotSha256,
+  );
+  assert.equal(
+    hydrateMomoClientSnapshot(
+      { profile: { contacts: [contact] } },
+      uuid(91),
+    ).contacts[0].subject_snapshot_sha256,
+    snapshotSha256,
+  );
+  assert.equal(
+    parseMomoClientSnapshot({
+      profile: {
+        contacts: [{ ...contact, subjectSnapshotSha256: "not-a-hash" }],
+      },
+    }).profile.contacts[0].subjectSnapshotSha256,
+    null,
+  );
+  const legacyContactDecision = {
+    id: uuid(92),
+    subjectType: "contact",
+    subjectId: contact.id,
+    kind: "contact",
+    decision: "confirm",
+    status: "pending",
+    submittedAt: "2026-08-26T12:00:00.000Z",
+  };
+  assert.deepEqual(
+    parseMomoClientSnapshot({ confirmations: [legacyContactDecision] })
+      .decisions,
+    [],
+  );
+  assert.deepEqual(
+    hydrateMomoClientSnapshot(
+      { confirmations: [legacyContactDecision] },
+      uuid(91),
+    ).confirmations,
+    [],
   );
 });
 

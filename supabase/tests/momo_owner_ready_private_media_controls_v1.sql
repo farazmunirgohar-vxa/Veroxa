@@ -63,6 +63,8 @@ begin
 
   foreach function_name in array array[
     'public.veroxa_submit_momo_confirmation_v1(uuid,text,uuid,text,text,jsonb,text)',
+    'public.veroxa_owner_apply_contact_confirmation_v1(uuid,uuid,text,text,jsonb,text,uuid)',
+    'public.veroxa_register_primary_contact_v2(uuid,text,text,text,uuid)',
     'public.veroxa_owner_truth_subject_snapshots_v1(uuid)',
     'public.veroxa_owner_confirm_all_truth_v2(uuid,jsonb)',
     'public.veroxa_momo_ready_review_status_v2(uuid,uuid)',
@@ -221,6 +223,24 @@ begin
 
   function_source := pg_catalog.pg_get_functiondef(to_regprocedure(
     'public.veroxa_submit_momo_confirmation_v1(uuid,text,uuid,text,text,jsonb,text)'
+  ));
+  if position('submit_momo_confirmation_pre_platform_gate_v1'
+       in function_source) = 0
+     or position('momo_team_platform_workflow_gate_v1'
+       in function_source) = 0 then
+    raise exception 'Confirmation wrapper lost the platform-gate delegate';
+  end if;
+  function_source := pg_catalog.pg_get_functiondef(to_regprocedure(
+    'veroxa_private.submit_momo_confirmation_pre_platform_gate_v1(uuid,text,uuid,text,text,jsonb,text)'
+  ));
+  if position('veroxa_submit_momo_confirmation_pre_contact_atomic_v1'
+       in function_source) = 0
+     or position('contact_decision_requires_atomic_real_owner_client'
+       in function_source) = 0 then
+    raise exception 'Platform predecessor lost atomic contact boundary';
+  end if;
+  function_source := pg_catalog.pg_get_functiondef(to_regprocedure(
+    'veroxa_private.veroxa_submit_momo_confirmation_pre_contact_atomic_v1(uuid,text,uuid,text,text,jsonb,text)'
   ));
   if position('for share' in lower(function_source)) = 0
      or position('truth_subject_changed_refresh_required'
@@ -535,6 +555,7 @@ declare
   stale_confirmation_id uuid;
   owner_confirmation_id uuid;
   snapshot_sha256 text;
+  owner_truth_items jsonb;
 begin
   insert into public.veroxa_restaurants (id, name, city, state, status)
   values (
@@ -586,15 +607,89 @@ begin
       'details', 'Rollback-only owner truth control fixture.'
     )
   );
-  submitted_truth_id := (public.veroxa_create_truth_revisions_v1(
+  perform public.veroxa_create_truth_revisions_v1(
     restaurant_id,
-    jsonb_build_array(jsonb_build_object(
-      'field_key', 'brand.voice',
-      'section', 'brand',
-      'value_json', '{"text":"Warm and specific"}'::jsonb,
-      'source', 'team'
-    ))
-  ))[1];
+    jsonb_build_array(
+      jsonb_build_object(
+        'field_key', 'brand.voice', 'section', 'brand',
+        'value_json', '{"text":"Warm and specific"}'::jsonb,
+        'source', 'team'
+      ),
+      jsonb_build_object(
+        'field_key', 'address.primary', 'section', 'address',
+        'value_json', '{"text":"123 Fixture Street"}'::jsonb
+      ),
+      jsonb_build_object(
+        'field_key', 'brand.positioning', 'section', 'brand',
+        'value_json', '{"text":"Neighborhood restaurant"}'::jsonb
+      ),
+      jsonb_build_object(
+        'field_key', 'claims.dietary', 'section', 'claims',
+        'value_json', '["vegetarian options"]'::jsonb
+      ),
+      jsonb_build_object(
+        'field_key', 'claims.halal', 'section', 'claims',
+        'value_json', '["false"]'::jsonb
+      ),
+      jsonb_build_object(
+        'field_key', 'goals.audience', 'section', 'goals',
+        'value_json', '["local diners"]'::jsonb
+      ),
+      jsonb_build_object(
+        'field_key', 'goals.customer_action', 'section', 'goals',
+        'value_json', '["visit the restaurant"]'::jsonb
+      ),
+      jsonb_build_object(
+        'field_key', 'goals.primary', 'section', 'goals',
+        'value_json', '["share current food"]'::jsonb
+      ),
+      jsonb_build_object(
+        'field_key', 'hours.regular', 'section', 'hours',
+        'value_json', '{"text":"Daily 11 AM to 9 PM"}'::jsonb
+      ),
+      jsonb_build_object(
+        'field_key', 'hours.special', 'section', 'hours',
+        'value_json', '{"text":"No special hours"}'::jsonb
+      ),
+      jsonb_build_object(
+        'field_key', 'identity.cuisine', 'section', 'identity',
+        'value_json', '{"text":"Nepalese"}'::jsonb
+      ),
+      jsonb_build_object(
+        'field_key', 'identity.display_name', 'section', 'identity',
+        'value_json', '{"text":"Owner Ready Private Controls"}'::jsonb
+      ),
+      jsonb_build_object(
+        'field_key', 'identity.legal_name', 'section', 'identity',
+        'value_json', '{"text":"Owner Ready Private Controls LLC"}'::jsonb
+      ),
+      jsonb_build_object(
+        'field_key', 'menu.primary', 'section', 'menu',
+        'value_json', '{"text":"Current fixture menu"}'::jsonb
+      ),
+      jsonb_build_object(
+        'field_key', 'phone.primary', 'section', 'phone',
+        'value_json', '{"text":"210-555-0100"}'::jsonb
+      ),
+      jsonb_build_object(
+        'field_key', 'services.active', 'section', 'services',
+        'value_json', '["dine-in"]'::jsonb
+      ),
+      jsonb_build_object(
+        'field_key', 'services.catering', 'section', 'services',
+        'value_json', '["not offered"]'::jsonb
+      ),
+      jsonb_build_object(
+        'field_key', 'services.delivery', 'section', 'services',
+        'value_json', '["not offered"]'::jsonb
+      )
+    )
+  );
+  select field.id into strict submitted_truth_id
+  from public.veroxa_restaurant_truth_fields field
+  where field.restaurant_id = restaurant_id
+    and field.field_key = 'brand.voice'
+    and field.is_current;
 
   execute 'reset role';
   perform set_config('request.jwt.claims', jsonb_build_object(
@@ -602,6 +697,13 @@ begin
   )::text, true);
   perform set_config('request.jwt.claim.sub', owner_id::text, true);
   execute 'set local role authenticated';
+  perform public.veroxa_register_primary_contact_v2(
+    restaurant_id,
+    'Control Owner',
+    'owner-ready-client@veroxa.invalid',
+    null,
+    '8a000000-0000-4000-8000-000000000004'::uuid
+  );
   stale_confirmation_id := public.veroxa_submit_momo_confirmation_v1(
     restaurant_id, 'truth_field', submitted_truth_id,
     'business_truth', 'needs_help', null,
@@ -610,15 +712,19 @@ begin
   select snapshot.subject_snapshot_sha256 into snapshot_sha256
   from public.veroxa_owner_truth_subject_snapshots_v1(restaurant_id) snapshot
   where snapshot.truth_field_id = submitted_truth_id;
-  perform * from public.veroxa_owner_confirm_all_truth_v2(
-    restaurant_id,
-    jsonb_build_array(jsonb_build_object(
-      'truthFieldId', submitted_truth_id,
-      'expectedSubjectSnapshotSha256', snapshot_sha256,
+  select jsonb_agg(
+    jsonb_build_object(
+      'truthFieldId', snapshot.truth_field_id,
+      'expectedSubjectSnapshotSha256', snapshot.subject_snapshot_sha256,
       'decision', 'confirm',
       'proposedValue', null,
       'notes', 'Owner atomically confirms the complete truth profile.'
-    ))
+    ) order by snapshot.truth_field_id
+  ) into owner_truth_items
+  from public.veroxa_owner_truth_subject_snapshots_v1(restaurant_id) snapshot;
+  perform * from public.veroxa_owner_confirm_all_truth_v2(
+    restaurant_id,
+    owner_truth_items
   );
   execute 'reset role';
   select application.confirmation_id, application.applied_truth_id

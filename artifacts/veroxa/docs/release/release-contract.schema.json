@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://veroxasystems.com/schemas/release-contract-v1.json",
-  "title": "Veroxa Release Contract v1",
+  "$id": "https://veroxasystems.com/schemas/release-contract-v2.json",
+  "title": "Veroxa Release Contract v1/v2",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -21,7 +21,7 @@
     "evidencePolicy"
   ],
   "properties": {
-    "schemaVersion": { "const": 1 },
+    "schemaVersion": { "enum": [1, 2] },
     "recordKind": { "const": "veroxa_release_contract" },
     "releaseId": {
       "type": "string",
@@ -46,14 +46,14 @@
       "properties": {
         "kind": { "const": "github_issue" },
         "repository": { "type": "string", "minLength": 3 },
-        "issueNumber": { "type": "integer", "minimum": 1 },
+        "issueNumber": { "type": "integer", "minimum": 0 },
         "url": { "type": "string", "format": "uri" },
         "eventMarker": { "const": "veroxa-release-transition:v1" },
         "issueBodySha256": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
         },
-        "genesisCommentId": { "type": "integer", "minimum": 1 },
+        "genesisCommentId": { "type": "integer", "minimum": 0 },
         "genesisEventSha256": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
@@ -68,8 +68,8 @@
             "checkpointContinuityStartedAt"
           ],
           "properties": {
-            "eventCount": { "type": "integer", "minimum": 1 },
-            "finalCommentId": { "type": "integer", "minimum": 1 },
+            "eventCount": { "type": "integer", "minimum": 0 },
+            "finalCommentId": { "type": "integer", "minimum": 0 },
             "finalEventSha256": {
               "type": "string",
               "pattern": "^[a-f0-9]{64}$"
@@ -81,6 +81,8 @@
           }
         },
         "durableCheckpointHighWater": {
+          "oneOf": [
+          {
           "type": "object",
           "additionalProperties": false,
           "required": [
@@ -90,7 +92,6 @@
             "artifactId",
             "artifactName",
             "artifactDigest",
-            "headSha",
             "contractSha256",
             "eventCount",
             "finalCommentId",
@@ -113,6 +114,14 @@
               "type": "string",
               "pattern": "^[a-f0-9]{40}$"
             },
+            "workflowHeadSha": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
+            },
+            "releaseCandidateHeadSha": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
+            },
             "contractSha256": {
               "type": "string",
               "pattern": "^[a-f0-9]{64}$"
@@ -123,7 +132,39 @@
               "type": "string",
               "pattern": "^[a-f0-9]{64}$"
             }
-          }
+          },
+          "oneOf": [
+            {
+              "properties": { "headSha": {} },
+              "required": ["headSha"],
+              "not": {
+                "anyOf": [
+                  {
+                    "properties": { "workflowHeadSha": {} },
+                    "required": ["workflowHeadSha"]
+                  },
+                  {
+                    "properties": { "releaseCandidateHeadSha": {} },
+                    "required": ["releaseCandidateHeadSha"]
+                  }
+                ]
+              }
+            },
+            {
+              "properties": {
+                "workflowHeadSha": {},
+                "releaseCandidateHeadSha": {}
+              },
+              "required": ["workflowHeadSha", "releaseCandidateHeadSha"],
+              "not": {
+                "properties": { "headSha": {} },
+                "required": ["headSha"]
+              }
+            }
+          ]
+          },
+          { "type": "null" }
+          ]
         }
       }
     },
@@ -246,7 +287,7 @@
         "provenanceArtifactPrefix": {
           "const": "veroxa-controller-operation-v1"
         },
-        "bootstrapOwnerEventsAllowedThroughMerge": { "const": true },
+        "bootstrapOwnerEventsAllowedThroughMerge": { "type": "boolean" },
         "controllerRequiredAfterMerge": { "const": true }
       }
     },
@@ -315,6 +356,229 @@
         "secretsAndPrivatePayloadsForbidden": { "const": true },
         "ledgerTailBoundIntoAttestation": { "const": true }
       }
+    },
+    "initialization": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["schemaVersion", "recordKind", "state"],
+          "properties": {
+            "schemaVersion": { "const": 1 },
+            "recordKind": { "const": "veroxa_release_initialization" },
+            "state": { "const": "seed_pending" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "schemaVersion",
+            "recordKind",
+            "state",
+            "initializationKey",
+            "operationId",
+            "requestSha256",
+            "draftSha256",
+            "controllerRunId",
+            "controllerRunAttempt",
+            "controllerWorkflowSha",
+            "genesisControllerRunId",
+            "genesisControllerRunAttempt",
+            "genesisControllerWorkflowSha",
+            "predecessorReleaseId",
+            "predecessorIssueNumber",
+            "predecessorTailSha256",
+            "predecessorReservationCommentId",
+            "predecessorReservationSha256",
+            "seedCandidateHead",
+            "seedBaseHead"
+          ],
+          "properties": {
+            "schemaVersion": { "const": 1 },
+            "recordKind": { "const": "veroxa_release_initialization" },
+            "state": { "enum": ["seed_pending", "initialized"] },
+            "initializationKey": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+            "operationId": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+            "requestSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+            "draftSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+            "controllerRunId": { "type": "integer", "minimum": 1 },
+            "controllerRunAttempt": { "type": "integer", "minimum": 1 },
+            "controllerWorkflowSha": { "type": "string", "pattern": "^[a-f0-9]{40}$" },
+            "genesisControllerRunId": { "type": "integer", "minimum": 1 },
+            "genesisControllerRunAttempt": { "type": "integer", "minimum": 1 },
+            "genesisControllerWorkflowSha": { "type": "string", "pattern": "^[a-f0-9]{40}$" },
+            "predecessorReleaseId": { "type": "string", "minLength": 3 },
+            "predecessorIssueNumber": { "type": "integer", "minimum": 1 },
+            "predecessorTailSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+            "predecessorReservationCommentId": { "type": "integer", "minimum": 1 },
+            "predecessorReservationSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+            "seedCandidateHead": { "type": "string", "pattern": "^[a-f0-9]{40}$" },
+            "seedBaseHead": { "type": "string", "pattern": "^[a-f0-9]{40}$" }
+          }
+        }
+      ]
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "schemaVersion": { "const": 1 } } },
+      "then": {
+        "not": {
+          "properties": { "initialization": {} },
+          "required": ["initialization"]
+        },
+        "properties": {
+          "mutableStateAuthority": {
+            "type": "object",
+            "properties": {
+              "issueNumber": { "type": "integer", "minimum": 1 },
+              "genesisCommentId": { "type": "integer", "minimum": 1 },
+              "durableCheckpointHighWater": {
+                "type": "object",
+                "properties": { "headSha": {} },
+                "required": ["headSha"],
+                "not": {
+                  "anyOf": [
+                    {
+                      "properties": { "workflowHeadSha": {} },
+                      "required": ["workflowHeadSha"]
+                    },
+                    {
+                      "properties": { "releaseCandidateHeadSha": {} },
+                      "required": ["releaseCandidateHeadSha"]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "controllerAuthority": {
+            "type": "object",
+            "properties": {
+              "bootstrapOwnerEventsAllowedThroughMerge": { "const": true }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "schemaVersion": { "const": 2 } } },
+      "then": {
+        "required": ["initialization"],
+        "properties": {
+          "initialization": {},
+          "controllerAuthority": {
+            "type": "object",
+            "properties": {
+              "bootstrapOwnerEventsAllowedThroughMerge": { "const": false }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "schemaVersion": { "const": 2 },
+          "initialization": {
+            "type": "object",
+            "properties": { "state": { "const": "seed_pending" } },
+            "required": ["state"],
+            "not": {
+              "properties": { "operationId": {} },
+              "required": ["operationId"]
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "mutableStateAuthority": {
+            "type": "object",
+            "properties": {
+              "issueNumber": { "const": 0 },
+              "url": { "const": "https://github.com/farazmunirgohar-vxa/Veroxa/issues/0" },
+              "issueBodySha256": { "const": "0000000000000000000000000000000000000000000000000000000000000000" },
+              "genesisCommentId": { "const": 0 },
+              "genesisEventSha256": { "const": "0000000000000000000000000000000000000000000000000000000000000000" },
+              "durableCheckpointHighWater": { "type": "null" }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "schemaVersion": { "const": 2 },
+          "initialization": {
+            "type": "object",
+            "properties": {
+              "state": { "const": "seed_pending" },
+              "operationId": {}
+            },
+            "required": ["state", "operationId"]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "mutableStateAuthority": {
+            "type": "object",
+            "properties": {
+              "issueNumber": { "type": "integer", "minimum": 1 },
+              "genesisCommentId": { "type": "integer", "minimum": 1 },
+              "durablePrefixAnchor": {
+                "type": "object",
+                "properties": {
+                  "eventCount": { "type": "integer", "minimum": 1 },
+                  "finalCommentId": { "type": "integer", "minimum": 1 }
+                }
+              },
+              "durableCheckpointHighWater": { "type": "null" }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "schemaVersion": { "const": 2 },
+          "initialization": {
+            "type": "object",
+            "properties": { "state": { "const": "initialized" } },
+            "required": ["state"]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "mutableStateAuthority": {
+            "type": "object",
+            "properties": {
+              "issueNumber": { "type": "integer", "minimum": 1 },
+              "genesisCommentId": { "type": "integer", "minimum": 1 },
+              "durableCheckpointHighWater": {
+                "type": "object",
+                "properties": {
+                  "workflowHeadSha": {},
+                  "releaseCandidateHeadSha": {}
+                },
+                "required": [
+                  "workflowHeadSha",
+                  "releaseCandidateHeadSha"
+                ],
+                "not": {
+                  "properties": { "headSha": {} },
+                  "required": ["headSha"]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

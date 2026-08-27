@@ -30,7 +30,6 @@ type View =
   | "media"
   | "content"
   | "reports"
-  | "services"
   | "team"
   | "team-requests"
   | "team-audits"
@@ -96,7 +95,6 @@ const clientNav: { id: View; label: string; icon: IconName; path: string }[] = [
   { id: "media", label: "Media", icon: "image", path: "/client/media" },
   { id: "content", label: "Content", icon: "calendar", path: "/client/content" },
   { id: "reports", label: "Reports", icon: "chart", path: "/client/reports" },
-  { id: "services", label: "Platforms", icon: "grid", path: "/client/services" },
 ];
 
 const momoPrimaryNav: { id: View; label: string; icon: IconName; path: string }[] = [
@@ -135,7 +133,6 @@ const routeToView: Record<string, View> = {
   "/client/media": "media",
   "/client/content": "content",
   "/client/reports": "reports",
-  "/client/services": "services",
   "/team/dashboard": "team",
   "/team/momo": "team",
   "/team/momo/requests": "team-requests",
@@ -258,7 +255,7 @@ export function VeroxaApp({
 
   const isSecurity = view === "security";
   const isTeam = view.startsWith("team");
-  const isProtected = isTeam || isSecurity || ["home", "requests", "onboarding", "media", "content", "reports", "services"].includes(view);
+  const isProtected = isTeam || isSecurity || ["home", "requests", "onboarding", "media", "content", "reports"].includes(view);
   if (isProtected && access.status !== "authenticated") {
     return access.status === "loading"
       ? <main className="login-shell"><section className="login-card"><p className="eyebrow">SECURE ACCESS</p><h1>Checking your session…</h1><p>Veroxa is validating the signed account session and workspace membership.</p></section></main>

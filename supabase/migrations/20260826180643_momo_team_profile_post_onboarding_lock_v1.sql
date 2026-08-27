@@ -52,6 +52,61 @@ comment on table
   veroxa_private.momo_client_owned_profile_locks_v1 is
   'Durable one-way authority boundary: after complete real-owner confirmation, Momo restaurant-profile prefills are no longer Team-owned.';
 
+-- This contract is intentionally pinned to the exact 18-key restaurant truth
+-- domain. A future schema expansion cannot silently turn a different set of
+-- 18 rows into permanent Client ownership.
+create or replace function
+  veroxa_private.momo_complete_canonical_profile_owner_v1(
+    p_restaurant_id uuid
+  )
+returns uuid
+language sql
+volatile
+security definer
+set search_path = ''
+as $$
+  select case
+    when pg_catalog.count(*) = 18
+     and pg_catalog.array_agg(field.field_key order by field.field_key) =
+       array[
+         'address.primary',
+         'brand.positioning',
+         'brand.voice',
+         'claims.dietary',
+         'claims.halal',
+         'goals.audience',
+         'goals.customer_action',
+         'goals.primary',
+         'hours.regular',
+         'hours.special',
+         'identity.cuisine',
+         'identity.display_name',
+         'identity.legal_name',
+         'menu.primary',
+         'phone.primary',
+         'services.active',
+         'services.catering',
+         'services.delivery'
+       ]::text[]
+     and pg_catalog.bool_and(
+       field.status = 'owner_confirmed'
+       and field.evidence_class = 'real_owner'
+       and field.owner_confirmed_by is not null
+       and field.owner_confirmed_at is not null
+     )
+     and pg_catalog.count(distinct field.owner_confirmed_by) = 1
+    then pg_catalog.min(field.owner_confirmed_by::text)::uuid
+    else null::uuid
+  end
+  from public.veroxa_restaurant_truth_fields field
+  where field.restaurant_id = p_restaurant_id
+    and field.is_current;
+$$;
+
+revoke all on function
+  veroxa_private.momo_complete_canonical_profile_owner_v1(uuid)
+from public, anon, authenticated, service_role;
+
 -- Preserve an already-complete production profile when this migration lands.
 -- The same tenant advisory lock used by every truth writer prevents a
 -- concurrent profile change from racing this one-time backfill decision.
@@ -72,25 +127,24 @@ select scope.restaurant_id, 'migration_backfill', null
 from veroxa_private.operational_restaurant_scope scope
 join public.veroxa_restaurants restaurant
   on restaurant.id = scope.restaurant_id
+cross join lateral (
+  select veroxa_private.momo_complete_canonical_profile_owner_v1(
+    scope.restaurant_id
+  ) as owner_id
+) completed_profile
 where scope.scope_key = 'momo_house_san_antonio'
   and scope.enabled
   and restaurant.status = 'active'::public.veroxa_account_status_v1
-  and exists (
-    select 1
-    from public.veroxa_restaurant_truth_fields field
-    where field.restaurant_id = scope.restaurant_id
-      and field.is_current
+  and completed_profile.owner_id is not null
+  and veroxa_private.actor_has_supported_operational_membership_v1(
+    scope.restaurant_id,
+    completed_profile.owner_id,
+    'client'::public.veroxa_role_v1
   )
-  and not exists (
-    select 1
-    from public.veroxa_restaurant_truth_fields field
-    where field.restaurant_id = scope.restaurant_id
-      and field.is_current
-      and (
-        field.status is distinct from 'owner_confirmed'
-        or field.evidence_class is distinct from 'real_owner'
-      )
-  )
+  and veroxa_private.momo_evidence_class_for_user_v1(
+    scope.restaurant_id,
+    completed_profile.owner_id
+  ) = 'real_owner'
 on conflict (restaurant_id) do nothing;
 
 -- Keep the reviewed owner batch implementation private and place the durable
@@ -189,7 +243,35 @@ declare
   result_batch_id uuid;
   result_confirmations_applied integer;
   result_completed_at timestamptz;
+  completing_owner_id uuid;
 begin
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+    'veroxa-truth-v4:' || p_restaurant_id::text,
+    0
+  ));
+  if not exists (
+    select 1
+    from (
+      select pg_catalog.count(*) as field_count,
+        pg_catalog.array_agg(field.field_key order by field.field_key) as keys
+      from public.veroxa_restaurant_truth_fields field
+      where field.restaurant_id = p_restaurant_id
+        and field.is_current
+    ) current_profile
+    where current_profile.field_count = 18
+      and current_profile.keys = array[
+        'address.primary', 'brand.positioning', 'brand.voice',
+        'claims.dietary', 'claims.halal', 'goals.audience',
+        'goals.customer_action', 'goals.primary', 'hours.regular',
+        'hours.special', 'identity.cuisine', 'identity.display_name',
+        'identity.legal_name', 'menu.primary', 'phone.primary',
+        'services.active', 'services.catering', 'services.delivery'
+      ]::text[]
+  ) then
+    raise exception using errcode = '23514',
+      message = 'momo_complete_profile_canonical_fields_required';
+  end if;
+
   select result.batch_id,
          result.confirmations_applied,
          result.completed_at
@@ -201,6 +283,25 @@ begin
     p_items
   ) result;
 
+  completing_owner_id :=
+    veroxa_private.momo_complete_canonical_profile_owner_v1(
+      p_restaurant_id
+    );
+  if completing_owner_id is null
+     or completing_owner_id is distinct from (select auth.uid())
+     or not veroxa_private.actor_has_supported_operational_membership_v1(
+       p_restaurant_id,
+       completing_owner_id,
+       'client'::public.veroxa_role_v1
+     )
+     or veroxa_private.momo_evidence_class_for_user_v1(
+       p_restaurant_id,
+       completing_owner_id
+     ) is distinct from 'real_owner' then
+    raise exception using errcode = '23514',
+      message = 'momo_complete_profile_owner_confirmation_incomplete';
+  end if;
+
   if exists (
     select 1
     from veroxa_private.operational_restaurant_scope scope
@@ -211,22 +312,7 @@ begin
       and scope.enabled
       and restaurant.status = 'active'::public.veroxa_account_status_v1
   )
-  and exists (
-    select 1
-    from public.veroxa_restaurant_truth_fields field
-    where field.restaurant_id = p_restaurant_id
-      and field.is_current
-  )
-  and not exists (
-    select 1
-    from public.veroxa_restaurant_truth_fields field
-    where field.restaurant_id = p_restaurant_id
-      and field.is_current
-      and (
-        field.status is distinct from 'owner_confirmed'
-        or field.evidence_class is distinct from 'real_owner'
-      )
-  ) then
+  then
     insert into veroxa_private.momo_client_owned_profile_locks_v1 (
       restaurant_id,
       completion_kind,

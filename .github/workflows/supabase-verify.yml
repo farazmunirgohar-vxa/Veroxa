@@ -61,7 +61,7 @@ jobs:
           do
             deno check --node-modules-dir=auto "$edge_entrypoint"
           done
-      - name: Apply the frozen v4 chain and six reviewed follow-ups
+      - name: Apply the frozen v4 chain and eight reviewed follow-ups
         shell: bash
         run: |
           set -euo pipefail
@@ -69,9 +69,9 @@ jobs:
           # PR #213's exact migration-1 -> migration-65 rehearsal remains the
           # reviewed historical contract. Extract and execute that immutable
           # shell block from its exact merged main commit, while temporarily
-          # holding migrations 67 through 72. The guarded preview prerequisite becomes an
+          # holding migrations 67 through 74. The guarded preview prerequisite becomes an
           # extra clean-chain migration before the historical upload-to-Ready
-          # migration. Then restore and apply the six ordered forward migrations.
+          # migration. Then restore and apply the eight ordered forward migrations.
           frozen_v4_commit="057ad2a2036b0a178a0da499b3823eabb51d044f"
           preview_fixture_migration="20260712213931_preview_momo_scope_fixture_v1.sql"
           legacy_lock_migration="20260824220000_momo_ready_v4_legacy_decision_bypass_lock.sql"
@@ -86,6 +86,10 @@ jobs:
           profile_lock_version="20260826180643"
           upload_ready_migration="20260826210000_momo_durable_upload_ready_coordinator_v1.sql"
           upload_ready_version="20260826210000"
+          contact_authority_migration="20260826212017_momo_client_atomic_contact_authority_v1.sql"
+          contact_authority_version="20260826212017"
+          status_bridge_migration="20260826214500_momo_upload_ready_status_bridges_v1.sql"
+          status_bridge_version="20260826214500"
           frozen_workflow="$(mktemp)"
           frozen_script="$(mktemp)"
           forward_hold_dir="$(mktemp -d)"
@@ -97,6 +101,8 @@ jobs:
           test -f "supabase/migrations/$checklist_retirement_migration"
           test -f "supabase/migrations/$profile_lock_migration"
           test -f "supabase/migrations/$upload_ready_migration"
+          test -f "supabase/migrations/$contact_authority_migration"
+          test -f "supabase/migrations/$status_bridge_migration"
           git fetch --no-tags --depth=1 origin "$frozen_v4_commit"
           git show "$frozen_v4_commit:.github/workflows/supabase-verify.yml" \
             > "$frozen_workflow"
@@ -176,6 +182,10 @@ jobs:
               + 'mv "supabase/migrations/$profile_lock_migration" '
               + '"$forward_hold_dir/"\n'
               + 'mv "supabase/migrations/$upload_ready_migration" '
+              + '"$forward_hold_dir/"\n'
+              + 'mv "supabase/migrations/$contact_authority_migration" '
+              + '"$forward_hold_dir/"\n'
+              + 'mv "supabase/migrations/$status_bridge_migration" '
               + '"$forward_hold_dir/"\n',
               1,
           )
@@ -200,7 +210,9 @@ jobs:
               '":(exclude)supabase/migrations/$owner_correction_migration" '
               '":(exclude)supabase/migrations/$checklist_retirement_migration" '
               '":(exclude)supabase/migrations/$profile_lock_migration" '
-              '":(exclude)supabase/migrations/$upload_ready_migration"\n',
+              '":(exclude)supabase/migrations/$upload_ready_migration" '
+              '":(exclude)supabase/migrations/$contact_authority_migration" '
+              '":(exclude)supabase/migrations/$status_bridge_migration"\n',
               1,
           )
 
@@ -326,18 +338,44 @@ jobs:
               --command "select count(*) from public.veroxa_readiness_dimensions where dimension_key = 'business_truth_and_onboarding'"
           )" -eq 1
 
+          # The production-shaped profile has one current Client-owned primary
+          # before the authority and profile-lock follow-ups apply. Use only a
+          # synthetic .invalid value in this disposable database.
+          docker exec -i "$database_container" \
+            psql -X --quiet --set ON_ERROR_STOP=1 \
+              --username postgres --dbname postgres <<'SQL'
+          select pg_catalog.set_config(
+            'request.jwt.claims',
+            pg_catalog.jsonb_build_object(
+              'sub', '10000000-0000-4000-8000-000000000161',
+              'role', 'authenticated'
+            )::text,
+            false
+          ) \g /dev/null
+          select public.veroxa_register_primary_contact_v1(
+            '6386d7e3-7966-4498-a13e-8736590bd505',
+            'Production-shaped owner fixture',
+            'production-shaped-owner@veroxa.invalid',
+            null
+          ) \g /dev/null
+          SQL
+
           test -f "$forward_hold_dir/$legacy_lock_migration"
           test -f "$forward_hold_dir/$media_followup_migration"
           test -f "$forward_hold_dir/$owner_correction_migration"
           test -f "$forward_hold_dir/$checklist_retirement_migration"
           test -f "$forward_hold_dir/$profile_lock_migration"
           test -f "$forward_hold_dir/$upload_ready_migration"
+          test -f "$forward_hold_dir/$contact_authority_migration"
+          test -f "$forward_hold_dir/$status_bridge_migration"
           mv "$forward_hold_dir/$legacy_lock_migration" supabase/migrations/
           mv "$forward_hold_dir/$media_followup_migration" supabase/migrations/
           mv "$forward_hold_dir/$owner_correction_migration" supabase/migrations/
           mv "$forward_hold_dir/$checklist_retirement_migration" supabase/migrations/
           mv "$forward_hold_dir/$profile_lock_migration" supabase/migrations/
           mv "$forward_hold_dir/$upload_ready_migration" supabase/migrations/
+          mv "$forward_hold_dir/$contact_authority_migration" supabase/migrations/
+          mv "$forward_hold_dir/$status_bridge_migration" supabase/migrations/
           rmdir "$forward_hold_dir"
 
           # Migration 67 is the additive security lock; migration 68 removes the
@@ -346,14 +384,18 @@ jobs:
           # restaurant setup checklist while preserving its private audit history;
           # migration 71 locks Team profile/contact prefills after real-owner
           # confirmation of Momo's complete current truth profile; migration 72
-          # owns the durable browser-independent upload-to-Ready coordinator.
+          # owns the durable browser-independent upload-to-Ready coordinator;
+          # migration 73 makes contact confirmation/correction atomic and
+          # Client-owned while retiring unconfirmed Team prefills without PII;
+          # migration 74 exposes only sanitized, tenant-bound read-only
+          # coordinator status to Team and Client.
           # They apply only after every frozen v4 assertion and perform no external action.
           supabase migration up --local --debug
 
           # Prove the durable completion transition and post-lock read use the
           # same serialization boundary. The owner transaction completes the
-          # one-field profile while a Team contact prefill is forced to wait on
-          # the same tenant advisory lock.
+          # exact canonical 18-field profile while a Team contact prefill is
+          # forced to wait on the same tenant advisory lock.
           concurrency_truth_id="$(
             docker exec -i "$database_container" \
               psql -X --quiet --tuples-only --no-align \
@@ -368,12 +410,81 @@ jobs:
           ) \g /dev/null
           select (public.veroxa_create_truth_revisions_v1(
             '6386d7e3-7966-4498-a13e-8736590bd505',
-            pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
-              'field_key', 'brand.voice',
-              'section', 'brand',
-              'value_json', '{"text":"Concurrent profile lock"}'::jsonb,
-              'source', 'team'
-            ))
+            pg_catalog.jsonb_build_array(
+              pg_catalog.jsonb_build_object(
+                'field_key', 'brand.voice', 'section', 'brand',
+                'value_json', '{"text":"Concurrent profile lock"}'::jsonb,
+                'source', 'team'
+              ),
+              pg_catalog.jsonb_build_object(
+                'field_key', 'address.primary', 'section', 'address',
+                'value_json', '{"text":"123 Fixture Street"}'::jsonb
+              ),
+              pg_catalog.jsonb_build_object(
+                'field_key', 'brand.positioning', 'section', 'brand',
+                'value_json', '{"text":"Neighborhood restaurant"}'::jsonb
+              ),
+              pg_catalog.jsonb_build_object(
+                'field_key', 'claims.dietary', 'section', 'claims',
+                'value_json', '["vegetarian options"]'::jsonb
+              ),
+              pg_catalog.jsonb_build_object(
+                'field_key', 'claims.halal', 'section', 'claims',
+                'value_json', '["false"]'::jsonb
+              ),
+              pg_catalog.jsonb_build_object(
+                'field_key', 'goals.audience', 'section', 'goals',
+                'value_json', '["local diners"]'::jsonb
+              ),
+              pg_catalog.jsonb_build_object(
+                'field_key', 'goals.customer_action', 'section', 'goals',
+                'value_json', '["visit the restaurant"]'::jsonb
+              ),
+              pg_catalog.jsonb_build_object(
+                'field_key', 'goals.primary', 'section', 'goals',
+                'value_json', '["share current food"]'::jsonb
+              ),
+              pg_catalog.jsonb_build_object(
+                'field_key', 'hours.regular', 'section', 'hours',
+                'value_json', '{"text":"Daily 11 AM to 9 PM"}'::jsonb
+              ),
+              pg_catalog.jsonb_build_object(
+                'field_key', 'hours.special', 'section', 'hours',
+                'value_json', '{"text":"No special hours"}'::jsonb
+              ),
+              pg_catalog.jsonb_build_object(
+                'field_key', 'identity.cuisine', 'section', 'identity',
+                'value_json', '{"text":"Nepalese"}'::jsonb
+              ),
+              pg_catalog.jsonb_build_object(
+                'field_key', 'identity.display_name', 'section', 'identity',
+                'value_json', '{"text":"Production-shaped Momo"}'::jsonb
+              ),
+              pg_catalog.jsonb_build_object(
+                'field_key', 'identity.legal_name', 'section', 'identity',
+                'value_json', '{"text":"Production-shaped Momo LLC"}'::jsonb
+              ),
+              pg_catalog.jsonb_build_object(
+                'field_key', 'menu.primary', 'section', 'menu',
+                'value_json', '{"text":"Current fixture menu"}'::jsonb
+              ),
+              pg_catalog.jsonb_build_object(
+                'field_key', 'phone.primary', 'section', 'phone',
+                'value_json', '{"text":"210-555-0100"}'::jsonb
+              ),
+              pg_catalog.jsonb_build_object(
+                'field_key', 'services.active', 'section', 'services',
+                'value_json', '["dine-in"]'::jsonb
+              ),
+              pg_catalog.jsonb_build_object(
+                'field_key', 'services.catering', 'section', 'services',
+                'value_json', '["not offered"]'::jsonb
+              ),
+              pg_catalog.jsonb_build_object(
+                'field_key', 'services.delivery', 'section', 'services',
+                'value_json', '["not offered"]'::jsonb
+              )
+            )
           ))[1];
           SQL
           )"
@@ -416,15 +527,22 @@ jobs:
           select *
           from public.veroxa_owner_confirm_all_truth_v2(
             '6386d7e3-7966-4498-a13e-8736590bd505',
-            pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
-              'truthFieldId', '$concurrency_truth_id',
-              'expectedSubjectSnapshotSha256',
-                '$concurrency_snapshot_sha256',
-              'decision', 'confirm',
-              'proposedValue', null,
-              'notes',
-                'Concurrent post-onboarding profile-lock verification.'
-            ))
+            (
+              select pg_catalog.jsonb_agg(
+                pg_catalog.jsonb_build_object(
+                  'truthFieldId', snapshot.truth_field_id,
+                  'expectedSubjectSnapshotSha256',
+                    snapshot.subject_snapshot_sha256,
+                  'decision', 'confirm',
+                  'proposedValue', null,
+                  'notes',
+                    'Concurrent post-onboarding profile-lock verification.'
+                ) order by snapshot.truth_field_id
+              )
+              from public.veroxa_owner_truth_subject_snapshots_v1(
+                '6386d7e3-7966-4498-a13e-8736590bd505'
+              ) snapshot
+            )
           );
           select pg_catalog.pg_sleep(4);
           commit;
@@ -485,6 +603,242 @@ jobs:
               --command "select count(*) from public.veroxa_restaurant_contacts where email = 'concurrent-team-bypass@veroxa.invalid'"
           )" -eq 0
           rm -f "$concurrency_owner_log"
+
+          # Two real-owner contact corrections that start from one exact
+          # snapshot serialize on the tenant lock. The first wins; the second
+          # distinct request sees the fresh post-lock snapshot and fails stale.
+          contact_subject_tuple="$(
+            docker exec -i "$database_container" \
+              psql -X --quiet --tuples-only --no-align --field-separator='|' \
+                --username postgres --dbname postgres <<'SQL'
+          select pg_catalog.set_config(
+            'request.jwt.claims',
+            pg_catalog.jsonb_build_object(
+              'sub', '10000000-0000-4000-8000-000000000161',
+              'role', 'authenticated'
+            )::text,
+            false
+          ) \g /dev/null
+          select contact ->> 'id', contact ->> 'subjectSnapshotSha256'
+          from pg_catalog.jsonb_array_elements(
+            public.veroxa_momo_client_snapshot_v1(
+              '6386d7e3-7966-4498-a13e-8736590bd505'
+            ) #> '{profile,contacts}'
+          ) contact
+          where (contact ->> 'isPrimary')::boolean;
+          SQL
+          )"
+          IFS='|' read -r contact_subject_id contact_subject_sha256 \
+            <<<"$contact_subject_tuple"
+          [[ "$contact_subject_id" =~ ^[0-9a-f-]{36}$ ]]
+          [[ "$contact_subject_sha256" =~ ^[0-9a-f]{64}$ ]]
+
+          contact_first_log="$(mktemp)"
+          docker exec -i "$database_container" \
+            psql -X --quiet --tuples-only --no-align --set ON_ERROR_STOP=1 \
+              --username postgres --dbname postgres \
+              >"$contact_first_log" 2>&1 <<SQL &
+          begin;
+          select pg_catalog.set_config(
+            'request.jwt.claims',
+            pg_catalog.jsonb_build_object(
+              'sub', '10000000-0000-4000-8000-000000000161',
+              'role', 'authenticated'
+            )::text,
+            true
+          ) \g /dev/null
+          select result.confirmation_id
+          from public.veroxa_owner_apply_contact_confirmation_v1(
+            '6386d7e3-7966-4498-a13e-8736590bd505',
+            '$contact_subject_id',
+            '$contact_subject_sha256',
+            'correct',
+            pg_catalog.jsonb_build_object(
+              'name', 'Concurrent contact winner',
+              'email', 'production-shaped-owner@veroxa.invalid',
+              'phone', null,
+              'isPrimary', true
+            ),
+            'First serialized contact correction.',
+            'ca000000-0000-4000-8000-000000000010'
+          ) result;
+          select pg_catalog.pg_sleep(4);
+          commit;
+          SQL
+          contact_first_pid="$!"
+
+          contact_lock_observed=false
+          for _ in $(seq 1 50); do
+            contact_lock_state="$(
+              docker exec -i "$database_container" \
+                psql -X --quiet --tuples-only --no-align \
+                  --username postgres --dbname postgres \
+                  --command "select case when pg_catalog.pg_try_advisory_lock(pg_catalog.hashtextextended('veroxa-truth-v4:6386d7e3-7966-4498-a13e-8736590bd505', 0)) then (pg_catalog.pg_advisory_unlock(pg_catalog.hashtextextended('veroxa-truth-v4:6386d7e3-7966-4498-a13e-8736590bd505', 0)) and false) else true end"
+            )"
+            if [ "$contact_lock_state" = "t" ]; then
+              contact_lock_observed=true
+              break
+            fi
+            sleep 0.1
+          done
+          test "$contact_lock_observed" = true
+
+          set +e
+          contact_stale_output="$(
+            docker exec -i "$database_container" \
+              psql -X --quiet --tuples-only --no-align \
+                --set ON_ERROR_STOP=1 \
+                --username postgres --dbname postgres 2>&1 <<SQL
+          select pg_catalog.set_config(
+            'request.jwt.claims',
+            pg_catalog.jsonb_build_object(
+              'sub', '10000000-0000-4000-8000-000000000161',
+              'role', 'authenticated'
+            )::text,
+            false
+          ) \g /dev/null
+          select result.confirmation_id
+          from public.veroxa_owner_apply_contact_confirmation_v1(
+            '6386d7e3-7966-4498-a13e-8736590bd505',
+            '$contact_subject_id',
+            '$contact_subject_sha256',
+            'correct',
+            pg_catalog.jsonb_build_object(
+              'name', 'Concurrent contact loser',
+              'email', 'production-shaped-owner@veroxa.invalid',
+              'phone', null,
+              'isPrimary', true
+            ),
+            'Second stale contact correction.',
+            'ca000000-0000-4000-8000-000000000011'
+          ) result;
+          SQL
+          )"
+          contact_stale_status="$?"
+          set -e
+          wait "$contact_first_pid"
+          grep -Fq 'contact_subject_changed_refresh_required' \
+            <<<"$contact_stale_output"
+          test "$contact_stale_status" -ne 0
+          grep -Eq '^[0-9a-f-]{36}$' "$contact_first_log"
+          rm -f "$contact_first_log"
+
+          # Exact same-key concurrent replay returns the one immutable
+          # application rather than creating another contact confirmation.
+          replay_subject_sha256="$(
+            docker exec -i "$database_container" \
+              psql -X --quiet --tuples-only --no-align \
+                --username postgres --dbname postgres <<SQL
+          select pg_catalog.set_config(
+            'request.jwt.claims',
+            pg_catalog.jsonb_build_object(
+              'sub', '10000000-0000-4000-8000-000000000161',
+              'role', 'authenticated'
+            )::text,
+            false
+          ) \g /dev/null
+          select contact ->> 'subjectSnapshotSha256'
+          from pg_catalog.jsonb_array_elements(
+            public.veroxa_momo_client_snapshot_v1(
+              '6386d7e3-7966-4498-a13e-8736590bd505'
+            ) #> '{profile,contacts}'
+          ) contact
+          where contact ->> 'id' = '$contact_subject_id';
+          SQL
+          )"
+          [[ "$replay_subject_sha256" =~ ^[0-9a-f]{64}$ ]]
+          replay_first_log="$(mktemp)"
+          docker exec -i "$database_container" \
+            psql -X --quiet --tuples-only --no-align --set ON_ERROR_STOP=1 \
+              --username postgres --dbname postgres \
+              >"$replay_first_log" 2>&1 <<SQL &
+          begin;
+          select pg_catalog.set_config(
+            'request.jwt.claims',
+            pg_catalog.jsonb_build_object(
+              'sub', '10000000-0000-4000-8000-000000000161',
+              'role', 'authenticated'
+            )::text,
+            true
+          ) \g /dev/null
+          select result.confirmation_id
+          from public.veroxa_owner_apply_contact_confirmation_v1(
+            '6386d7e3-7966-4498-a13e-8736590bd505',
+            '$contact_subject_id',
+            '$replay_subject_sha256',
+            'correct',
+            pg_catalog.jsonb_build_object(
+              'name', 'Concurrent idempotent contact',
+              'email', 'production-shaped-owner@veroxa.invalid',
+              'phone', null,
+              'isPrimary', true
+            ),
+            'Exact same-key concurrent replay.',
+            'ca000000-0000-4000-8000-000000000012'
+          ) result;
+          select pg_catalog.pg_sleep(4);
+          commit;
+          SQL
+          replay_first_pid="$!"
+
+          replay_lock_observed=false
+          for _ in $(seq 1 50); do
+            replay_lock_state="$(
+              docker exec -i "$database_container" \
+                psql -X --quiet --tuples-only --no-align \
+                  --username postgres --dbname postgres \
+                  --command "select case when pg_catalog.pg_try_advisory_lock(pg_catalog.hashtextextended('veroxa-truth-v4:6386d7e3-7966-4498-a13e-8736590bd505', 0)) then (pg_catalog.pg_advisory_unlock(pg_catalog.hashtextextended('veroxa-truth-v4:6386d7e3-7966-4498-a13e-8736590bd505', 0)) and false) else true end"
+            )"
+            if [ "$replay_lock_state" = "t" ]; then
+              replay_lock_observed=true
+              break
+            fi
+            sleep 0.1
+          done
+          test "$replay_lock_observed" = true
+
+          replay_second_id="$(
+            docker exec -i "$database_container" \
+              psql -X --quiet --tuples-only --no-align \
+                --set ON_ERROR_STOP=1 \
+                --username postgres --dbname postgres <<SQL
+          select pg_catalog.set_config(
+            'request.jwt.claims',
+            pg_catalog.jsonb_build_object(
+              'sub', '10000000-0000-4000-8000-000000000161',
+              'role', 'authenticated'
+            )::text,
+            false
+          ) \g /dev/null
+          select result.confirmation_id
+          from public.veroxa_owner_apply_contact_confirmation_v1(
+            '6386d7e3-7966-4498-a13e-8736590bd505',
+            '$contact_subject_id',
+            '$replay_subject_sha256',
+            'correct',
+            pg_catalog.jsonb_build_object(
+              'name', 'Concurrent idempotent contact',
+              'email', 'production-shaped-owner@veroxa.invalid',
+              'phone', null,
+              'isPrimary', true
+            ),
+            'Exact same-key concurrent replay.',
+            'ca000000-0000-4000-8000-000000000012'
+          ) result;
+          SQL
+          )"
+          wait "$replay_first_pid"
+          replay_first_id="$(tr -d '[:space:]' < "$replay_first_log")"
+          replay_second_id="$(tr -d '[:space:]' <<<"$replay_second_id")"
+          [[ "$replay_first_id" =~ ^[0-9a-f-]{36}$ ]]
+          test "$replay_second_id" = "$replay_first_id"
+          test "$(
+            docker exec -i "$database_container" \
+              psql -X --quiet --tuples-only --no-align \
+                --username postgres --dbname postgres \
+                --command "select count(*) from veroxa_private.momo_contact_confirmation_applications_v1 where restaurant_id = '6386d7e3-7966-4498-a13e-8736590bd505' and actor_id = '10000000-0000-4000-8000-000000000161' and client_idempotency_key = 'ca000000-0000-4000-8000-000000000012'"
+          )" -eq 1
+          rm -f "$replay_first_log"
 
           docker exec -i "$database_container" \
             psql --username postgres --dbname postgres <<'SQL'
@@ -605,10 +959,11 @@ jobs:
           $assert_production_shaped_reconciliation$;
           SQL
           expected_versions_with_followup="$(
-            printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \
+            printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \
               "$expected_versions" "$legacy_lock_version" "$media_followup_version" \
               "$owner_correction_version" "$checklist_retirement_version" \
               "$profile_lock_version" "$upload_ready_version" \
+              "$contact_authority_version" "$status_bridge_version" \
               | sort
           )"
           actual_versions_with_followup="$(
@@ -618,19 +973,23 @@ jobs:
           )"
           test "$actual_versions_with_followup" = "$expected_versions_with_followup"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 1)" \
-            = "$upload_ready_version"
+            = "$status_bridge_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 2 | head -n 1)" \
-            = "$profile_lock_version"
+            = "$contact_authority_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 3 | head -n 1)" \
-            = "$checklist_retirement_version"
+            = "$upload_ready_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 4 | head -n 1)" \
-            = "$owner_correction_version"
+            = "$profile_lock_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 5 | head -n 1)" \
-            = "$media_followup_version"
+            = "$checklist_retirement_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 6 | head -n 1)" \
+            = "$owner_correction_version"
+          test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 7 | head -n 1)" \
+            = "$media_followup_version"
+          test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 8 | head -n 1)" \
             = "$legacy_lock_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | wc -l)" \
-            -eq "$((candidate_migration_count + 6))"
+            -eq "$((candidate_migration_count + 8))"
 
           # Leave the database clean for the rollback-only pgTAP fixtures. The
           # production-shaped row contained no retired checklist records, so
@@ -676,6 +1035,17 @@ jobs:
           PY
 
           bash -n "$frozen_script"
+          status_bridge_env_probe="$(mktemp)"
+          cat > "$status_bridge_env_probe" <<'STATUS_BRIDGE_ENV_PROBE'
+          set -euo pipefail
+          test "$status_bridge_migration" = \
+            "20260826214500_momo_upload_ready_status_bridges_v1.sql"
+          test "$status_bridge_version" = "20260826214500"
+          STATUS_BRIDGE_ENV_PROBE
+          status_bridge_migration="$status_bridge_migration" \
+          status_bridge_version="$status_bridge_version" \
+            bash "$status_bridge_env_probe"
+          rm -f "$status_bridge_env_probe"
           legacy_lock_migration="$legacy_lock_migration" \
           legacy_lock_version="$legacy_lock_version" \
           media_followup_migration="$media_followup_migration" \
@@ -688,6 +1058,10 @@ jobs:
           profile_lock_version="$profile_lock_version" \
           upload_ready_migration="$upload_ready_migration" \
           upload_ready_version="$upload_ready_version" \
+          contact_authority_migration="$contact_authority_migration" \
+          contact_authority_version="$contact_authority_version" \
+          status_bridge_migration="$status_bridge_migration" \
+          status_bridge_version="$status_bridge_version" \
           forward_hold_dir="$forward_hold_dir" \
             bash "$frozen_script"
           rm -f "$frozen_workflow" "$frozen_script"

@@ -271,7 +271,10 @@ declare
   v_mixed_pending_id uuid;
   v_mixed_revised_id uuid;
   v_confirmation_id uuid;
+  v_contact_confirmation_id uuid;
+  v_contact_snapshot_sha256 text;
   v_contact_id uuid;
+  v_unconfirmed_contact_id uuid;
   v_presence_id uuid;
   v_connection_id uuid;
   v_asset_id uuid;
@@ -290,7 +293,6 @@ declare
   v_report_id uuid;
   v_alert_id uuid;
   v_snapshot jsonb;
-  v_preflight record;
   v_no_go record;
   v_claim text;
   v_local_positive timestamp without time zone :=
@@ -408,7 +410,27 @@ begin
       jsonb_build_object('field_key','phone.primary','section','phone',
         'value_json','{"text":"210-555-0100"}'::jsonb),
       jsonb_build_object('field_key','address.primary','section','address',
-        'value_json','{"text":"123 Main Street San Antonio TX"}'::jsonb)
+        'value_json','{"text":"123 Main Street San Antonio TX"}'::jsonb),
+      jsonb_build_object('field_key','identity.legal_name','section','identity',
+        'value_json','{"text":"Momo Rehearsal Scope LLC"}'::jsonb),
+      jsonb_build_object('field_key','identity.cuisine','section','identity',
+        'value_json','{"text":"Nepalese"}'::jsonb),
+      jsonb_build_object('field_key','hours.special','section','hours',
+        'value_json','{"text":"No special hours"}'::jsonb),
+      jsonb_build_object('field_key','services.active','section','services',
+        'value_json','["dine-in"]'::jsonb),
+      jsonb_build_object('field_key','services.catering','section','services',
+        'value_json','["not offered"]'::jsonb),
+      jsonb_build_object('field_key','brand.voice','section','brand',
+        'value_json','{"text":"Warm and specific"}'::jsonb),
+      jsonb_build_object('field_key','brand.positioning','section','brand',
+        'value_json','{"text":"Neighborhood restaurant"}'::jsonb),
+      jsonb_build_object('field_key','goals.primary','section','goals',
+        'value_json','["share current food"]'::jsonb),
+      jsonb_build_object('field_key','goals.audience','section','goals',
+        'value_json','["local diners"]'::jsonb),
+      jsonb_build_object('field_key','goals.customer_action','section','goals',
+        'value_json','["visit the restaurant"]'::jsonb)
     ));
   select id into v_identity_id from public.veroxa_restaurant_truth_fields
   where restaurant_id = v_restaurant_id and field_key = 'identity.display_name' and is_current;
@@ -432,6 +454,35 @@ begin
   perform set_config('request.jwt.claims', jsonb_build_object(
     'sub', v_client_user_id::text, 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';
+
+  select contact ->> 'subjectSnapshotSha256'
+    into v_contact_snapshot_sha256
+  from jsonb_array_elements(
+    public.veroxa_momo_client_snapshot_v1(v_restaurant_id)
+      #> '{profile,contacts}'
+  ) contact
+  where contact ->> 'id' = v_contact_id::text;
+  select result.confirmation_id
+    into v_contact_confirmation_id
+  from public.veroxa_owner_apply_contact_confirmation_v1(
+    v_restaurant_id,
+    v_contact_id,
+    v_contact_snapshot_sha256,
+    'confirm',
+    null,
+    'Owner atomically confirms the exact contact prefill.',
+    '70000000-0000-4000-8000-000000000070'::uuid
+  ) result;
+  if v_contact_confirmation_id is null
+     or not exists (
+       select 1
+       from public.veroxa_restaurant_contacts contact
+       where contact.id = v_contact_id
+         and contact.status = 'owner_confirmed'
+         and contact.owner_confirmed_by = v_client_user_id
+     ) then
+    raise exception 'Real owner did not atomically confirm the primary contact';
+  end if;
 
   begin
     insert into public.veroxa_confirmations (
@@ -496,6 +547,15 @@ begin
      ) then
     raise exception 'Team could not revise a pending mixed-state field';
   end if;
+  v_unconfirmed_contact_id := public.veroxa_save_momo_contact_prefill_v1(
+    v_restaurant_id,
+    null,
+    'secondary',
+    'Unconfirmed transition fixture',
+    'unconfirmed-transition@veroxa.invalid',
+    null,
+    false
+  );
   execute 'reset role';
   select array_agg(field.id order by field.id) into v_truth_ids
   from public.veroxa_restaurant_truth_fields field
@@ -530,6 +590,18 @@ begin
       and profile_lock.completion_batch_id is not null
   ) then
     raise exception 'Complete owner truth batch did not persist the Team profile lock';
+  end if;
+  if not exists (
+    select 1
+    from public.veroxa_restaurant_contacts contact
+    where contact.id = v_unconfirmed_contact_id
+      and contact.restaurant_id = v_restaurant_id
+      and contact.status = 'superseded'
+      and not contact.is_primary
+      and contact.owner_confirmed_by is null
+      and contact.owner_confirmed_at is null
+  ) then
+    raise exception 'Client ownership transition retained an unconfirmed Team contact';
   end if;
   select array_agg(
     application.applied_truth_id
@@ -575,6 +647,47 @@ begin
       raise;
     end if;
   end;
+  begin
+    update public.veroxa_restaurant_contacts contact
+    set name = 'Direct Team update bypass'
+    where contact.id = v_contact_id
+      and contact.restaurant_id = v_restaurant_id;
+    raise exception 'Team directly updated a Client-owned contact';
+  exception when insufficient_privilege then
+    if sqlerrm not in (
+      'momo_restaurant_profile_is_client_owned',
+      'permission denied for table veroxa_restaurant_contacts'
+    ) then
+      raise;
+    end if;
+  end;
+  begin
+    insert into public.veroxa_restaurant_contacts (
+      restaurant_id,
+      contact_kind,
+      name,
+      email,
+      is_primary,
+      status,
+      created_by
+    ) values (
+      v_restaurant_id,
+      'secondary',
+      'Direct Team insert bypass',
+      'direct-team-insert@veroxa.invalid',
+      false,
+      'team_prefilled',
+      v_team_user_id
+    );
+    raise exception 'Team directly inserted a Client-owned contact';
+  exception when insufficient_privilege then
+    if sqlerrm not in (
+      'momo_restaurant_profile_is_client_owned',
+      'permission denied for table veroxa_restaurant_contacts'
+    ) then
+      raise;
+    end if;
+  end;
 
   if exists (
     select 1
@@ -587,6 +700,16 @@ begin
     from public.veroxa_restaurant_contacts contact
     where contact.restaurant_id = v_restaurant_id
       and contact.email = 'team-bypass@veroxa.invalid'
+  ) or exists (
+    select 1
+    from public.veroxa_restaurant_contacts contact
+    where contact.restaurant_id = v_restaurant_id
+      and contact.email = 'direct-team-insert@veroxa.invalid'
+  ) or exists (
+    select 1
+    from public.veroxa_restaurant_contacts contact
+    where contact.id = v_contact_id
+      and contact.name = 'Direct Team update bypass'
   ) then
     raise exception 'Post-onboarding Team profile write changed state';
   end if;
@@ -643,9 +766,16 @@ begin
   perform set_config('request.jwt.claims', jsonb_build_object(
     'sub', v_client_user_id::text, 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';
-  v_confirmation_id := public.veroxa_submit_momo_confirmation_v1(
-    v_restaurant_id, 'contact', v_contact_id, 'contact', 'confirm', null,
-    'Owner confirms the contact prefill.');
+  begin
+    perform public.veroxa_submit_momo_confirmation_v1(
+      v_restaurant_id, 'contact', v_contact_id, 'contact', 'confirm', null,
+      'Legacy Team-reviewed contact submission must be unavailable.');
+    raise exception 'Legacy contact review submission remained available';
+  exception when insufficient_privilege then
+    if sqlerrm <> 'contact_decision_requires_atomic_real_owner_client' then
+      raise;
+    end if;
+  end;
   begin
     perform public.veroxa_submit_momo_confirmation_v1(
       v_restaurant_id,
@@ -665,8 +795,19 @@ begin
   perform set_config('request.jwt.claims', jsonb_build_object(
     'sub', v_team_user_id::text, 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';
-  perform * from public.veroxa_apply_confirmation_v1(
-    v_confirmation_id, 'approved', null, 'Contact reviewed.');
+  begin
+    perform * from public.veroxa_apply_confirmation_v1(
+      v_contact_confirmation_id,
+      'approved',
+      null,
+      'Team must not apply a restaurant contact.'
+    );
+    raise exception 'Team applied an owner contact decision';
+  exception when insufficient_privilege then
+    if sqlerrm <> 'contact_decision_requires_atomic_real_owner_client' then
+      raise;
+    end if;
+  end;
   begin
     perform public.veroxa_save_momo_contact_prefill_v1(
       v_restaurant_id, v_contact_id, 'owner', 'Changed by Team',
@@ -682,10 +823,20 @@ begin
   perform set_config('request.jwt.claims', jsonb_build_object(
     'sub', v_client_user_id::text, 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';
-  v_confirmation_id := public.veroxa_submit_momo_confirmation_v1(
-    v_restaurant_id, 'presence_profile', v_presence_id, 'presence', 'correct',
-    '{"publicUrl":"https://Example.COM:443/#fragment","accessAuthorized":true}'::jsonb,
-    'Owner confirms canonical Facebook presence and access.');
+  begin
+    perform public.veroxa_submit_momo_confirmation_v1(
+      v_restaurant_id, 'presence_profile', v_presence_id, 'presence',
+      'correct',
+      '{"publicUrl":"https://Example.COM:443/#fragment","accessAuthorized":true}'::jsonb,
+      'Owner confirms canonical Facebook presence and access.'
+    );
+    raise exception 'Pre-Ready presence confirmation was accepted';
+  exception when object_not_in_prerequisite_state then
+    if sqlerrm <>
+      'momo_connected_platform_workflow_deferred_until_ready_v1' then
+      raise;
+    end if;
+  end;
 
   select registered.asset_id, registered.rights_id
     into v_asset_id, v_rights_id
@@ -700,24 +851,30 @@ begin
   perform set_config('request.jwt.claims', jsonb_build_object(
     'sub', v_team_user_id::text, 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';
-  perform * from public.veroxa_apply_confirmation_v1(
-    v_confirmation_id, 'approved', null, 'Presence correction reviewed.');
-  perform public.veroxa_update_momo_presence_v1(
-    v_restaurant_id, v_presence_id, 'https://example.com/', 'degraded',
-    'owner_confirmed', 'Manual evidence records degraded access.', v_confirmation_id);
-  if not exists (
-    select 1 from public.veroxa_presence_profiles
-    where id = v_presence_id and owner_confirmation_id = v_confirmation_id
-      and access_status = 'degraded' and public_url = 'https://example.com/'
-  ) then raise exception 'Degraded presence did not retain exact owner evidence'; end if;
-  perform public.veroxa_update_momo_presence_v1(
-    v_restaurant_id, v_presence_id, 'https://example.com/', 'connected',
-    'owner_confirmed', 'Exact owner evidence restores connected rehearsal access.', v_confirmation_id);
-  if not exists (
-    select 1 from public.veroxa_presence_profiles
-    where id = v_presence_id and owner_confirmation_id = v_confirmation_id
-      and access_status = 'connected' and public_url = 'https://example.com/'
-  ) then raise exception 'Connected presence did not require and retain exact owner evidence'; end if;
+  begin
+    perform public.veroxa_update_momo_presence_v1(
+      v_restaurant_id, v_presence_id, 'https://example.com/', 'degraded',
+      'owner_confirmed', 'Pre-Ready access must stay deferred.', null
+    );
+    raise exception 'Pre-Ready degraded presence update was accepted';
+  exception when object_not_in_prerequisite_state then
+    if sqlerrm <>
+      'momo_connected_platform_workflow_deferred_until_ready_v1' then
+      raise;
+    end if;
+  end;
+  begin
+    perform public.veroxa_update_momo_presence_v1(
+      v_restaurant_id, v_presence_id, 'https://example.com/', 'connected',
+      'owner_confirmed', 'Pre-Ready access must stay deferred.', null
+    );
+    raise exception 'Pre-Ready connected presence update was accepted';
+  exception when object_not_in_prerequisite_state then
+    if sqlerrm <>
+      'momo_connected_platform_workflow_deferred_until_ready_v1' then
+      raise;
+    end if;
+  end;
 
   perform * from veroxa_private.veroxa_review_momo_media_pre_upload_ready_v1(
     v_asset_id, 'approved', 90::smallint, 'Clear permissioned rehearsal media.', true);
@@ -897,12 +1054,17 @@ begin
   perform set_config('request.jwt.claims', jsonb_build_object(
     'sub', v_team_user_id::text, 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';
-  select * into v_preflight from public.veroxa_provider_preflight_v1(
-    v_restaurant_id, 'meta', 'facebook_publish');
-  if v_preflight.allowed or not (v_preflight.blockers @>
-      '[{"code":"external_runtime_locked"}]'::jsonb) then
-    raise exception 'Credential-free preflight did not remain universally locked';
-  end if;
+  begin
+    perform * from public.veroxa_provider_preflight_v1(
+      v_restaurant_id, 'meta', 'facebook_publish'
+    );
+    raise exception 'Pre-Ready provider preflight was accepted';
+  exception when object_not_in_prerequisite_state then
+    if sqlerrm <>
+      'momo_connected_platform_workflow_deferred_until_ready_v1' then
+      raise;
+    end if;
+  end;
   begin
     perform public.veroxa_queue_momo_publication_v1(
       v_restaurant_id, v_connection_id, v_second_variant_id, v_publish_approval_id);

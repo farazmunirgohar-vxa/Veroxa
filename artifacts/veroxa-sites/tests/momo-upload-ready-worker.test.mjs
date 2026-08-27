@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
@@ -34,9 +35,14 @@ const IMAGE_IDEMPOTENCY = "6".repeat(64);
 const STORAGE_PATH =
   `restaurants/${RESTAURANT_ID}/uploads/2026/08/ffffffff-ffff-4fff-8fff-ffffffffffff.jpg`;
 
+const STATUS_BRIDGE_MIGRATION =
+  "20260826214500_momo_upload_ready_status_bridges_v1.sql";
+const STATUS_BRIDGE_VERSION = "20260826214500";
+
 const [routeSource, coreSource, migrationSource, rootMigrationSource, edgeSource,
   rootEdgeSource, operatingGuardSource, releaseManifestCoreSource,
-  supabaseWorkflowSource, pgTapSource, rootPgTapSource] = await Promise.all([
+  supabaseWorkflowSource, pgTapSource, rootPgTapSource,
+  productionRunbookSource] = await Promise.all([
   readFile(new URL(
     "../app/api/internal/momo/upload-ready/route.ts",
     import.meta.url,
@@ -79,6 +85,10 @@ const [routeSource, coreSource, migrationSource, rootMigrationSource, edgeSource
   ), "utf8"),
   readFile(new URL(
     "../../../supabase/tests/momo_durable_upload_ready_coordinator_v1.sql",
+    import.meta.url,
+  ), "utf8"),
+  readFile(new URL(
+    "../../veroxa/docs/MOMO_UPLOAD_TO_READY_PRODUCTION_RUNBOOK.md",
     import.meta.url,
   ), "utf8"),
 ]);
@@ -416,13 +426,66 @@ test("records bounded retryable stage failures and keeps external writes false",
   }]);
 });
 
+test("an ambiguous paid provider operation becomes one fail-closed review exception", async () => {
+  const leaseToken = "41000000-0000-4000-8000-000000000001";
+  const failures = [];
+  const handler = createMomoUploadReadyHandler({
+    configured: true,
+    wakeHmacSecret: WAKE_SECRET,
+    randomUUID: () => leaseToken,
+    claim: async () => claim("image", leaseToken, {
+      assessment_id: ASSESSMENT_ID,
+      association_id: ASSOCIATION_ID,
+      content_ai_run_id: RUN_ID,
+      processing_asset_id: PROCESSING_ASSET_ID,
+      content_ai_request_hash: "45".repeat(32),
+      image_candidate_id: CANDIDATE_ID,
+      image_request_hash: "46".repeat(32),
+      image_idempotency_hash: "47".repeat(32),
+    }),
+    runAssessment: async () => assert.fail("wrong stage"),
+    runAssociation: async () => assert.fail("wrong stage"),
+    async runImage() {
+      throw new MomoUploadReadyStageError(
+        "upload_ready_image_provider_result_unreconciled",
+        false,
+      );
+    },
+    runReady: async () => assert.fail("wrong stage"),
+    async fail(input) {
+      failures.push(input);
+      return transition("image", "dead_letter", {
+        assessment_id: ASSESSMENT_ID,
+        association_id: ASSOCIATION_ID,
+        content_ai_run_id: RUN_ID,
+        image_candidate_id: CANDIDATE_ID,
+      });
+    },
+  });
+  const response = await handler(signedWake(
+    "41000000-0000-4000-8000-000000000002",
+  ));
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).externalWriteAllowed, false);
+  assert.deepEqual(failures, [{
+    workflowId: WORKFLOW_ID,
+    leaseToken,
+    stage: "image",
+    errorCode: "upload_ready_image_provider_result_unreconciled",
+    retryable: false,
+  }]);
+});
+
 test("a bound image resumes provider work only when it never crossed the provider boundary", () => {
   assert.equal(
     momoUploadReadyBoundImageAction("reserved"),
     "resume_provider",
   );
+  assert.equal(
+    momoUploadReadyBoundImageAction("provider_running"),
+    "provider_review",
+  );
   for (const status of [
-    "provider_running",
     "pending_review",
     "approved",
     "rejected",
@@ -458,7 +521,11 @@ test("production adapter uses only service lifecycle RPCs and defers Ready mater
   assert.ok(mediaHandlerConstruction > replayReconciliation);
   assert.match(
     runImageSource.slice(replayReconciliation, mediaHandlerConstruction),
-    /const reservation = await reserveImage\(null\)[\s\S]*?momoUploadReadyBoundImageAction\(reservation\.status\)[\s\S]*?"reconcile_database"[\s\S]*?return completeStage\(claim, claim\.imageCandidateId\)/u,
+    /const reservation = await reserveImage\(null\)[\s\S]*?momoUploadReadyBoundImageAction\(reservation\.status\)[\s\S]*?"provider_review"[\s\S]*?upload_ready_image_provider_result_unreconciled[\s\S]*?"reconcile_database"[\s\S]*?return completeStage\(claim, claim\.imageCandidateId\)/u,
+  );
+  assert.match(
+    routeSource,
+    /private_media_assessment_in_progress[\s\S]*?upload_ready_assessment_provider_result_unreconciled[\s\S]*?media_ai_in_progress[\s\S]*?upload_ready_image_provider_result_unreconciled/u,
   );
   assert.match(runImageSource,
     /row\.candidate_id !== claim\.imageCandidateId/iu);
@@ -477,6 +544,26 @@ test("production adapter uses only service lifecycle RPCs and defers Ready mater
   assert.match(migrationSource, /pg_advisory_xact_lock/iu);
   assert.match(migrationSource, /retry_wait/iu);
   assert.match(migrationSource, /dead_letter/iu);
+  assert.match(
+    migrationSource,
+    /settle_momo_upload_ready_provider_ambiguity_v1[\s\S]*?provider_running[\s\S]*?conservative_reservation/iu,
+  );
+  assert.match(
+    migrationSource,
+    /momo_upload_ready_provider_reviews_v1[\s\S]*?provider_review_required[\s\S]*?second_provider_call_allowed/iu,
+  );
+  assert.match(
+    migrationSource,
+    /momo_upload_ready_provider_review_projection_v1/iu,
+  );
+  const providerReviewSource = migrationSource.slice(
+    migrationSource.indexOf("record_momo_upload_ready_provider_review_v1"),
+    migrationSource.indexOf("project_momo_upload_ready_provider_review_v1"),
+  );
+  assert.doesNotMatch(
+    providerReviewSource,
+    /storage_path|lease_token|provider_request_id|output_payload/iu,
+  );
   assert.match(migrationSource,
     /momo_upload_ready_wake_nonces_v1[\s\S]*?nonce uuid primary key/iu);
   assert.match(migrationSource, /momo_upload_ready_wake_replayed_v1/iu);
@@ -517,5 +604,65 @@ test("production adapter uses only service lifecycle RPCs and defers Ready mater
   assert.match(supabaseWorkflowSource,
     /upload_ready_migration="20260826210000_momo_durable_upload_ready_coordinator_v1\.sql"/u);
   assert.match(supabaseWorkflowSource,
-    /candidate_migration_count \+ 6/u);
+    /contact_authority_migration="20260826212017_momo_client_atomic_contact_authority_v1\.sql"/u);
+  assert.match(supabaseWorkflowSource,
+    /status_bridge_migration="20260826214500_momo_upload_ready_status_bridges_v1\.sql"/u);
+  assert.match(supabaseWorkflowSource,
+    /candidate_migration_count \+ 8/u);
+});
+
+test("Supabase frozen status-bridge child receives both set-u variables", () => {
+  const probeMatch = supabaseWorkflowSource.match(
+    /cat > "\$status_bridge_env_probe" <<'STATUS_BRIDGE_ENV_PROBE'\n([\s\S]*?)\n\s+STATUS_BRIDGE_ENV_PROBE/u,
+  );
+  assert.ok(probeMatch, "the hosted workflow must execute its child-env probe");
+  const probe = probeMatch[1].replace(/^\s{10}/gmu, "");
+  const environment = {
+    ...process.env,
+    status_bridge_migration: STATUS_BRIDGE_MIGRATION,
+    status_bridge_version: STATUS_BRIDGE_VERSION,
+  };
+  const success = spawnSync("bash", ["-c", probe], {
+    encoding: "utf8",
+    env: environment,
+  });
+  assert.equal(success.status, 0, success.stderr);
+  const missingEnvironment = { ...environment };
+  delete missingEnvironment.status_bridge_migration;
+  delete missingEnvironment.status_bridge_version;
+  const missing = spawnSync("bash", ["-c", probe], {
+    encoding: "utf8",
+    env: missingEnvironment,
+  });
+  assert.notEqual(missing.status, 0, "set -u must reject a missing child variable");
+  assert.match(
+    supabaseWorkflowSource,
+    /status_bridge_migration="\$status_bridge_migration" \\\n+\s*status_bridge_version="\$status_bridge_version" \\\n+\s*forward_hold_dir="\$forward_hold_dir" \\\n+\s*bash "\$frozen_script"/u,
+  );
+});
+
+test("production runbook binds endpoint, HMAC, flags, idle wake, models, and external locks", () => {
+  for (const marker of [
+    "momo_upload_ready_endpoint_v1",
+    "momo_content_ai_internal_hmac_v1",
+    "VEROXA_MOMO_CONTENT_AI_DISPATCH_HMAC_SECRET",
+    "VEROXA_MOMO_CONTENT_AI_ENABLED=true",
+    "VEROXA_MEDIA_AI_ENABLED=true",
+    "https://veroxasystems.com/api/internal/momo/upload-ready",
+    "gpt-5.6-sol",
+    "gpt-image-2",
+    "begin isolation level repeatable read read only",
+    "external_actions_locked",
+    "Post-deploy advisor and status-bridge readback",
+    "veroxa_momo_team_upload_ready_monitor_v1",
+    "veroxa_momo_client_upload_ready_status_v1",
+  ]) assert.match(productionRunbookSource, new RegExp(marker.replaceAll(".", "\\."), "u"));
+  assert.match(productionRunbookSource,
+    /The two fingerprints must match/u);
+  assert.match(productionRunbookSource,
+    /does \*\*not\*\* authorize provider connections,[\s\S]{0,180}external\s+platform action/u);
+  assert.match(productionRunbookSource,
+    /Stop and keep Momo at no-go[\s\S]{0,480}external-action flag is open/u);
+  assert.doesNotMatch(productionRunbookSource,
+    /sk-[A-Za-z0-9_-]{8,}|sb_secret_[A-Za-z0-9_-]{8,}|Bearer [A-Za-z0-9_-]{8,}/u);
 });

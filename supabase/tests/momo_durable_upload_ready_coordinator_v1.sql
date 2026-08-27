@@ -2,7 +2,7 @@
 -- Veroxa Ready coordinator. No provider or connected-platform call is made.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(9);
+select plan(10);
 
 select lives_ok($private_tables$
 do $$
@@ -12,7 +12,8 @@ begin
   foreach relation_name in array array[
     'momo_upload_ready_workflows_v1',
     'momo_upload_ready_workflow_events_v1',
-    'momo_upload_ready_wake_nonces_v1'
+    'momo_upload_ready_wake_nonces_v1',
+    'momo_upload_ready_provider_reviews_v1'
   ] loop
     if to_regclass('veroxa_private.' || relation_name) is null
        or not exists (
@@ -781,6 +782,97 @@ begin
   end if;
 end $$;
 $image_idempotency$, 'generation-zero image reservation matches the exact Sites hash contract');
+
+select lives_ok($provider_review$
+do $$
+declare
+  function_name text;
+  function_record record;
+  settle_source text;
+  project_source text;
+  incident_source text;
+  stage_constraint text;
+begin
+  foreach function_name in array array[
+    'veroxa_private.settle_momo_upload_ready_provider_ambiguity_v1(uuid,uuid,boolean)',
+    'veroxa_private.record_momo_upload_ready_provider_review_v1(uuid)',
+    'veroxa_private.project_momo_upload_ready_provider_review_v1()'
+  ] loop
+    select procedure.prosecdef, procedure.proconfig
+      into function_record
+    from pg_catalog.pg_proc procedure
+    where procedure.oid = to_regprocedure(function_name);
+    if not found or not function_record.prosecdef
+       or not ('search_path=""' = any(
+         coalesce(function_record.proconfig, '{}'::text[])
+       ))
+       or pg_catalog.has_function_privilege(
+         'anon', function_name, 'execute'
+       )
+       or pg_catalog.has_function_privilege(
+         'authenticated', function_name, 'execute'
+       )
+       or pg_catalog.has_function_privilege(
+         'service_role', function_name, 'execute'
+       ) then
+      raise exception 'provider-review private function posture mismatch: %',
+        function_name;
+    end if;
+  end loop;
+  settle_source := pg_catalog.lower(pg_catalog.pg_get_functiondef(
+    to_regprocedure(
+      'veroxa_private.settle_momo_upload_ready_provider_ambiguity_v1(uuid,uuid,boolean)'
+    )
+  ));
+  incident_source := pg_catalog.lower(pg_catalog.pg_get_functiondef(
+    to_regprocedure(
+      'veroxa_private.record_momo_upload_ready_provider_review_v1(uuid)'
+    )
+  ));
+  project_source := pg_catalog.lower(pg_catalog.pg_get_functiondef(
+    to_regprocedure(
+      'veroxa_private.project_momo_upload_ready_provider_review_v1()'
+    )
+  ));
+  select pg_catalog.lower(pg_catalog.pg_get_constraintdef(constraint_record.oid))
+    into stage_constraint
+  from pg_catalog.pg_constraint constraint_record
+  where constraint_record.conrelid =
+      'public.veroxa_momo_exception_incidents_v2'::regclass
+    and constraint_record.conname =
+      'veroxa_momo_exception_incidents_v2_stage_check';
+  if pg_catalog.strpos(stage_constraint, 'provider_review') = 0
+     or pg_catalog.strpos(settle_source, 'status <> ''provider_running''') = 0
+     or pg_catalog.strpos(settle_source, '''conservative_reservation''') = 0
+     or pg_catalog.strpos(
+       settle_source, '''secondprovidercallallowed'', false'
+     ) = 0
+     or pg_catalog.strpos(
+       incident_source, '''providerresponserecorded'', false'
+     ) = 0
+     or pg_catalog.strpos(
+       incident_source, '''secondprovidercallallowed'', false'
+     ) = 0
+     or pg_catalog.strpos(incident_source, 'provider_review_required') = 0
+     or pg_catalog.strpos(project_source, 'dead_lettered') = 0
+     or not exists (
+       select 1
+       from pg_catalog.pg_trigger trigger_record
+       where trigger_record.tgrelid =
+         'veroxa_private.momo_upload_ready_workflow_events_v1'::regclass
+         and trigger_record.tgname =
+           'momo_upload_ready_provider_review_projection_v1'
+         and trigger_record.tgenabled = 'O'
+         and not trigger_record.tgisinternal
+     )
+     or pg_catalog.strpos(incident_source, 'storage_path') > 0
+     or pg_catalog.strpos(incident_source, 'lease_token') > 0
+     or pg_catalog.strpos(incident_source, 'provider_request_id') > 0
+     or pg_catalog.strpos(incident_source, 'output_payload') > 0 then
+    raise exception 'crash-safe provider-review contract drifted';
+  end if;
+end $$;
+$provider_review$, 'ambiguous provider work settles once and surfaces a sanitized fail-closed review');
 
 select lives_ok($wake_and_external_hold$
 do $$
