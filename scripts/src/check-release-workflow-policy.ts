@@ -166,7 +166,7 @@ const requiredWorkflows = {
       "denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed",
       "Verify pinned CLI and reviewed config",
       "Verify Edge functions",
-      "Apply the frozen v4 chain and four reviewed follow-ups",
+      "Apply the frozen v4 chain and eight reviewed follow-ups",
       "Run database tests",
       "Verify tests queued no outbound database request",
       "Lint database functions",
@@ -436,6 +436,25 @@ const requiredWorkflowFailures = (
         "hosted attestation step suppresses failure",
       );
     }
+  }
+  if (path === ".github/workflows/supabase-verify.yml") {
+    const migrationStep = steps.find(
+      (step) => step.name ===
+        "Apply the frozen v4 chain and eight reviewed follow-ups",
+    );
+    const migrationRun = String(migrationStep?.run ?? "");
+    requireValue(
+      /status_bridge_env_probe[\s\S]*?set -euo pipefail[\s\S]*?status_bridge_migration="\$status_bridge_migration" \\[\s\S]*?status_bridge_version="\$status_bridge_version" \\[\s\S]*?bash "\$status_bridge_env_probe"/u.test(
+        migrationRun,
+      ),
+      "status-bridge set-u child environment probe is missing",
+    );
+    requireValue(
+      /status_bridge_migration="\$status_bridge_migration" \\[\s\S]*?status_bridge_version="\$status_bridge_version" \\[\s\S]*?forward_hold_dir="\$forward_hold_dir" \\[\s\S]*?bash "\$frozen_script"/u.test(
+        migrationRun,
+      ),
+      "frozen status-bridge child omits required migration environment",
+    );
   }
   return problems;
 };
@@ -1145,6 +1164,18 @@ expectReject("an extra verification job", (fixture) => {
 expectReject("job-level failure suppression", (fixture) => {
   const path = ".github/workflows/supabase-verify.yml";
   objectAt(objectAt(fixture[path]!.jobs).database)["continue-on-error"] = true;
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("a missing frozen status-bridge child variable", (fixture) => {
+  const path = ".github/workflows/supabase-verify.yml";
+  const step = stepsFor(fixture[path]!, "database").find(
+    (candidate) => candidate.name ===
+      "Apply the frozen v4 chain and eight reviewed follow-ups",
+  );
+  step!.run = String(step!.run).replaceAll(
+    'status_bridge_version="$status_bridge_version" \\\n',
+    "",
+  );
   return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
 });
 expectReject("missing hosted attestation", (fixture) => {

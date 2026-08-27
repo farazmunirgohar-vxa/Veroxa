@@ -14,6 +14,7 @@ const ATTEMPT_ID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 const UPLOAD_SESSION_ID = "11111111-1111-4111-8111-111111111111";
 const RIGHTS_ID = "22222222-2222-4222-8222-222222222222";
 const IDEMPOTENCY_KEY = "33333333-3333-4333-8333-333333333333";
+const WORKFLOW_ID = "44444444-4444-4444-8444-444444444444";
 const STORAGE_PATH = `restaurants/${RESTAURANT_ID}/uploads/2026/08/eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee.jpg`;
 
 test("shared client finalizer posts one bounded same-origin request and accepts verified evidence", async () => {
@@ -25,6 +26,9 @@ test("shared client finalizer posts one bounded same-origin request and accepts 
       status: "verified",
       canonicalAssetId: ASSET_ID,
       duplicateAssetId: null,
+      workflowId: WORKFLOW_ID,
+      workflowState: "pending",
+      workflowStage: "assessment",
       externalWriteAllowed: false,
     });
   });
@@ -99,6 +103,9 @@ test("shared client finalizer preserves the authoritative canonical identity for
     status: "duplicate",
     canonicalAssetId: CANONICAL_ASSET_ID,
     duplicateAssetId: ASSET_ID,
+    workflowId: WORKFLOW_ID,
+    workflowState: "pending",
+    workflowStage: "assessment",
     externalWriteAllowed: false,
   }));
   assert.equal(result.status, "duplicate");
@@ -120,6 +127,9 @@ test("session finalizer accepts registration identities only from the server res
       status: "verified",
       canonicalAssetId: ASSET_ID,
       duplicateAssetId: null,
+      workflowId: WORKFLOW_ID,
+      workflowState: "pending",
+      workflowStage: "assessment",
       uploadSessionId: UPLOAD_SESSION_ID,
       assetId: ASSET_ID,
       rightsId: RIGHTS_ID,
@@ -146,6 +156,9 @@ test("session finalizer accepts registration identities only from the server res
       status: "verified",
       canonicalAssetId: ASSET_ID,
       duplicateAssetId: null,
+      workflowId: WORKFLOW_ID,
+      workflowState: "pending",
+      workflowStage: "assessment",
       uploadSessionId: "44444444-4444-4444-8444-444444444444",
       assetId: ASSET_ID,
       rightsId: RIGHTS_ID,
@@ -164,5 +177,82 @@ test("shared client finalizer exposes controlled failure codes and rejects malfo
   await assert.rejects(
     () => finalizeMomoMediaUpload({ restaurantId: RESTAURANT_ID, assetId: ASSET_ID, storagePath: STORAGE_PATH }, async () => Response.json({ status: "verified" })),
     (error) => error instanceof MomoMediaFinalizeRequestError && error.code === "media_verification_unavailable",
+  );
+});
+
+test("shared client preserves authoritative active and completed workflow replay states", async () => {
+  for (const workflow of [
+    { workflowState: "leased", workflowStage: "association" },
+    { workflowState: "retry_wait", workflowStage: "image" },
+    { workflowState: "pending", workflowStage: "image" },
+    { workflowState: "completed", workflowStage: "ready" },
+  ]) {
+    const result = await finalizeMomoMediaUpload({
+      restaurantId: RESTAURANT_ID,
+      assetId: ASSET_ID,
+      storagePath: STORAGE_PATH,
+    }, async () => Response.json({
+      verificationId: VERIFICATION_ID,
+      status: "verified",
+      canonicalAssetId: ASSET_ID,
+      duplicateAssetId: null,
+      workflowId: WORKFLOW_ID,
+      ...workflow,
+      externalWriteAllowed: false,
+    }));
+    assert.equal(result.workflowId, WORKFLOW_ID);
+    assert.equal(result.workflowState, workflow.workflowState);
+    assert.equal(result.workflowStage, workflow.workflowStage);
+  }
+});
+
+test("shared client rejects dead-letter success shapes and preserves explicit needs-attention errors", async () => {
+  await assert.rejects(
+    () => finalizeMomoMediaUpload({
+      restaurantId: RESTAURANT_ID,
+      assetId: ASSET_ID,
+      storagePath: STORAGE_PATH,
+    }, async () => Response.json({
+      verificationId: VERIFICATION_ID,
+      status: "verified",
+      canonicalAssetId: ASSET_ID,
+      duplicateAssetId: null,
+      workflowId: WORKFLOW_ID,
+      workflowState: "pending",
+      workflowStage: "ready",
+      externalWriteAllowed: false,
+    })),
+    (error) => error instanceof MomoMediaFinalizeRequestError &&
+      error.code === "media_verification_unavailable",
+  );
+  await assert.rejects(
+    () => finalizeMomoMediaUpload({
+      restaurantId: RESTAURANT_ID,
+      assetId: ASSET_ID,
+      storagePath: STORAGE_PATH,
+    }, async () => Response.json({
+      verificationId: VERIFICATION_ID,
+      status: "verified",
+      canonicalAssetId: ASSET_ID,
+      duplicateAssetId: null,
+      workflowId: WORKFLOW_ID,
+      workflowState: "dead_letter",
+      workflowStage: "image",
+      externalWriteAllowed: false,
+    })),
+    (error) => error instanceof MomoMediaFinalizeRequestError &&
+      error.code === "media_verification_unavailable",
+  );
+  await assert.rejects(
+    () => finalizeMomoMediaUpload({
+      restaurantId: RESTAURANT_ID,
+      assetId: ASSET_ID,
+      storagePath: STORAGE_PATH,
+    }, async () => Response.json({
+      error: "automatic_preparation_needs_attention",
+    }, { status: 409 })),
+    (error) => error instanceof MomoMediaFinalizeRequestError &&
+      error.code === "automatic_preparation_needs_attention" &&
+      error.status === 409,
   );
 });

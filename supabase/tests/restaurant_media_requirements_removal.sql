@@ -46,7 +46,7 @@ declare
   source text;
 begin
   source := pg_catalog.pg_get_functiondef(to_regprocedure(
-    'public.veroxa_begin_media_upload_v1(uuid,uuid,text,text,bigint,text,jsonb,jsonb,date,text,text)'
+    'veroxa_private.veroxa_begin_media_upload_pre_durable_ready_v1(uuid,uuid,text,text,bigint,text,jsonb,jsonb,date,text,text)'
   ));
   if pg_catalog.strpos(source, 'p_file_size between 1 and 20971520') = 0
      or pg_catalog.strpos(source, 'when ''image/webp'' then ''webp''') = 0
@@ -56,7 +56,7 @@ begin
   end if;
 
   source := pg_catalog.pg_get_functiondef(to_regprocedure(
-    'public.veroxa_finalize_private_media_assessment_intake_v1(uuid,uuid,uuid,text,text,bigint,integer,integer,text,jsonb,text,text,text,uuid)'
+    'veroxa_private.veroxa_finalize_private_media_assessment_intake_pre_durable_ready_v1(uuid,uuid,uuid,text,text,bigint,integer,integer,text,jsonb,text,text,text,uuid)'
   ));
   if pg_catalog.strpos(source, 'image/webp') = 0
      or pg_catalog.strpos(source, 'is_platform_ready := true') = 0

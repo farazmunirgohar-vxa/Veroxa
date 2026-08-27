@@ -48,45 +48,39 @@ test("routine AI job filtering retires only orphan media subjects", () => {
   );
 });
 
-test("Team media supports assessment-only recognition and owns saved-instruction recovery", async () => {
-  const [center, data, clientData, processorMigration, processorFix] = await Promise.all([
+test("Team media is read-only before Ready and has no upload or recovery controls", async () => {
+  const [center, clientData, teamData, coordinatorMigration] = await Promise.all([
     readFile(new URL("../app/momo-operating-center.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/momo-data.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/momo-client-data.ts", import.meta.url), "utf8"),
-    readFile(new URL("../supabase/migrations/20260809231409_momo_media_instruction_team_processing_v1.sql", import.meta.url), "utf8"),
-    readFile(new URL("../supabase/migrations/20260809232154_momo_media_instruction_team_processor_fix_v1.sql", import.meta.url), "utf8"),
+    readFile(new URL("../app/momo-data.ts", import.meta.url), "utf8"),
+    readFile(new URL("../../../supabase/migrations/20260826210000_momo_durable_upload_ready_coordinator_v1.sql", import.meta.url), "utf8"),
   ]);
   const media = center.slice(center.indexOf("function MediaPanel"), center.indexOf("type MomoContentPreparationState"));
-  const teamIntake = center.slice(center.indexOf("function TeamPrivateAssessmentIntake"), center.indexOf("type MomoContentPreparationState"));
+  const teamIntake = center.slice(center.indexOf("function TeamAutomaticPreparationReadOnly"), center.indexOf("type MomoContentPreparationState"));
   const content = center.slice(center.indexOf("function ContentPanel"), center.indexOf("function PendingContentConfirmationCard"));
   const ready = center.slice(center.indexOf("function VeroxaReadyPackageCard"), center.indexOf("function ContentPanel"));
-  const teamUpload = clientData.slice(clientData.indexOf("export async function uploadMomoTeamPrivateMedia"), clientData.indexOf("export async function retryMomoClientMediaVerification"));
 
   assert.match(media, /EXCEPTION-ONLY QUEUE/);
-  assert.match(media, /<TeamPrivateAssessmentIntake/);
-  assert.match(teamIntake, /Recognize and tag a food image/);
-  assert.match(teamIntake, /uploadMomoTeamPrivateMedia/);
-  assert.doesNotMatch(teamIntake, /Instagram|Facebook|Google Business Profile|Private preparation scope/);
-  assert.match(teamIntake, /outcome\.assessment\.assessment/);
-  assert.match(teamIntake, /assessment\.tags\.map/);
-  assert.match(teamIntake, /assessment-only[\s\S]{0,260}cannot claim a current \{restaurantName\} offering[\s\S]{0,160}become Ready/);
-  assert.doesNotMatch(teamIntake, /represents_current_restaurant_offering|recordMomoMediaRestaurantAssociation/);
-  assert.match(clientData, /export async function uploadMomoTeamPrivateMedia[\s\S]{0,700}usageScope: \[MOMO_TEAM_PRIVATE_MEDIA_SCOPE\][\s\S]{0,400}registrationRpc: "veroxa_register_team_private_media_v1"[\s\S]{0,120}skipAssociation: true/);
-  assert.match(teamUpload, /const teamClient = getVeroxaSupabase\(\);[\s\S]*?if \(!teamClient\) throw new Error\("configuration_unavailable"\)/);
-  assert.doesNotMatch(teamUpload, /requiredClient|configureMomoClient/);
+  assert.match(media, /<TeamAutomaticPreparationReadOnly/);
+  assert.match(teamIntake, /Team waits for Ready/);
+  assert.match(teamIntake, /uploads are verified, assessed, enhanced, and[\s\S]*?packaged by Veroxa without a Team action/u);
+  assert.doesNotMatch(teamIntake, /<input|type="file"|<button|onClick|onSubmit/u);
+  assert.doesNotMatch(clientData, /export async function uploadMomoTeamPrivateMedia/u);
+  assert.doesNotMatch(clientData, /export async function retryMomoClientMediaVerification/u);
+  assert.doesNotMatch(clientData, /export async function assessMomoClientMedia/u);
+  assert.doesNotMatch(clientData, /export async function recordMomoMediaRestaurantAssociation/u);
+  assert.doesNotMatch(teamData,
+    /retryMomoMediaVerification|applyMomoMediaUploadInstruction/u);
   assert.match(media, /openIncidents\.map\(\(incident\)/);
-  assert.match(media, /Media history & manual recovery/);
-  assert.match(media, /<MediaAssetCard asset=\{recoveryAsset\}/, "manual media recovery must remain reachable for the selected exception source");
-  assert.match(media, /latestEvent[\s\S]{0,500}event\.source_asset_id/);
-  assert.match(media, /setRecoveryAssetId\(sourceAssetId\)/, "recovery must open the immutable exception source, not assume canonical bytes own the selected rights");
-  assert.match(center, /role === "team" && intakeInstruction[\s\S]{0,500}Apply saved upload instruction/, "Only Team may apply the immutable upload instruction");
-  assert.match(data, /"veroxa_apply_momo_media_upload_instruction_v1"/);
-  assert.match(data, /"awaiting_private_assessment"[\s\S]{0,220}media_instruction_awaiting_private_assessment/);
-  assert.match(data, /"needs_restaurant_fact_or_permission"[\s\S]{0,220}media_instruction_needs_restaurant_fact_or_permission/);
-  assert.match(processorMigration, /revoke all on function public\.veroxa_register_momo_media_v2\([\s\S]{0,180}from public, anon, authenticated, service_role;/);
-  assert.doesNotMatch(clientData, /"veroxa_register_momo_media_v2"/, "Browser code must not retain the legacy registration bypass");
-  assert.match(processorFix, /association_id,[\s\S]{0,80}instruction_submitted_by,[\s\S]{0,80}instruction_evidence_class,[\s\S]{0,80}applied_by/);
-  assert.doesNotMatch(processorFix, /association_id,\s*association_id,/);
+  assert.match(media, /Media history/);
+  assert.doesNotMatch(media, /Media history & manual recovery|Open recovery controls/u);
+  assert.doesNotMatch(center, /Apply saved upload instruction|Retry secure verification/u);
+  assert.match(center,
+    /asset\.storage_path &&[\s\S]{0,100}role === "client" \|\| pipeline\.state === "veroxa_ready"/u);
+  assert.match(coordinatorMigration,
+    /revoke all on function public\.veroxa_register_team_private_media_v1[\s\S]*?from public, anon, authenticated, service_role/u);
+  assert.match(coordinatorMigration,
+    /revoke all on function public\.veroxa_apply_momo_media_upload_instruction_v1[\s\S]*?from public, anon, authenticated, service_role/u);
 
   assert.match(content, /const attentionCount =\s*role === "team"[\s\S]{0,260}\?\s*openIncidents\.length \+ pendingReadyReviews\.length/);
   assert.doesNotMatch(content, /\? legacyReviewRuns\.length|\? legacyFailedRuns\.length/);
@@ -148,13 +142,14 @@ test("Client copy presents safe outcomes without internal processing details", a
   assert.match(portal, /pipelineStatus === "veroxa_ready"\s*&&[\s\S]*?workflow\.rightsConfirmed\s*&&\s*restaurantContentEligible/);
   assert.match(portal, /exact image bytes[\s\S]*?duplicate upload and asset record\s+for this restaurant[\s\S]*?SHA-256 hash[\s\S]*?audit evidence remain stored/);
   assert.match(portal, /item\.privateAssessmentStatus === null[\s\S]*?You do not need to\s+start or retry anything/);
-  assert.match(portal, /verificationPending[\s\S]*?saved and queued for secure recovery[\s\S]*?confirming its recovery status[\s\S]*?You do not need to retry or upload another copy/, "A saved upload whose verification was interrupted must remain queued without inventing a Team exception receipt");
+  assert.match(portal, /verificationPending[\s\S]*?saved and queued for secure recovery[\s\S]*?confirming its recovery status[\s\S]*?You do not need to retry\s+or upload another copy/, "A saved upload whose verification was interrupted must remain queued without inventing a Team exception receipt");
   assert.doesNotMatch(portal, /Finish verification|Retry verification|Start private assessment|Record final association/);
   assert.doesNotMatch(portal, /retryMomoClientMediaVerification|assessMomoClientMedia|recordMomoMediaRestaurantAssociation/);
-  assert.match(portal, /item\.privateAssessmentStatus === "failed"[\s\S]*?Team Faraz\s+exception/);
-  assert.match(portal, /newest\?\.privateAssessmentStatus === "failed"\s*\?\s*"Team Faraz owns the assessment exception"/);
+  assert.match(portal, /item\.privateAssessmentStatus === "failed"[\s\S]*?Veroxa&apos;s[\s\S]*?internal recovery queue/);
+  assert.match(portal, /newest\?\.privateAssessmentStatus === "failed"\s*\?\s*"Veroxa owns the assessment recovery"/);
   assert.match(portal, /privateAssessmentStatus === "failed"\s*\?\s*"Assessment stopped safely"/);
   assert.doesNotMatch(portal, /Retry private assessment/);
+  assert.doesNotMatch(portal, /Team Faraz owns the (?:current|assessment) exception|Team Faraz’s exception queue/);
   assert.match(portal, /: !item\.sourceMediaDiscarded \?\s*\(?\s*<div className="momo-warning">[\s\S]*?upload instruction is awaiting Veroxa resolution/);
   assert.match(portal, /!item\.sourceMediaDiscarded\s*&&\s*item\.rightsId[\s\S]*?Withdraw future permission/);
   assert.match(portal, /!newestSourceMediaDiscarded && newestPrepared/);
@@ -162,13 +157,13 @@ test("Client copy presents safe outcomes without internal processing details", a
   assert.match(data, /client\.rpc\("veroxa_momo_client_upload_status_v4"/);
   assert.doesNotMatch(data, /client\.rpc\("veroxa_momo_client_upload_status_v3"/);
   assert.match(data, /pipelineAttentionReasons: effectiveAttentionReasons/);
-  assert.match(data, /"veroxa_begin_media_upload_v1"/);
+  assert.match(data, /"veroxa_begin_supported_media_upload_v2"/);
   assert.doesNotMatch(data, /"veroxa_commit_media_upload_v1"/);
   assert.match(data, /finalizeMomoMediaUploadSession/);
   assert.doesNotMatch(data, /"veroxa_register_momo_media_v1"/);
   assert.doesNotMatch(data, /"veroxa_register_momo_media_v3"/);
   assert.match(data, /p_requested_association: input\.restaurantAssociation/);
-  assert.doesNotMatch(portal, /\bAI\b|\bautomatic(?:ally)?\b|provider_|content_ai_|canonical identity|processing identity|processing source|exact (?:saved )?bytes|storage record|registration identifier|processing upload/iu);
+  assert.doesNotMatch(portal, /\bAI\b|provider_|content_ai_|canonical identity|processing identity|processing source|exact (?:saved )?bytes|storage record|registration identifier|processing upload/iu);
   assert.doesNotMatch(portal, /processingAssetId\.slice|canonicalAssetId\?\.slice/);
   assert.doesNotMatch(data, /row\.(?:canonical_asset_id|processing_asset_id|ready_package_id|reason_codes|provider_error_code)/u);
 });

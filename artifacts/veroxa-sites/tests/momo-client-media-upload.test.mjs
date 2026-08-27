@@ -13,6 +13,7 @@ const ASSET_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const OBJECT_ID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const VERIFICATION_ID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 const RIGHTS_ID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+const WORKFLOW_ID = "ffffffff-ffff-4fff-8fff-ffffffffffff";
 const SESSION_PATH_PREFIX =
   `restaurants/${RESTAURANT_ID}/uploads/2026/08/${OBJECT_ID}`;
 const portalSource = await readFile(new URL(
@@ -51,7 +52,7 @@ function harness(overrides = {}) {
     async rpc(name, parameters) {
       calls.rpc.push({ name, parameters });
       if (overrides.rpc) return overrides.rpc(name, parameters);
-      if (name === "veroxa_begin_media_upload_v1") {
+      if (name === "veroxa_begin_supported_media_upload_v2") {
         const extension = parameters.p_mime_type === "image/jpeg"
           ? "jpg"
           : parameters.p_mime_type === "image/png"
@@ -75,7 +76,16 @@ function harness(overrides = {}) {
   };
   const finalize = overrides.finalize ?? (async (input) => {
     calls.finalize.push(input);
-    return { verificationId: VERIFICATION_ID, status: "verified", canonicalAssetId: ASSET_ID, duplicateAssetId: null, externalWriteAllowed: false };
+    return {
+      verificationId: VERIFICATION_ID,
+      status: "verified",
+      canonicalAssetId: ASSET_ID,
+      duplicateAssetId: null,
+      workflowId: WORKFLOW_ID,
+      workflowState: "pending",
+      workflowStage: "assessment",
+      externalWriteAllowed: false,
+    };
   });
   const finalizeSession = overrides.finalizeSession ?? overrides.finalize ??
     (async (input) => {
@@ -85,6 +95,9 @@ function harness(overrides = {}) {
         status: "verified",
         canonicalAssetId: ASSET_ID,
         duplicateAssetId: null,
+        workflowId: WORKFLOW_ID,
+        workflowState: "pending",
+        workflowStage: "assessment",
         uploadSessionId: input.uploadSessionId,
         assetId: ASSET_ID,
         rightsId: RIGHTS_ID,
@@ -142,32 +155,35 @@ test("real client upload hands the stored JPG session to server-authoritative re
   await assert.rejects(uploadMomoClientMediaWithDependencies({
     restaurantId: RESTAURANT_ID,
     file: image(),
-    usageScope: ["instagram", "facebook"],
-    restaurantAssociation: "not_for_restaurant",
+    usageScope: ["instagram", "facebook", "google_business"],
+    restaurantAssociation: "represents_current_restaurant_offering",
     rightsAttested: false,
   }, dependencies), /media_rights_attestation_required/u);
   assert.equal(calls.upload.length, 0, "missing owner attestation must fail before storage");
   const result = await uploadMomoClientMediaWithDependencies({
     restaurantId: RESTAURANT_ID,
     file: image(),
-    usageScope: ["instagram", "instagram", "facebook"],
-    restaurantAssociation: "not_for_restaurant",
+    usageScope: ["instagram", "instagram", "facebook", "google_business"],
+    restaurantAssociation: "represents_current_restaurant_offering",
     rightsAttested: true,
   }, dependencies);
   assert.equal(result.status, "verified");
   assert.equal(result.assetId, ASSET_ID);
   assert.match(result.storagePath, /\/uploads\/2026\/08\/cccccccc-cccc-4ccc-8ccc-cccccccccccc\.jpg$/u);
   assert.equal(calls.upload.length, 1);
-  assert.equal(calls.rpc[0].name, "veroxa_begin_media_upload_v1");
+  assert.equal(calls.rpc[0].name, "veroxa_begin_supported_media_upload_v2");
   assert.equal(calls.rpc.length, 1, "the browser must not call a registration commit RPC");
-  assert.deepEqual(calls.rpc[0].parameters.p_usage_scope, ["instagram", "facebook"]);
+  assert.deepEqual(calls.rpc[0].parameters.p_usage_scope, [
+    "instagram", "facebook", "google_business",
+  ]);
   assert.equal(calls.rpc[0].parameters.p_original_sha256, "1".repeat(64));
   assert.deepEqual(calls.rpc[0].parameters.p_owner_attestation, {
     schemaVersion: "veroxa-media-owner-attestation-v1",
     ownerRightsAccepted: true,
-    currentOfferingAccepted: false,
+    currentOfferingAccepted: true,
   });
-  assert.equal(calls.rpc[0].parameters.p_requested_association, "not_for_restaurant");
+  assert.equal(calls.rpc[0].parameters.p_requested_association,
+    "represents_current_restaurant_offering");
   assert.equal(calls.rpc[0].parameters.p_association_note, null);
   assert.equal(Object.hasOwn(calls.rpc[0].parameters, "p_intake_notes"), false,
     "the database must create the versioned durable instruction itself");
@@ -177,16 +193,20 @@ test("real client upload hands the stored JPG session to server-authoritative re
     clientIdempotencyKey: calls.rpc[0].parameters.p_client_idempotency_key,
     storagePath: result.storagePath,
   });
-  assert.equal(calls.assess.length, 1);
-  assert.equal(calls.association.length, 1);
-  assert.equal(calls.association[0].rightsId, RIGHTS_ID);
+  assert.equal(result.workflowId, WORKFLOW_ID);
+  assert.equal(result.workflowState, "pending");
+  assert.equal(result.workflowStage, "assessment");
+  assert.equal(Object.hasOwn(result, "automaticPreparationQueued"), false,
+    "the browser exposes authoritative workflow state, not a synthesized queue flag");
+  assert.equal(calls.assess.length, 0, "the browser never runs assessment");
+  assert.equal(calls.association.length, 0, "the browser never creates the run");
   assert.equal(calls.remove.length, 0);
 });
 
 test("current-offering intake reports missing owner authority before storage", async () => {
   const { calls, dependencies } = harness({
     rpc: async (name) => {
-      assert.equal(name, "veroxa_begin_media_upload_v1");
+      assert.equal(name, "veroxa_begin_supported_media_upload_v2");
       return {
         data: null,
         error: {
@@ -246,11 +266,6 @@ test("ambiguous current-offering validation failures stay generic", async (t) =>
       file: image(),
       associationNote: "x".repeat(2001),
     },
-    {
-      label: "explicit expiry",
-      file: image(),
-      expiresAt: "2026-09-01",
-    },
   ];
   for (const candidate of cases) {
     await t.test(candidate.label, async () => {
@@ -289,23 +304,15 @@ test("ambiguous current-offering validation failures stay generic", async (t) =>
   }
 });
 
-test("non-offering session failures do not disclose owner authority", async () => {
-  const { calls, dependencies } = harness({
-    rpc: async () => ({
-      data: null,
-      error: {
-        code: "22023",
-        message: "invalid_media_upload_session_request",
-      },
-    }),
-  });
+test("non-current-offering media is explicitly outside automatic Ready intake", async () => {
+  const { calls, dependencies } = harness();
   await assert.rejects(
     () =>
       uploadMomoClientMediaWithDependencies(
         {
           restaurantId: RESTAURANT_ID,
           file: image(),
-          usageScope: ["instagram"],
+          usageScope: ["instagram", "facebook", "google_business"],
           restaurantAssociation: "not_for_restaurant",
           rightsAttested: true,
         },
@@ -314,9 +321,9 @@ test("non-offering session failures do not disclose owner authority", async () =
     (error) =>
       error instanceof Error &&
       !(error instanceof MomoClientMediaCurrentOfferingAuthorityError) &&
-      error.message === "media_upload_session_failed",
+      error.message === "media_current_offering_required",
   );
-  assert.equal(calls.rpc.length, 1);
+  assert.equal(calls.rpc.length, 0);
   assert.equal(calls.upload.length, 0);
   assert.equal(calls.finalize.length, 0);
 });
@@ -326,7 +333,7 @@ test("current-offering uploads bind both owner claims to the begin RPC", async (
   await uploadMomoClientMediaWithDependencies({
     restaurantId: RESTAURANT_ID,
     file: image(),
-    usageScope: ["instagram", "facebook"],
+    usageScope: ["instagram", "facebook", "google_business"],
     restaurantAssociation: "represents_current_restaurant_offering",
     associationNote: "The authenticated owner confirms this current offering.",
     rightsAttested: true,
@@ -340,64 +347,31 @@ test("current-offering uploads bind both owner claims to the begin RPC", async (
     "represents_current_restaurant_offering");
 });
 
-test("Team assessment-only upload uses its narrow registration RPC and never writes an association", async () => {
-  const { calls, dependencies } = harness();
-  const result = await uploadMomoClientMediaWithDependencies({
-    restaurantId: RESTAURANT_ID,
-    file: image("image/png"),
-    usageScope: ["internal"],
-    restaurantAssociation: "not_for_restaurant",
-  }, {
-    ...dependencies,
-    registrationRpc: "veroxa_register_team_private_media_v1",
-    skipAssociation: true,
-  });
-  assert.equal(result.status, "verified");
-  assert.equal(calls.rpc[0].name, "veroxa_register_team_private_media_v1");
-  assert.deepEqual(calls.rpc[0].parameters.p_usage_scope, ["internal"]);
-  assert.equal(calls.assess.length, 1);
-  assert.equal(calls.association.length, 0);
-  assert.equal(result.associationRecorded, false);
-  assert.equal(result.assessment?.assessment.tags[0].label, "Food visible");
-});
-
-test("Team assessment registration rejects every external preparation scope", async () => {
-  for (const usageScope of [["instagram"], ["facebook"], ["google_business"], ["internal", "instagram"]]) {
-    const { dependencies } = harness();
-    await assert.rejects(uploadMomoClientMediaWithDependencies({
-      restaurantId: RESTAURANT_ID,
-      file: image("image/png"),
-      usageScope,
-      restaurantAssociation: "not_for_restaurant",
-    }, {
-      ...dependencies,
-      registrationRpc: "veroxa_register_team_private_media_v1",
-      skipAssociation: true,
-    }), /invalid_media_scope/u);
-  }
-});
-
-test("a malformed pre-registration handoff cannot become an undurable attention outcome", async () => {
+test("verified bytes without authoritative workflow proof never claim queued preparation", async () => {
   const { calls, dependencies } = harness({
-    rpc: async () => ({ data: [{ asset_id: null, rights_id: null }], error: null }),
+    finalizeSession: async (input) => ({
+      verificationId: VERIFICATION_ID,
+      status: "verified",
+      canonicalAssetId: ASSET_ID,
+      duplicateAssetId: null,
+      uploadSessionId: input.uploadSessionId,
+      assetId: ASSET_ID,
+      rightsId: RIGHTS_ID,
+      externalWriteAllowed: false,
+    }),
   });
   await assert.rejects(() => uploadMomoClientMediaWithDependencies({
-      restaurantId: RESTAURANT_ID,
-      file: image("image/png"),
-      usageScope: ["internal"],
-      restaurantAssociation: "not_for_restaurant",
-    }, {
-      ...dependencies,
-      registrationRpc: "veroxa_register_team_private_media_v1",
-      skipAssociation: true,
-    }),
-    (error) => error instanceof MomoClientMediaUploadRetryError &&
-      error.code === "media_upload_retry_required" &&
-      error.failureCode === "media_registration_response_invalid" &&
-      error.storagePath === calls.upload[0].path,
-  );
-  assert.equal(calls.remove.length, 0,
-    "an uploaded object with an unconfirmed registration response must remain retryable");
+    restaurantId: RESTAURANT_ID,
+    file: image(),
+    usageScope: ["instagram", "facebook", "google_business"],
+    restaurantAssociation: "represents_current_restaurant_offering",
+    rightsAttested: true,
+  }, dependencies), (error) =>
+    error instanceof MomoClientMediaUploadRetryError &&
+    error.failureCode === "media_verification_unavailable");
+  assert.equal(calls.upload.length, 1);
+  assert.equal(calls.assess.length, 0);
+  assert.equal(calls.association.length, 0);
 });
 
 test("pre-registration finalization without a durable receipt requires a truthful retry", async () => {
@@ -405,8 +379,8 @@ test("pre-registration finalization without a durable receipt requires a truthfu
   await assert.rejects(() => uploadMomoClientMediaWithDependencies({
       restaurantId: RESTAURANT_ID,
       file: image(),
-      usageScope: ["instagram"],
-      restaurantAssociation: "not_for_restaurant",
+      usageScope: ["instagram", "facebook", "google_business"],
+      restaurantAssociation: "represents_current_restaurant_offering",
       rightsAttested: true,
     }, dependencies),
     (error) => error instanceof MomoClientMediaUploadRetryError &&
@@ -415,8 +389,9 @@ test("pre-registration finalization without a durable receipt requires a truthfu
       error.storagePath === calls.upload[0].path,
   );
   assert.equal(calls.remove.length, 0, "a reserved original must never be deleted after session-finalize failure");
-  assert.equal(calls.rpc[0].name, "veroxa_begin_media_upload_v1");
-  assert.equal(calls.rpc[0].parameters.p_requested_association, "not_for_restaurant",
+  assert.equal(calls.rpc[0].name, "veroxa_begin_supported_media_upload_v2");
+  assert.equal(calls.rpc[0].parameters.p_requested_association,
+    "represents_current_restaurant_offering",
     "the requested association must remain bound to the replay-safe reservation");
 });
 
@@ -442,8 +417,8 @@ test("an unconfirmed exception receipt remains retryable instead of claiming rec
   await assert.rejects(() => uploadMomoClientMediaWithDependencies({
       restaurantId: RESTAURANT_ID,
       file: image(),
-      usageScope: ["instagram"],
-      restaurantAssociation: "not_for_restaurant",
+      usageScope: ["instagram", "facebook", "google_business"],
+      restaurantAssociation: "represents_current_restaurant_offering",
       rightsAttested: true,
     }, dependencies),
     (error) => error instanceof MomoClientMediaUploadRetryError &&
@@ -475,8 +450,8 @@ test("a durable finalize exception receipt survives the upload handoff", async (
   const result = await uploadMomoClientMediaWithDependencies({
     restaurantId: RESTAURANT_ID,
     file: image(),
-    usageScope: ["instagram"],
-    restaurantAssociation: "not_for_restaurant",
+    usageScope: ["instagram", "facebook", "google_business"],
+    restaurantAssociation: "represents_current_restaurant_offering",
     rightsAttested: true,
   }, dependencies);
   assert.equal(result.status, "uploaded_but_needs_attention");
@@ -485,33 +460,7 @@ test("a durable finalize exception receipt survives the upload handoff", async (
   assert.equal(calls.remove.length, 0);
 });
 
-test("a registered asset can retain recovery behavior without a durable exception receipt", async () => {
-  const { calls, dependencies } = harness({
-    finalize: async () => {
-      throw new MomoMediaFinalizeRequestError(
-        "media_verification_unavailable",
-        503,
-      );
-    },
-  });
-  const result = await uploadMomoClientMediaWithDependencies({
-    restaurantId: RESTAURANT_ID,
-    file: image("image/png"),
-    usageScope: ["internal"],
-    restaurantAssociation: "not_for_restaurant",
-  }, {
-    ...dependencies,
-    registrationRpc: "veroxa_register_team_private_media_v1",
-    skipAssociation: true,
-  });
-  assert.equal(result.status, "uploaded_but_needs_attention");
-  assert.equal(result.assetId, ASSET_ID);
-  assert.equal(result.rightsId, RIGHTS_ID);
-  assert.equal(result.failureReceipt, null);
-  assert.equal(calls.remove.length, 0);
-});
-
-test("immediate upload copy claims Team ownership only for a durable receipt", () => {
+test("immediate upload copy keeps every pre-Ready exception with Veroxa recovery", () => {
   const messageFunction = portalSource.slice(
     portalSource.indexOf("function mediaUploadAttentionMessage"),
     portalSource.indexOf("\n}\n\nfunction Media", portalSource.indexOf(
@@ -520,8 +469,9 @@ test("immediate upload copy claims Team ownership only for a durable receipt", (
   );
   assert.match(
     messageFunction,
-    /failureReceipt\?\.status === "team_exception_recorded"[\s\S]*?Team Faraz owns the next step/u,
+    /failureReceipt\?\.status === "team_exception_recorded"[\s\S]*?exception receipt is recorded for Veroxa recovery/u,
   );
+  assert.doesNotMatch(messageFunction, /Team Faraz owns|Team owns/u);
   assert.match(
     messageFunction,
     /: " Your upload is saved and queued for private recovery\./u,
@@ -536,7 +486,7 @@ test("a failed server-authoritative session commit retains the private object an
       async remove(paths) { calls.remove.push({ bucket, paths }); return { error: null }; },
     }; } },
     async rpc(name) {
-      if (name === "veroxa_begin_media_upload_v1") return { data: [{
+      if (name === "veroxa_begin_supported_media_upload_v2") return { data: [{
         upload_session_id: OBJECT_ID,
         storage_path: `${SESSION_PATH_PREFIX}.jpg`,
         session_status: "initiated",
@@ -551,8 +501,8 @@ test("a failed server-authoritative session commit retains the private object an
   await assert.rejects(() => uploadMomoClientMediaWithDependencies({
       restaurantId: RESTAURANT_ID,
       file: image(),
-      usageScope: ["instagram"],
-      restaurantAssociation: "not_for_restaurant",
+      usageScope: ["instagram", "facebook", "google_business"],
+      restaurantAssociation: "represents_current_restaurant_offering",
       rightsAttested: true,
     }, {
       client,
@@ -588,21 +538,97 @@ test("an already registered replay skips object creation and reuses the same IDs
   const result = await uploadMomoClientMediaWithDependencies({
     restaurantId: RESTAURANT_ID,
     file: image(),
-    usageScope: ["instagram"],
-    restaurantAssociation: "not_for_restaurant",
+    usageScope: ["instagram", "facebook", "google_business"],
+    restaurantAssociation: "represents_current_restaurant_offering",
     rightsAttested: true,
     clientIdempotencyKey: OBJECT_ID,
   }, dependencies);
   assert.equal(result.assetId, ASSET_ID);
   assert.equal(calls.upload.length, 0);
   assert.deepEqual(calls.rpc.map((call) => call.name), [
-    "veroxa_begin_media_upload_v1",
+    "veroxa_begin_supported_media_upload_v2",
   ]);
   assert.deepEqual(calls.finalize[0], {
     restaurantId: RESTAURANT_ID,
     assetId: ASSET_ID,
     storagePath: `${SESSION_PATH_PREFIX}.jpg`,
   });
+});
+
+test("authoritative active and completed replays preserve the same workflow without duplicate upload", async () => {
+  for (const workflow of [
+    { workflowState: "leased", workflowStage: "association" },
+    { workflowState: "retry_wait", workflowStage: "image" },
+    { workflowState: "completed", workflowStage: "ready" },
+  ]) {
+    let finalizeCalls = 0;
+    const { calls, dependencies } = harness({
+      rpc: async () => ({ data: [{
+        upload_session_id: OBJECT_ID,
+        storage_path: `${SESSION_PATH_PREFIX}.jpg`,
+        session_status: "registered",
+        asset_id: ASSET_ID,
+        rights_id: RIGHTS_ID,
+        original_sha256: "1".repeat(64),
+        external_write_allowed: false,
+      }], error: null }),
+      finalize: async () => {
+        finalizeCalls += 1;
+        return {
+          verificationId: VERIFICATION_ID,
+          status: "verified",
+          canonicalAssetId: ASSET_ID,
+          duplicateAssetId: null,
+          workflowId: WORKFLOW_ID,
+          ...workflow,
+          externalWriteAllowed: false,
+        };
+      },
+    });
+    const result = await uploadMomoClientMediaWithDependencies({
+      restaurantId: RESTAURANT_ID,
+      file: image(),
+      usageScope: ["instagram", "facebook", "google_business"],
+      restaurantAssociation: "represents_current_restaurant_offering",
+      rightsAttested: true,
+      clientIdempotencyKey: OBJECT_ID,
+    }, dependencies);
+    assert.equal(result.status, "verified");
+    assert.equal(result.workflowId, WORKFLOW_ID);
+    assert.equal(result.workflowState, workflow.workflowState);
+    assert.equal(result.workflowStage, workflow.workflowStage);
+    assert.equal(Object.hasOwn(result, "automaticPreparationQueued"), false);
+    assert.equal(calls.upload.length, 0);
+    assert.equal(finalizeCalls, 1,
+      "the browser performs one authoritative replay and no preparation work");
+  }
+});
+
+test("dead-letter replay is explicit needs-attention and never claims queued", async () => {
+  const { calls, dependencies } = harness({
+    finalizeSession: async () => {
+      throw new MomoMediaFinalizeRequestError(
+        "automatic_preparation_needs_attention",
+        409,
+      );
+    },
+  });
+  const result = await uploadMomoClientMediaWithDependencies({
+    restaurantId: RESTAURANT_ID,
+    file: image(),
+    usageScope: ["instagram", "facebook", "google_business"],
+    restaurantAssociation: "represents_current_restaurant_offering",
+    rightsAttested: true,
+  }, dependencies);
+  assert.equal(result.status, "uploaded_but_needs_attention");
+  assert.equal(result.errorCode, "automatic_preparation_needs_attention");
+  assert.equal(result.assetId, null);
+  assert.equal(Object.hasOwn(result, "automaticPreparationQueued"), false);
+  assert.equal(calls.upload.length, 1);
+  assert.match(portalSource,
+    /outcome\.errorCode !== "automatic_preparation_needs_attention"/u);
+  assert.match(portalSource,
+    /Team remains read-only until Ready/u);
 });
 
 test("a registered session replay keeps its durable IDs when finalization needs attention", async () => {
@@ -634,8 +660,8 @@ test("a registered session replay keeps its durable IDs when finalization needs 
   const result = await uploadMomoClientMediaWithDependencies({
     restaurantId: RESTAURANT_ID,
     file: image(),
-    usageScope: ["instagram"],
-    restaurantAssociation: "not_for_restaurant",
+    usageScope: ["instagram", "facebook", "google_business"],
+    restaurantAssociation: "represents_current_restaurant_offering",
     rightsAttested: true,
     clientIdempotencyKey: OBJECT_ID,
   }, dependencies);
@@ -663,8 +689,8 @@ test("an initiated replay can commit an already-present reserved object", async 
   const result = await uploadMomoClientMediaWithDependencies({
     restaurantId: RESTAURANT_ID,
     file: image(),
-    usageScope: ["instagram"],
-    restaurantAssociation: "not_for_restaurant",
+    usageScope: ["instagram", "facebook", "google_business"],
+    restaurantAssociation: "represents_current_restaurant_offering",
     rightsAttested: true,
   }, dependencies);
   assert.equal(result.status, "verified");
@@ -689,8 +715,8 @@ test("a legacy 400 response with Storage statusCode 409 is an explicit object co
   const result = await uploadMomoClientMediaWithDependencies({
     restaurantId: RESTAURANT_ID,
     file: image(),
-    usageScope: ["instagram"],
-    restaurantAssociation: "not_for_restaurant",
+    usageScope: ["instagram", "facebook", "google_business"],
+    restaurantAssociation: "represents_current_restaurant_offering",
     rightsAttested: true,
   }, dependencies);
   assert.equal(result.status, "verified");
@@ -743,8 +769,8 @@ test("non-conflict Storage failures stop before server registration and finaliza
       await assert.rejects(() => uploadMomoClientMediaWithDependencies({
         restaurantId: RESTAURANT_ID,
         file: image(),
-        usageScope: ["instagram"],
-        restaurantAssociation: "not_for_restaurant",
+        usageScope: ["instagram", "facebook", "google_business"],
+        restaurantAssociation: "represents_current_restaurant_offering",
         rightsAttested: true,
       }, dependencies), /media_upload_failed/u);
       assert.equal(calls.rpc.length, 1,
@@ -763,7 +789,7 @@ test("non-conflict Storage failures stop before server registration and finaliza
 test("upload-session responses fail closed when the expected SHA is confused", async () => {
   const { calls, dependencies } = harness({
     rpc: async (name) => {
-      if (name !== "veroxa_begin_media_upload_v1") {
+      if (name !== "veroxa_begin_supported_media_upload_v2") {
         throw new Error("unexpected commit");
       }
       return { data: [{
@@ -780,8 +806,8 @@ test("upload-session responses fail closed when the expected SHA is confused", a
   await assert.rejects(() => uploadMomoClientMediaWithDependencies({
     restaurantId: RESTAURANT_ID,
     file: image(),
-    usageScope: ["instagram"],
-    restaurantAssociation: "not_for_restaurant",
+    usageScope: ["instagram", "facebook", "google_business"],
+    restaurantAssociation: "represents_current_restaurant_offering",
     rightsAttested: true,
   }, dependencies), /media_upload_session_response_invalid/u);
   assert.equal(calls.upload.length, 0);
@@ -793,14 +819,14 @@ test("client intake accepts image formats without restaurant media-profile requi
   for (const [type, suffix] of [
     ["image/png", ".png"],
     ["image/webp", ".webp"],
-    ["image/heic", ".image"],
   ]) {
-    const result = await uploadMomoClientMediaWithDependencies({ restaurantId: RESTAURANT_ID, file: image(type), usageScope: ["instagram"], restaurantAssociation: "not_for_restaurant", rightsAttested: true }, dependencies);
+    const result = await uploadMomoClientMediaWithDependencies({ restaurantId: RESTAURANT_ID, file: image(type), usageScope: ["instagram", "facebook", "google_business"], restaurantAssociation: "represents_current_restaurant_offering", rightsAttested: true }, dependencies);
     assert.ok(result.storagePath.endsWith(suffix), type);
   }
   const beforeRejects = calls.upload.length;
-  await assert.rejects(() => uploadMomoClientMediaWithDependencies({ restaurantId: RESTAURANT_ID, file: image("application/pdf"), usageScope: ["instagram"], restaurantAssociation: "not_for_restaurant", rightsAttested: true }, dependencies), /invalid_media_type/u);
-  await assert.rejects(() => uploadMomoClientMediaWithDependencies({ restaurantId: RESTAURANT_ID, file: image("image/jpeg", 0), usageScope: ["instagram"], restaurantAssociation: "not_for_restaurant", rightsAttested: true }, dependencies), /invalid_media_size/u);
-  await assert.rejects(() => uploadMomoClientMediaWithDependencies({ restaurantId: RESTAURANT_ID, file: image("image/jpeg", 20 * 1024 * 1024 + 1), usageScope: ["instagram"], restaurantAssociation: "not_for_restaurant", rightsAttested: true }, dependencies), /invalid_media_size/u);
+  await assert.rejects(() => uploadMomoClientMediaWithDependencies({ restaurantId: RESTAURANT_ID, file: image("image/heic"), usageScope: ["instagram", "facebook", "google_business"], restaurantAssociation: "represents_current_restaurant_offering", rightsAttested: true }, dependencies), /invalid_media_type/u);
+  await assert.rejects(() => uploadMomoClientMediaWithDependencies({ restaurantId: RESTAURANT_ID, file: image("application/pdf"), usageScope: ["instagram", "facebook", "google_business"], restaurantAssociation: "represents_current_restaurant_offering", rightsAttested: true }, dependencies), /invalid_media_type/u);
+  await assert.rejects(() => uploadMomoClientMediaWithDependencies({ restaurantId: RESTAURANT_ID, file: image("image/jpeg", 0), usageScope: ["instagram", "facebook", "google_business"], restaurantAssociation: "represents_current_restaurant_offering", rightsAttested: true }, dependencies), /invalid_media_size/u);
+  await assert.rejects(() => uploadMomoClientMediaWithDependencies({ restaurantId: RESTAURANT_ID, file: image("image/jpeg", 20 * 1024 * 1024 + 1), usageScope: ["instagram", "facebook", "google_business"], restaurantAssociation: "represents_current_restaurant_offering", rightsAttested: true }, dependencies), /invalid_media_size/u);
   assert.equal(calls.upload.length, beforeRejects);
 });

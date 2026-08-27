@@ -30,7 +30,7 @@ test("content preparation failures explain the real blocked state and retry boun
   assert.match(messages, /content_ai_finalization_uncertain:[\s\S]{0,220}Do not retry yet; refresh first to avoid a duplicate paid call\./);
   assert.match(messages, /source_not_ready:[\s\S]{0,220}image, rights, media review, or owner-truth evidence no longer passes/);
   assert.match(operating, /Object\.hasOwn\(MOMO_ACTION_ERROR_MESSAGES, code\)/, "Unknown server codes must not resolve through Object.prototype");
-  assert.match(operating, /catch \(error\)[\s\S]{0,180}notify\(momoActionErrorMessage\(code\)\)/, "Every operating action must use the explicit error-message contract");
+  assert.match(operating, /catch \(error\)[\s\S]{0,420}notify\(momoActionErrorMessage\(code\)\)/, "Every operating action must use the explicit error-message contract after any fail-closed contact readback");
 });
 
 test("Team approval stays disabled for past Chicago plans and rechecks immediately before submission", () => {
@@ -47,7 +47,7 @@ test("Team approval stays disabled for past Chicago plans and rechecks immediate
   assert.ok(submitGuard.indexOf("content_schedule_must_be_future") < submitGuard.indexOf("await approveMomoContentPackage"), "The local future-time gate must execute before the database approval request");
 });
 
-test("a one-step upload saves the instruction, clears the form, and leaves recovery with Team", () => {
+test("a one-step upload saves the instruction, clears the form, and leaves recovery with Veroxa", () => {
   assert.match(operating, /const fileInputRef = useRef<HTMLInputElement>\(null\)/);
   assert.match(operating, /<input\s+ref=\{fileInputRef\}\s+type="file"/);
   const uploadAction = operating.match(/await uploadMomoClientMedia\([\s\S]*?Team Faraz acts only when the complete package reaches Ready; nothing was posted or connected\./)?.[0] || "";
@@ -61,8 +61,46 @@ test("a one-step upload saves the instruction, clears the form, and leaves recov
   assert.ok(uploadAction.indexOf("await uploadMomoClientMedia") < uploadAction.indexOf("setFile(null)"), "The form must reset only after the upload and immutable instruction are saved");
   assert.match(uploadAction, /restaurantAssociation: "represents_current_restaurant_offering"[\s\S]*?associationNote:\s*"Authenticated restaurant uploader attested that this image depicts a current restaurant offering\."/);
   assert.match(operating, /Upload once and let Veroxa handle it/);
-  assert.match(operating, /role === "team" && !intake[\s\S]{0,700}Retry secure verification/, "Only Team may recover a saved upload's verification");
-  assert.doesNotMatch(operating, /role === "client" && !intake[\s\S]{0,700}Retry secure verification/);
+  assert.match(operating, /role === "team" && pipeline\.state !== "veroxa_ready"[\s\S]{0,420}Automatic preparation is system-owned[\s\S]{0,220}Team controls unlock only on/,
+    "Team must remain read-only while Veroxa owns pre-Ready recovery");
+  assert.doesNotMatch(operating, /Retry secure verification/);
+});
+
+test("platform actions stay deferred through profile completion until Ready proof", () => {
+  assert.ok(
+    (operating.match(/momoConnectedPlatformWorkflowAvailable\(data\)/gu) || [])
+      .length >= 3,
+    "profile, connections, and readiness surfaces must share the two-gate contract",
+  );
+  assert.match(
+    operating,
+    /Connected platforms stay deferred until the first upload reaches Veroxa Ready\./u,
+  );
+  assert.match(
+    operating,
+    /!platformConnectionGateComplete[\s\S]{0,520}No connection, provider preflight, or external action is available before that proof/u,
+  );
+  assert.match(
+    operating,
+    /platformConnectionGateComplete \? \([\s\S]{0,260}<MomoTeamPreconnectionCenter[\s\S]{0,520}All 18 canonical owner-confirmed details and one canonical upload-to-Ready proof are required/u,
+  );
+  assert.match(
+    operating,
+    /const effectiveCanActivate =\s*gate\?\.can_activate === true && platformConnectionGateComplete/u,
+    "legacy readiness cannot render a passing headline before the authoritative profile-plus-Ready proof",
+  );
+  assert.match(operating, /momo-gate \$\{effectiveCanActivate \? "pass" : "blocked"\}/u);
+  assert.match(
+    operating,
+    /platformConnectionGateComplete\s*\? labelStatus\(gate\?\.overall_status \|\| "not_evaluated"\)\s*:\s*"Deferred"/u,
+    "a stale legacy Passed status must render as Deferred while the authoritative gate is closed",
+  );
+  assert.match(operating, /const effectiveBlockerCount =[\s\S]{0,240}platformConnectionGateComplete \? 0 : 1/u);
+  assert.match(
+    operating,
+    /rehearsalResult && !platformConnectionGateComplete\s*\? "deferred"/u,
+    "a legacy rehearsal pass cannot render a passing badge while the authoritative gate is closed",
+  );
 });
 
 test("background AI preparation is card-local, enqueue-only, and duplicate-call safe", () => {
@@ -83,7 +121,7 @@ test("background AI preparation is card-local, enqueue-only, and duplicate-call 
   assert.match(operating, /Content preparation is queued/);
   assert.match(operating, /Quality checks are finishing/);
   assert.match(operating, /Refresh status/);
-  assert.match(operating, /taking longer than normal[\s\S]{0,260}Signed background\s+recovery[\s\S]{0,260}not start a second AI call/);
+  assert.match(operating, /taking longer than normal[\s\S]{0,260}Signed\s+background\s+recovery[\s\S]{0,260}not start a second AI call/);
   assert.match(operating, /contentPreparationError[\s\S]{0,500}Preparation needs a status refresh[\s\S]{0,500}Refresh package status/);
   const refresh = operating.match(/const refreshContentPreparationStatus = async \(\) => \{[\s\S]*?\n  \};/)?.[0] || "";
   assert.match(refresh, /await reloadWorkspace\(\)/);

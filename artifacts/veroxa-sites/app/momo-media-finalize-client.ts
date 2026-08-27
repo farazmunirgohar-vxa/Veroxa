@@ -144,7 +144,7 @@ async function requestMomoMediaFinalize(
       Object.keys(value).sort().join(",") !== [
         "assetId", "canonicalAssetId", "duplicateAssetId",
         "externalWriteAllowed", "rightsId", "status", "uploadSessionId",
-        "verificationId",
+        "verificationId", "workflowId", "workflowStage", "workflowState",
       ].sort().join(",")) {
       throw new MomoMediaFinalizeRequestError(
         "media_verification_unavailable",
@@ -179,6 +179,9 @@ async function requestMomoMediaFinalize(
       status: registration.status,
       canonicalAssetId: registration.canonicalAssetId,
       duplicateAssetId: registration.duplicateAssetId,
+      workflowId: registration.workflowId,
+      workflowState: registration.workflowState,
+      workflowStage: registration.workflowStage,
       externalWriteAllowed: registration.externalWriteAllowed,
     };
   }

@@ -2,7 +2,7 @@
 -- isolated Veroxa pre-intervention acceptance path.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(61);
+select plan(72);
 
 insert into public.veroxa_restaurants (
   id, name, city, state, timezone, status
@@ -157,6 +157,10 @@ select ok(
     'authenticated',
     'public.veroxa_begin_media_upload_v1(uuid,uuid,text,text,bigint,text,jsonb,jsonb,date,text,text)',
     'execute'
+  ) and pg_catalog.has_function_privilege(
+    'authenticated',
+    'public.veroxa_begin_supported_media_upload_v2(uuid,uuid,text,text,bigint,text,jsonb,jsonb,date,text,text)',
+    'execute'
   ) and not pg_catalog.has_function_privilege(
     'authenticated',
     'public.veroxa_commit_media_upload_v1(uuid,uuid)',
@@ -182,7 +186,7 @@ select ok(
     'public.veroxa_commit_media_upload_v2(uuid,uuid,uuid,text,uuid,text,uuid)',
     'execute'
   ),
-  'authenticated Clients can only begin; service_role alone can commit v2'
+  'authenticated Clients use strict v2 or its bounded v1 wrapper; service_role alone can commit v2'
 );
 select ok(
   pg_catalog.has_function_privilege(
@@ -239,6 +243,34 @@ select is(
   true,
   'the internal Team actor receives only target-scoped Team access'
 );
+select throws_ok(
+  $$select * from public.veroxa_begin_media_upload_v1(
+    '21000000-0000-4000-8000-000000000191'::uuid,
+    '40000000-0000-4000-8000-000000000193'::uuid,
+    repeat('0', 64), 'image/jpeg', 12000, 'team-denied-v1.jpg',
+    '{"schemaVersion":"veroxa-media-owner-attestation-v1","ownerRightsAccepted":true,"currentOfferingAccepted":true}'::jsonb,
+    '["facebook","instagram","google_business"]'::jsonb, null,
+    'represents_current_restaurant_offering',
+    'Team cannot use bounded Client compatibility admission.'
+  )$$,
+  '42501',
+  'active_upload_client_required',
+  'Team cannot begin through the deprecated strict v1 alias'
+);
+select throws_ok(
+  $$select * from public.veroxa_begin_supported_media_upload_v2(
+    '21000000-0000-4000-8000-000000000191'::uuid,
+    '40000000-0000-4000-8000-000000000194'::uuid,
+    repeat('0', 64), 'image/jpeg', 12000, 'team-denied-v2.jpg',
+    '{"schemaVersion":"veroxa-media-owner-attestation-v1","ownerRightsAccepted":true,"currentOfferingAccepted":true}'::jsonb,
+    '["facebook","instagram","google_business"]'::jsonb, null,
+    'represents_current_restaurant_offering',
+    'Team cannot use supported Client admission.'
+  )$$,
+  '42501',
+  'active_upload_client_required',
+  'Team cannot begin through supported v2'
+);
 set local role authenticated;
 select is(
   (select pg_catalog.count(*)::integer from public.veroxa_user_profiles),
@@ -261,10 +293,59 @@ select set_config('request.jwt.claim.role', 'authenticated', true);
 select throws_ok(
   $$select * from public.veroxa_begin_media_upload_v1(
     '21000000-0000-4000-8000-000000000191'::uuid,
+    '40000000-0000-4000-8000-000000000195'::uuid,
+    repeat('0', 64), 'image/gif', 12000, 'unsupported-v1.gif',
+    '{"schemaVersion":"veroxa-media-owner-attestation-v1","ownerRightsAccepted":true,"currentOfferingAccepted":true}'::jsonb,
+    '["facebook","instagram","google_business"]'::jsonb, null,
+    'represents_current_restaurant_offering', 'Unsupported format.'
+  )$$,
+  '22023', 'automatic_ready_upload_contract_required_v2',
+  'deprecated v1 rejects media outside the canonical automatic formats'
+);
+select throws_ok(
+  $$select * from public.veroxa_begin_supported_media_upload_v2(
+    '21000000-0000-4000-8000-000000000191'::uuid,
+    '40000000-0000-4000-8000-000000000196'::uuid,
+    repeat('0', 64), 'image/gif', 12000, 'unsupported-v2.gif',
+    '{"schemaVersion":"veroxa-media-owner-attestation-v1","ownerRightsAccepted":true,"currentOfferingAccepted":true}'::jsonb,
+    '["facebook","instagram","google_business"]'::jsonb, null,
+    'represents_current_restaurant_offering', 'Unsupported format.'
+  )$$,
+  '22023', 'automatic_ready_upload_contract_required_v2',
+  'supported v2 rejects media outside the canonical automatic formats'
+);
+select throws_ok(
+  $$select * from public.veroxa_begin_media_upload_v1(
+    '21000000-0000-4000-8000-000000000191'::uuid,
+    '40000000-0000-4000-8000-000000000197'::uuid,
+    repeat('0', 64), 'image/jpeg', 12000, 'noncurrent-v1.jpg',
+    '{"schemaVersion":"veroxa-media-owner-attestation-v1","ownerRightsAccepted":true,"currentOfferingAccepted":false}'::jsonb,
+    '["facebook","instagram","google_business"]'::jsonb, null,
+    'not_for_restaurant', 'Noncurrent media.'
+  )$$,
+  '22023', 'automatic_ready_upload_contract_required_v2',
+  'deprecated v1 rejects noncurrent-offering uploads'
+);
+select throws_ok(
+  $$select * from public.veroxa_begin_supported_media_upload_v2(
+    '21000000-0000-4000-8000-000000000191'::uuid,
+    '40000000-0000-4000-8000-000000000198'::uuid,
+    repeat('0', 64), 'image/jpeg', 12000, 'noncurrent-v2.jpg',
+    '{"schemaVersion":"veroxa-media-owner-attestation-v1","ownerRightsAccepted":true,"currentOfferingAccepted":false}'::jsonb,
+    '["facebook","instagram","google_business"]'::jsonb, null,
+    'not_for_restaurant', 'Noncurrent media.'
+  )$$,
+  '22023', 'automatic_ready_upload_contract_required_v2',
+  'supported v2 rejects noncurrent-offering uploads'
+);
+
+select throws_ok(
+  $$select * from public.veroxa_begin_media_upload_v1(
+    '21000000-0000-4000-8000-000000000191'::uuid,
     '40000000-0000-4000-8000-000000000191'::uuid,
     repeat('0', 64), 'image/jpeg', 12000, 'missing-attestation.jpg',
     null,
-    '["instagram","facebook"]'::jsonb, null,
+    '["facebook","instagram","google_business"]'::jsonb, null,
     'represents_current_restaurant_offering',
     'A direct RPC cannot manufacture owner rights.'
   )$$,
@@ -278,7 +359,7 @@ select throws_ok(
     '40000000-0000-4000-8000-000000000192'::uuid,
     repeat('0', 64), 'image/jpeg', 12000, 'false-offering.jpg',
     '{"schemaVersion":"veroxa-media-owner-attestation-v1","ownerRightsAccepted":true,"currentOfferingAccepted":false}'::jsonb,
-    '["instagram","facebook"]'::jsonb, null,
+    '["facebook","instagram","google_business"]'::jsonb, null,
     'represents_current_restaurant_offering',
     'A false current-offering claim must fail closed.'
   )$$,
@@ -293,7 +374,7 @@ select * from public.veroxa_begin_media_upload_v1(
   '41000000-0000-4000-8000-000000000191'::uuid,
   repeat('1', 64), 'image/jpeg', 12000, 'synthetic-success.jpg',
   '{"schemaVersion":"veroxa-media-owner-attestation-v1","ownerRightsAccepted":true,"currentOfferingAccepted":true}'::jsonb,
-  '["instagram","facebook"]'::jsonb, null,
+  '["facebook","instagram","google_business"]'::jsonb, null,
   'represents_current_restaurant_offering',
   'Synthetic food fixture owned only by the fictional acceptance restaurant.'
 );
@@ -305,18 +386,18 @@ select is(
 select is(
   (
     select replay.upload_session_id
-    from public.veroxa_begin_media_upload_v1(
+    from public.veroxa_begin_supported_media_upload_v2(
       '21000000-0000-4000-8000-000000000191'::uuid,
       '41000000-0000-4000-8000-000000000191'::uuid,
       repeat('1', 64), 'image/jpeg', 12000, 'synthetic-success.jpg',
       '{"schemaVersion":"veroxa-media-owner-attestation-v1","ownerRightsAccepted":true,"currentOfferingAccepted":true}'::jsonb,
-      '["instagram","facebook"]'::jsonb, null,
+      '["facebook","instagram","google_business"]'::jsonb, null,
       'represents_current_restaurant_offering',
       'Synthetic food fixture owned only by the fictional acceptance restaurant.'
     ) replay
   ),
   (select upload_session_id from acceptance_begin_v1),
-  'the same idempotency key returns the same session'
+  'v1 compatibility and v2 return the same idempotent upload session'
 );
 select is(
   (
@@ -326,7 +407,7 @@ select is(
       '42000000-0000-4000-8000-000000000191'::uuid,
       repeat('1', 64), 'image/jpeg', 12000, 'synthetic-success.jpg',
       '{"schemaVersion":"veroxa-media-owner-attestation-v1","ownerRightsAccepted":true,"currentOfferingAccepted":true}'::jsonb,
-      '["instagram","facebook"]'::jsonb, null,
+      '["facebook","instagram","google_business"]'::jsonb, null,
       'represents_current_restaurant_offering',
       'Synthetic food fixture owned only by the fictional acceptance restaurant.'
     ) replay
@@ -340,7 +421,7 @@ select throws_ok(
     '41000000-0000-4000-8000-000000000191'::uuid,
     repeat('2', 64), 'image/jpeg', 12000, 'synthetic-success.jpg',
     '{"schemaVersion":"veroxa-media-owner-attestation-v1","ownerRightsAccepted":true,"currentOfferingAccepted":true}'::jsonb,
-    '["instagram","facebook"]'::jsonb, null,
+    '["facebook","instagram","google_business"]'::jsonb, null,
     'represents_current_restaurant_offering',
     'Synthetic food fixture owned only by the fictional acceptance restaurant.'
   )$$,
@@ -354,7 +435,7 @@ select throws_ok(
     '43000000-0000-4000-8000-000000000191'::uuid,
     repeat('1', 64), 'image/jpeg', 12000, 'renamed-synthetic.jpg',
     '{"schemaVersion":"veroxa-media-owner-attestation-v1","ownerRightsAccepted":true,"currentOfferingAccepted":true}'::jsonb,
-    '["instagram"]'::jsonb, null,
+    '["facebook","instagram","google_business"]'::jsonb, null,
     'represents_current_restaurant_offering',
     'Changed metadata cannot allocate another object for identical bytes.'
   )$$,
@@ -483,7 +564,7 @@ select ok(
 -- A timed-out initiated session must stop protecting its orphan immediately;
 -- it must not depend on a later begin call to sweep the session first.
 create temporary table acceptance_expired_orphan_begin_v1 on commit drop as
-select * from public.veroxa_begin_media_upload_v1(
+select * from veroxa_private.veroxa_begin_media_upload_pre_durable_ready_v1(
   '21000000-0000-4000-8000-000000000191'::uuid,
   '48000000-0000-4000-8000-000000000191'::uuid,
   repeat('f', 64), 'image/jpeg', 12000, 'expired-orphan.jpg',
@@ -808,7 +889,7 @@ select throws_ok(
     '44000000-0000-4000-8000-000000000191'::uuid,
     repeat('1', 64), 'image/jpeg', 12000, 'synthetic-success.jpg',
     '{"schemaVersion":"veroxa-media-owner-attestation-v1","ownerRightsAccepted":true,"currentOfferingAccepted":true}'::jsonb,
-    '["instagram","facebook"]'::jsonb, null,
+    '["facebook","instagram","google_business"]'::jsonb, null,
     'represents_current_restaurant_offering',
     'Synthetic food fixture owned only by the fictional acceptance restaurant.'
   )$$,
@@ -1038,10 +1119,291 @@ select is(
   'an expected-SHA mismatch creates no Ready package'
 );
 
+-- The deprecated finalizer and v2 share one atomic intake/workflow identity.
+-- Running the legacy signature first proves that DB-first rollout cannot
+-- finalize this accepted upload without also committing its durable queue.
+create temporary table acceptance_finalize_evidence_v1 on commit drop as
+with verification as (
+  select
+    pg_catalog.jsonb_build_object(
+      'schemaVersion', 3,
+      'verifierVersion',
+        'veroxa-private-image-byte-verifier-2026-08-08-v1',
+      'restaurantId',
+        '21000000-0000-4000-8000-000000000191'::uuid,
+      'assetId', commit_row.asset_id,
+      'storagePath', commit_row.storage_path,
+      'storageObjectId', object_record.id,
+      'storageObjectVersion', object_record.version,
+      'detectedMime', 'image/jpeg',
+      'fileSize', 12000,
+      'width', 1000,
+      'height', 1000,
+      'contentSha256', repeat('1', 64)
+    ) snapshot,
+    commit_row.asset_id,
+    object_record.id object_id,
+    object_record.version object_version
+  from acceptance_commit_v1 commit_row
+  join storage.objects object_record
+    on object_record.bucket_id = 'restaurant-media'
+   and object_record.name = commit_row.storage_path
+), canonical as (
+  select verification.*,
+    veroxa_private.momo_canonical_json_v1(snapshot) canonical
+  from verification
+)
+select canonical.*,
+  pg_catalog.encode(extensions.digest(pg_catalog.convert_to(
+    canonical.canonical, 'UTF8'
+  ), 'sha256'), 'hex') verification_sha256
+from canonical;
+grant select on acceptance_finalize_evidence_v1 to service_role;
+
+create temporary table acceptance_finalize_compat_v1 (
+  intake_id uuid,
+  asset_id uuid,
+  platform_ready boolean,
+  external_write_allowed boolean
+) on commit drop;
+create temporary table acceptance_finalize_compat_v2 (
+  intake_id uuid,
+  asset_id uuid,
+  platform_ready boolean,
+  workflow_id uuid,
+  workflow_state text,
+  workflow_stage text,
+  external_write_allowed boolean
+) on commit drop;
+grant insert, select on acceptance_finalize_compat_v1 to service_role;
+grant insert, select on acceptance_finalize_compat_v2 to service_role;
+
+set local role service_role;
+insert into acceptance_finalize_compat_v1
+select finalized.*
+from acceptance_finalize_evidence_v1 evidence
+cross join lateral
+  public.veroxa_finalize_private_media_assessment_intake_v1(
+    '21000000-0000-4000-8000-000000000191'::uuid,
+    evidence.asset_id, evidence.object_id, evidence.object_version,
+    'image/jpeg', 12000, 1000, 1000, repeat('1', 64),
+    evidence.snapshot, evidence.canonical, evidence.verification_sha256,
+    repeat('4', 64),
+    '11000000-0000-4000-8000-000000000191'::uuid
+  ) finalized;
+insert into acceptance_finalize_compat_v2
+select finalized.*
+from acceptance_finalize_evidence_v1 evidence
+cross join lateral public.veroxa_finalize_supported_media_and_enqueue_v2(
+  '21000000-0000-4000-8000-000000000191'::uuid,
+  evidence.asset_id, evidence.object_id, evidence.object_version,
+  'image/jpeg', 12000, 1000, 1000, repeat('1', 64),
+  evidence.snapshot, evidence.canonical, evidence.verification_sha256,
+  repeat('4', 64),
+  '11000000-0000-4000-8000-000000000191'::uuid
+) finalized;
+reset role;
+
+select ok(
+  (select legacy.intake_id = current.intake_id
+      and legacy.asset_id = current.asset_id
+      and legacy.platform_ready and current.platform_ready
+      and not legacy.external_write_allowed
+      and not current.external_write_allowed
+      and current.workflow_state = 'pending'
+      and current.workflow_stage = 'assessment'
+    from acceptance_finalize_compat_v1 legacy
+    cross join acceptance_finalize_compat_v2 current)
+  and (select pg_catalog.count(*) = 1
+      and pg_catalog.bool_and(
+        workflow.id = current.workflow_id
+        and workflow.intake_id = current.intake_id
+        and workflow.asset_id = current.asset_id
+        and workflow.workflow_idempotency_sha256 ~ '^[0-9a-f]{64}$'
+        and workflow.assessment_request_hash ~ '^[0-9a-f]{64}$'
+        and workflow.assessment_idempotency_hash ~ '^[0-9a-f]{64}$'
+        and not workflow.external_write_allowed
+      )
+    from veroxa_private.momo_upload_ready_workflows_v1 workflow
+    cross join acceptance_finalize_compat_v2 current
+    where workflow.asset_id = current.asset_id),
+  'v1 and v2 finalization replay one intake and one stable durable workflow'
+);
+
+-- Exercise the two non-JPEG formats through the complete strict admission,
+-- registration, byte-evidence finalization, and durable enqueue path. This
+-- protects the later migration that widened the historical finalizer body.
+create temporary table acceptance_supported_format_begin_v1
+on commit drop as
+select fixture.mime_type, fixture.content_sha256,
+  fixture.client_idempotency_key, fixture.commit_correlation_id,
+  fixture.finalize_idempotency_hash, began.*
+from (values
+  (
+    'image/png'::text, repeat('5', 64),
+    '47000000-0000-4000-8000-000000000191'::uuid,
+    '47000000-0000-4000-8000-000000000193'::uuid,
+    repeat('7', 64)
+  ),
+  (
+    'image/webp'::text, repeat('6', 64),
+    '47000000-0000-4000-8000-000000000192'::uuid,
+    '47000000-0000-4000-8000-000000000194'::uuid,
+    repeat('8', 64)
+  )
+) fixture(
+  mime_type, content_sha256, client_idempotency_key,
+  commit_correlation_id, finalize_idempotency_hash
+)
+cross join lateral public.veroxa_begin_supported_media_upload_v2(
+  '21000000-0000-4000-8000-000000000191'::uuid,
+  fixture.client_idempotency_key, fixture.content_sha256,
+  fixture.mime_type, 12000,
+  case when fixture.mime_type = 'image/png'
+    then 'supported-format.png' else 'supported-format.webp' end,
+  '{"schemaVersion":"veroxa-media-owner-attestation-v1","ownerRightsAccepted":true,"currentOfferingAccepted":true}'::jsonb,
+  '["facebook","instagram","google_business"]'::jsonb,
+  null, 'represents_current_restaurant_offering',
+  'Canonical automatic Ready-format regression fixture.'
+) began;
+
+insert into storage.objects (
+  bucket_id, name, owner, owner_id, version, metadata
+)
+select 'restaurant-media', fixture.storage_path,
+  '11000000-0000-4000-8000-000000000191'::uuid,
+  '11000000-0000-4000-8000-000000000191',
+  'acceptance-' || pg_catalog.replace(fixture.mime_type, '/', '-') || '-v1',
+  pg_catalog.jsonb_build_object(
+    'mimetype', fixture.mime_type, 'size', 12000
+  )
+from acceptance_supported_format_begin_v1 fixture;
+
+create temporary table acceptance_supported_format_commit_v1
+on commit drop as
+select fixture.mime_type, fixture.content_sha256,
+  fixture.finalize_idempotency_hash, object_record.id object_id,
+  object_record.version object_version, committed.*
+from acceptance_supported_format_begin_v1 fixture
+join storage.objects object_record
+  on object_record.bucket_id = 'restaurant-media'
+ and object_record.name = fixture.storage_path
+cross join lateral public.veroxa_commit_media_upload_v2(
+  '21000000-0000-4000-8000-000000000191'::uuid,
+  fixture.upload_session_id, fixture.client_idempotency_key,
+  fixture.content_sha256, object_record.id, object_record.version,
+  '11000000-0000-4000-8000-000000000191'::uuid
+) committed;
+
+create temporary table acceptance_supported_format_finalize_v1
+on commit drop as
+with evidence as (
+  select fixture.*,
+    pg_catalog.jsonb_build_object(
+      'schemaVersion', 3,
+      'verifierVersion',
+        'veroxa-private-image-byte-verifier-2026-08-08-v1',
+      'restaurantId',
+        '21000000-0000-4000-8000-000000000191'::uuid,
+      'assetId', fixture.asset_id,
+      'storagePath', fixture.storage_path,
+      'storageObjectId', fixture.object_id,
+      'storageObjectVersion', fixture.object_version,
+      'detectedMime', fixture.mime_type,
+      'fileSize', 12000,
+      'width', 1000,
+      'height', 1000,
+      'contentSha256', fixture.content_sha256
+    ) snapshot
+  from acceptance_supported_format_commit_v1 fixture
+), canonical as (
+  select evidence.*,
+    veroxa_private.momo_canonical_json_v1(evidence.snapshot) canonical
+  from evidence
+)
+select canonical.mime_type, finalized.*
+from canonical
+cross join lateral public.veroxa_finalize_supported_media_and_enqueue_v2(
+  '21000000-0000-4000-8000-000000000191'::uuid,
+  canonical.asset_id, canonical.object_id, canonical.object_version,
+  canonical.mime_type, 12000, 1000, 1000, canonical.content_sha256,
+  canonical.snapshot, canonical.canonical,
+  pg_catalog.encode(extensions.digest(pg_catalog.convert_to(
+    canonical.canonical, 'UTF8'
+  ), 'sha256'), 'hex'),
+  canonical.finalize_idempotency_hash,
+  '11000000-0000-4000-8000-000000000191'::uuid
+) finalized;
+
+select ok(
+  (select pg_catalog.count(*) = 2
+      and pg_catalog.count(*) filter (where mime_type = 'image/png') = 1
+      and pg_catalog.count(*) filter (where mime_type = 'image/webp') = 1
+      and pg_catalog.bool_and(platform_ready)
+      and pg_catalog.bool_and(workflow_state = 'pending')
+      and pg_catalog.bool_and(workflow_stage = 'assessment')
+      and pg_catalog.bool_and(not external_write_allowed)
+    from acceptance_supported_format_finalize_v1)
+  and (select pg_catalog.count(*) = 2
+    from veroxa_private.momo_upload_ready_workflows_v1 workflow
+    join acceptance_supported_format_finalize_v1 finalized
+      on finalized.workflow_id = workflow.id
+     and finalized.intake_id = workflow.intake_id
+     and finalized.asset_id = workflow.asset_id),
+  'PNG and WebP each finalize verified and enqueue exactly one Ready workflow'
+);
+
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"12000000-0000-4000-8000-000000000191","role":"authenticated"}',
+  true
+);
+select set_config(
+  'request.jwt.claim.sub',
+  '12000000-0000-4000-8000-000000000191', true
+);
+select set_config('request.jwt.claim.role', 'authenticated', true);
+select throws_ok(
+  $$select * from public.veroxa_review_momo_media_v1(
+    (select asset_id from acceptance_finalize_compat_v2),
+    'in_review', null, 'Pre-Ready mutation probe.', false
+  )$$,
+  '42501', 'momo_team_ready_media_mutation_required_v1',
+  'Team cannot review an upload while its durable workflow is pre-Ready'
+);
+select throws_ok(
+  $$select * from public.veroxa_add_momo_media_tag_v1(
+    '21000000-0000-4000-8000-000000000191'::uuid,
+    (select asset_id from acceptance_finalize_compat_v2),
+    'Pre-Ready mutation probe'
+  )$$,
+  '42501', 'momo_team_ready_media_mutation_required_v1',
+  'Team cannot tag an upload while its durable workflow is pre-Ready'
+);
+select throws_ok(
+  $$select public.veroxa_record_momo_media_reuse_v1(
+    '21000000-0000-4000-8000-000000000191'::uuid,
+    (select asset_id from acceptance_finalize_compat_v2),
+    null, 'facebook', 'draft'
+  )$$,
+  '42501', 'momo_team_ready_media_mutation_required_v1',
+  'Team cannot record reuse while an upload is pre-Ready'
+);
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"11000000-0000-4000-8000-000000000191","role":"authenticated"}',
+  true
+);
+select set_config(
+  'request.jwt.claim.sub',
+  '11000000-0000-4000-8000-000000000191', true
+);
+select set_config('request.jwt.claim.role', 'authenticated', true);
+
 -- An abandoned reservation keeps immutable evidence but releases its live
 -- SHA reservation after the server-authoritative expiry sweep.
 create temporary table acceptance_abandoned_begin_v1 on commit drop as
-select * from public.veroxa_begin_media_upload_v1(
+select * from veroxa_private.veroxa_begin_media_upload_pre_durable_ready_v1(
   '21000000-0000-4000-8000-000000000191'::uuid,
   '45000000-0000-4000-8000-000000000191'::uuid,
   repeat('a', 64), 'image/jpeg', 12000, 'abandoned-fixture.jpg',
@@ -1063,7 +1425,7 @@ alter table veroxa_private.media_upload_sessions_v1
   enable trigger veroxa_media_upload_session_guard_v1;
 
 create temporary table acceptance_reclaimed_begin_v1 on commit drop as
-select * from public.veroxa_begin_media_upload_v1(
+select * from veroxa_private.veroxa_begin_media_upload_pre_durable_ready_v1(
   '21000000-0000-4000-8000-000000000191'::uuid,
   '45000000-0000-4000-8000-000000000192'::uuid,
   repeat('a', 64), 'image/jpeg', 12000, 'abandoned-fixture.jpg',
@@ -1095,7 +1457,7 @@ select ok(
   'expiry preserves abandoned evidence while a new session reclaims the SHA'
 );
 select throws_ok(
-  $$select * from public.veroxa_begin_media_upload_v1(
+  $$select * from veroxa_private.veroxa_begin_media_upload_pre_durable_ready_v1(
     '21000000-0000-4000-8000-000000000191'::uuid,
     '45000000-0000-4000-8000-000000000191'::uuid,
     repeat('a', 64), 'image/jpeg', 12000, 'abandoned-fixture.jpg',
@@ -1133,7 +1495,7 @@ begin
       )::uuid,
       repeat('1', 64), 'image/jpeg', 12000, 'synthetic-success.jpg',
       '{"schemaVersion":"veroxa-media-owner-attestation-v1","ownerRightsAccepted":true,"currentOfferingAccepted":true}'::jsonb,
-      '["instagram","facebook"]'::jsonb, null,
+      '["facebook","instagram","google_business"]'::jsonb, null,
       'represents_current_restaurant_offering',
       'Synthetic food fixture owned only by the fictional acceptance restaurant.'
     ) replay;
@@ -1159,7 +1521,7 @@ select throws_ok(
     '46000000-0000-4000-8000-000000000007'::uuid,
     repeat('1', 64), 'image/jpeg', 12000, 'synthetic-success.jpg',
     '{"schemaVersion":"veroxa-media-owner-attestation-v1","ownerRightsAccepted":true,"currentOfferingAccepted":true}'::jsonb,
-    '["instagram","facebook"]'::jsonb, null,
+    '["facebook","instagram","google_business"]'::jsonb, null,
     'represents_current_restaurant_offering',
     'Synthetic food fixture owned only by the fictional acceptance restaurant.'
   )$$,
@@ -1179,7 +1541,7 @@ begin
       else repeat('c', 64)
     end;
     perform begun.upload_session_id
-    from public.veroxa_begin_media_upload_v1(
+    from veroxa_private.veroxa_begin_media_upload_pre_durable_ready_v1(
       '21000000-0000-4000-8000-000000000191'::uuid,
       (
         '47000000-0000-4000-8000-' ||
@@ -1195,7 +1557,7 @@ begin
 end;
 $fixture$;
 select throws_ok(
-  $$select * from public.veroxa_begin_media_upload_v1(
+  $$select * from veroxa_private.veroxa_begin_media_upload_pre_durable_ready_v1(
     '21000000-0000-4000-8000-000000000191'::uuid,
     '47000000-0000-4000-8000-000000000003'::uuid,
     repeat('d', 64), 'image/jpeg', 12000, 'active-quota-3.jpg',
@@ -1296,7 +1658,7 @@ select is(
   'the actor rate fixture has zero active and ten recent immutable sessions'
 );
 select throws_ok(
-  $$select * from public.veroxa_begin_media_upload_v1(
+  $$select * from veroxa_private.veroxa_begin_media_upload_pre_durable_ready_v1(
     '21000000-0000-4000-8000-000000000191'::uuid,
     '47000000-0000-4000-8000-000000000004'::uuid,
     repeat('e', 64), 'image/jpeg', 12000, 'rate-quota.jpg',

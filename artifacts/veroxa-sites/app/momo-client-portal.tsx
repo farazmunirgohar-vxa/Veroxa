@@ -13,18 +13,18 @@ import {
   type ReactNode,
 } from "react";
 import {
+  applyMomoClientContactConfirmation,
   appendMomoClientMessage,
   confirmAllMomoOwnerTruth,
   configureMomoClient,
   createMomoClientRequest,
-  decideMomoClientAction,
   getMomoClientMediaPreview,
   loadMomoClientMessages,
   loadMomoClientRequests,
   loadMomoClientSnapshot,
   loadMomoOwnerTruthSubjectSnapshots,
   revokeMomoClientMediaRights,
-  revokeMomoClientAction,
+  registerMomoClientPrimaryContact,
   signOutMomoClient,
   submitMomoClientDecision,
   uploadMomoClientMedia,
@@ -43,6 +43,10 @@ import {
   momoOwnerTruthStoredValue,
 } from "./momo-owner-truth-contract";
 import type { MomoMediaFinalizeFailureReceipt } from "./momo-media-finalize-contract";
+import {
+  momoClientReconnectDelay,
+  momoClientSnapshotRefreshDelay,
+} from "./momo-client-refresh-policy";
 import { resolveMomoMediaWorkflow } from "./momo-media-guidance";
 import { hasStrongPrivateFoodEvidence } from "./veroxa-private-media-assessment";
 
@@ -52,8 +56,7 @@ type ClientView =
   | "setup"
   | "media"
   | "content"
-  | "reports"
-  | "services";
+  | "reports";
 type MomoClientAction = () => Promise<void | string>;
 type MomoClientRun = (
   action: MomoClientAction,
@@ -67,7 +70,6 @@ const clientRoutes: Record<ClientView, string> = {
   media: "/client/media",
   content: "/client/content",
   reports: "/client/reports",
-  services: "/client/services",
 };
 
 const clientLabels: Record<ClientView, string> = {
@@ -77,7 +79,6 @@ const clientLabels: Record<ClientView, string> = {
   media: "Media",
   content: "Content",
   reports: "Reports",
-  services: "Platforms",
 };
 
 const MOMO_CLIENT_UPLOAD_SCOPE = [
@@ -138,9 +139,11 @@ const clientAttentionMessage: Record<MomoClientAttentionReason, string> = {
   image_needs_replacement:
     "This image needs a clearer replacement before preparation can continue.",
   checking_temporarily_unavailable:
-    "Veroxa cannot confirm this image right now. Please try again later.",
+    "Veroxa cannot confirm this image right now. Recovery is automatic; keep this upload and do not upload it again.",
   preparation_needs_veroxa_review:
-    "Team Faraz is reviewing this image and will ask if you need to act.",
+    "Veroxa is recovering this image automatically and will ask only if owner evidence is needed.",
+  preparation_exception_recorded:
+    "Veroxa’s automatic preparation stopped safely. Team owns the recorded exception; you do not need to retry or upload another copy.",
 };
 const when = (value: string | null) => {
   if (!value || !Number.isFinite(Date.parse(value))) return "Not recorded";
@@ -230,34 +233,117 @@ export function MomoClientPortal({
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState("");
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [snapshotReconnecting, setSnapshotReconnecting] = useState(false);
+  const [snapshotRefreshFailures, setSnapshotRefreshFailures] = useState(0);
   const mobileMoreCloseRef = useRef<HTMLButtonElement>(null);
   const mobileMoreDialogRef = useRef<HTMLElement>(null);
+  const snapshotLoadSequence = useRef(0);
+  const snapshotHasLoaded = useRef(false);
+  const snapshotInFlight = useRef<{
+    restaurantId: string;
+    promise: Promise<MomoClientSnapshot>;
+  } | null>(null);
 
-  const refresh = async () => {
-    setState("loading");
-    try {
-      setSnapshot(await loadMomoClientSnapshot(restaurantId));
-      setState("ready");
-    } catch {
-      setState("error");
+  const refresh = useCallback(async (options: {
+    showLoading?: boolean;
+    requireFresh?: boolean;
+  } = {}): Promise<boolean> => {
+    const showLoading = options.showLoading ?? true;
+    const prior = snapshotInFlight.current;
+    if (prior?.restaurantId === restaurantId) {
+      if (!options.requireFresh) {
+        try {
+          await prior.promise;
+          return true;
+        } catch {
+          return false;
+        }
+      }
+      try {
+        await prior.promise;
+      } catch {
+        // A post-mutation refresh must start after every older read settles.
+      }
     }
-  };
+    if (showLoading && !snapshotHasLoaded.current) setState("loading");
+    const sequence = ++snapshotLoadSequence.current;
+    const promise = loadMomoClientSnapshot(restaurantId);
+    snapshotInFlight.current = { restaurantId, promise };
+    try {
+      const value = await promise;
+      if (sequence !== snapshotLoadSequence.current) return false;
+      snapshotHasLoaded.current = true;
+      setSnapshot(value);
+      setState("ready");
+      setSnapshotReconnecting(false);
+      setSnapshotRefreshFailures(0);
+      return true;
+    } catch {
+      if (sequence !== snapshotLoadSequence.current) return false;
+      if (snapshotHasLoaded.current) {
+        setState("ready");
+        setSnapshotReconnecting(true);
+        setSnapshotRefreshFailures((current) => Math.min(current + 1, 8));
+      } else {
+        setState("error");
+      }
+      return false;
+    } finally {
+      if (snapshotInFlight.current?.promise === promise) {
+        snapshotInFlight.current = null;
+      }
+    }
+  }, [restaurantId]);
 
   useEffect(() => {
-    let active = true;
-    void loadMomoClientSnapshot(restaurantId)
-      .then((value) => {
-        if (!active) return;
-        setSnapshot(value);
-        setState("ready");
-      })
-      .catch(() => {
-        if (active) setState("error");
-      });
+    snapshotLoadSequence.current += 1;
+    snapshotHasLoaded.current = false;
+    snapshotInFlight.current = null;
+    const initialRefresh = window.setTimeout(() => {
+      void refresh({ showLoading: true, requireFresh: true });
+    }, 0);
     return () => {
-      active = false;
+      window.clearTimeout(initialRefresh);
+      snapshotLoadSequence.current += 1;
     };
-  }, [restaurantId]);
+  }, [refresh]);
+  useEffect(() => {
+    if (
+      state !== "ready" || busy ||
+      document.visibilityState !== "visible"
+    ) return;
+    const delay = snapshotReconnecting
+      ? momoClientReconnectDelay(snapshotRefreshFailures)
+      : momoClientSnapshotRefreshDelay(snapshot);
+    if (delay === null) return;
+    const timer = window.setTimeout(() => {
+      void refresh({ showLoading: false });
+    }, delay);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [
+    busy,
+    refresh,
+    snapshot,
+    snapshotReconnecting,
+    snapshotRefreshFailures,
+    state,
+  ]);
+  useEffect(() => {
+    const refreshVisibleSnapshot = () => {
+      if (
+        state === "ready" && !busy &&
+        document.visibilityState === "visible"
+      ) void refresh({ showLoading: false });
+    };
+    window.addEventListener("focus", refreshVisibleSnapshot);
+    document.addEventListener("visibilitychange", refreshVisibleSnapshot);
+    return () => {
+      window.removeEventListener("focus", refreshVisibleSnapshot);
+      document.removeEventListener("visibilitychange", refreshVisibleSnapshot);
+    };
+  }, [busy, refresh, state]);
   useEffect(() => {
     const sync = () => setView(pathToView(window.location.pathname));
     window.addEventListener("popstate", sync);
@@ -305,32 +391,34 @@ export function MomoClientPortal({
     };
   }, [mobileMoreOpen]);
 
-  const navigate = (next: ClientView) => {
-    const path = clientRoutes[next];
-    setMobileMoreOpen(false);
-    if (window.location.pathname === path) {
-      setView(next);
-      window.scrollTo({ top: 0, behavior: "smooth" });
-      return;
-    }
-    window.location.assign(path);
-  };
-
   const run = async (action: MomoClientAction, success: string) => {
     if (busy) return;
     setBusy(true);
     try {
       const outcomeMessage = await action();
-      await refresh();
+      await refresh({ showLoading: false, requireFresh: true });
       setToast(outcomeMessage || success);
     } catch (error) {
-      setToast(
-        error instanceof MomoClientMediaCurrentOfferingAuthorityError
-          ? MEDIA_UPLOAD_OWNER_AUTHORITY_MESSAGE
-          : error instanceof MomoClientMediaUploadRetryError
-            ? MEDIA_UPLOAD_RETRY_MESSAGE
-            : "That update was not saved. Nothing was changed; please try again.",
-      );
+      const code = error instanceof Error ? error.message : "";
+      if (
+        code === "owner_contact_confirmation_stale" ||
+        code === "owner_contact_confirmation_uncertain"
+      ) {
+        await refresh({ showLoading: false, requireFresh: true });
+        setToast(
+          code === "owner_contact_confirmation_stale"
+            ? "The contact changed before your decision. The current profile was refreshed; review it before trying again."
+            : "Veroxa could not confirm the contact response, so the current profile was refreshed. Review it before retrying; the same safe action will not be duplicated.",
+        );
+      } else {
+        setToast(
+          error instanceof MomoClientMediaCurrentOfferingAuthorityError
+            ? MEDIA_UPLOAD_OWNER_AUTHORITY_MESSAGE
+            : error instanceof MomoClientMediaUploadRetryError
+              ? MEDIA_UPLOAD_RETRY_MESSAGE
+              : "That update was not saved. Nothing was changed; please try again.",
+        );
+      }
     } finally {
       setBusy(false);
       window.setTimeout(() => setToast(""), 4200);
@@ -346,7 +434,7 @@ export function MomoClientPortal({
     "media",
     "content",
   ];
-  const mobileMoreNav: ClientView[] = ["setup", "reports", "services"];
+  const mobileMoreNav: ClientView[] = ["setup", "reports"];
   const restaurantEyebrow = restaurantName.toLocaleUpperCase("en-US");
   const initials = restaurantInitials(restaurantName);
   return (
@@ -446,6 +534,16 @@ export function MomoClientPortal({
               </button>
             </div>
           )}
+          {state === "ready" && snapshotReconnecting && (
+            <div className="momo-callout" role="status" aria-live="polite">
+              <strong>Veroxa is reconnecting.</strong>
+              <p>
+                Your last confirmed private workspace remains visible. Veroxa
+                will refresh it automatically; you do not need to retry the
+                upload or take another action.
+              </p>
+            </div>
+          )}
           {state === "ready" && view === "dashboard" && (
             <Dashboard snapshot={snapshot} restaurantName={restaurantName} />
           )}
@@ -480,9 +578,6 @@ export function MomoClientPortal({
           )}
           {state === "ready" && view === "reports" && (
             <Reports snapshot={snapshot} restaurantName={restaurantName} />
-          )}
-          {state === "ready" && view === "services" && (
-            <Services snapshot={snapshot} navigate={navigate} />
           )}
         </div>
         <nav
@@ -550,9 +645,7 @@ export function MomoClientPortal({
                 <span>
                   {item === "setup"
                     ? "Confirm restaurant details"
-                    : item === "reports"
-                      ? "Read approved updates"
-                      : "Review connected platforms"}
+                    : "Read approved updates"}
                 </span>
               </a>
             ))}
@@ -637,13 +730,16 @@ function Dashboard({
         </a>
         <a href={clientRoutes.setup}>
           <strong>Restaurant profile</strong>
-          <span>Confirm business details, then review connected platforms.</span>
+          <span>
+            Review and confirm your restaurant-owned business details.
+          </span>
           <b>Review details →</b>
         </a>
         <a href={clientRoutes.media}>
           <strong>Media library</strong>
           <span>
-            Share a private food image and follow it to unscheduled Veroxa Ready.
+            Share a private food image and follow it to unscheduled Veroxa
+            Ready.
           </span>
           <b>Open media →</b>
         </a>
@@ -659,14 +755,6 @@ function Dashboard({
           <strong>Reports</strong>
           <span>Read only approved, evidence-backed updates.</span>
           <b>Open reports →</b>
-        </a>
-        <a href={clientRoutes.services}>
-          <strong>Connected platforms</strong>
-          <span>
-            Required only before publishing. Media work can start without a
-            connection.
-          </span>
-          <b>Review platforms →</b>
         </a>
       </section>
     </div>
@@ -1204,6 +1292,200 @@ export function MomoClientRequests({
   );
 }
 
+function RestaurantContactEditor({
+  contact,
+  restaurantName,
+  restaurantId,
+  busy,
+  run,
+}: {
+  contact: MomoClientSnapshot["profile"]["contacts"][number] | null;
+  restaurantName: string;
+  restaurantId: string;
+  busy: boolean;
+  run: MomoClientRun;
+}) {
+  const [name, setName] = useState(contact?.name || "");
+  const [email, setEmail] = useState(contact?.email || "");
+  const [phone, setPhone] = useState(contact?.phone || "");
+  const [idempotencyKey, setIdempotencyKey] = useState(() =>
+    crypto.randomUUID(),
+  );
+  const changed = Boolean(
+    contact &&
+    (name.trim() !== contact.name.trim() ||
+      email.trim().toLowerCase() !==
+        (contact.email || "").trim().toLowerCase() ||
+      phone.trim() !== (contact.phone || "").trim()),
+  );
+  const decision = changed ? ("correct" as const) : ("confirm" as const);
+  const alreadyConfirmed = contact?.status === "owner_confirmed" && !changed;
+  const exactSnapshotAvailable =
+    !contact || Boolean(contact.subjectSnapshotSha256);
+  const valid =
+    Boolean(name.trim() && (email.trim() || phone.trim())) &&
+    exactSnapshotAvailable;
+  const update = (setter: (value: string) => void, value: string) => {
+    setter(value);
+    setIdempotencyKey(crypto.randomUUID());
+  };
+  const save = async (): Promise<string> => {
+    if (!contact) {
+      await registerMomoClientPrimaryContact({
+        restaurantId,
+        name,
+        email: email || null,
+        phone: phone || null,
+        clientIdempotencyKey: idempotencyKey,
+      });
+      return `Primary contact registered directly by ${restaurantName}.`;
+    }
+    await applyMomoClientContactConfirmation({
+      restaurantId,
+      contactId: contact.id,
+      expectedSubjectSnapshotSha256: contact.subjectSnapshotSha256 || "",
+      decision,
+      proposedValue:
+        decision === "correct"
+          ? {
+              name,
+              email: email || null,
+              phone: phone || null,
+              isPrimary: contact.isPrimary,
+            }
+          : null,
+      notes:
+        decision === "correct"
+          ? `${restaurantName} corrected this contact directly.`
+          : undefined,
+      clientIdempotencyKey: idempotencyKey,
+    });
+    return decision === "correct"
+      ? `Contact corrected directly by ${restaurantName}.`
+      : `Contact confirmed directly by ${restaurantName}.`;
+  };
+
+  return (
+    <form
+      className="momo-inline-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!valid || alreadyConfirmed) return;
+        void run(save, "Contact saved directly by the restaurant.");
+      }}
+    >
+      <div>
+        <strong>
+          {contact
+            ? `${label(contact.kind)}${contact.isPrimary ? " · Primary" : ""}`
+            : "Primary contact"}
+        </strong>
+        <small>
+          {contact
+            ? label(contact.status)
+            : "Register the restaurant’s primary contact"}
+        </small>
+      </div>
+      <label>
+        Name
+        <input
+          value={name}
+          onChange={(event) => update(setName, event.target.value)}
+          required
+        />
+      </label>
+      <label>
+        Email
+        <input
+          type="email"
+          value={email}
+          onChange={(event) => update(setEmail, event.target.value)}
+        />
+      </label>
+      <label>
+        Phone
+        <input
+          type="tel"
+          value={phone}
+          onChange={(event) => update(setPhone, event.target.value)}
+        />
+      </label>
+      {!exactSnapshotAvailable && (
+        <p className="momo-warning" role="alert">
+          The exact contact version could not be verified. Refresh before
+          confirming; no contact was changed.
+        </p>
+      )}
+      <button
+        className="secondary-button"
+        disabled={busy || !valid || alreadyConfirmed}
+      >
+        {busy
+          ? "Saving contact…"
+          : alreadyConfirmed
+            ? "Contact confirmed"
+            : contact
+              ? decision === "correct"
+                ? "Save contact correction"
+                : "Confirm contact"
+              : "Register primary contact"}
+      </button>
+    </form>
+  );
+}
+
+function RestaurantContacts({
+  contacts,
+  restaurantName,
+  restaurantId,
+  busy,
+  run,
+}: {
+  contacts: MomoClientSnapshot["profile"]["contacts"];
+  restaurantName: string;
+  restaurantId: string;
+  busy: boolean;
+  run: MomoClientRun;
+}) {
+  const hasPrimary = contacts.some((contact) => contact.isPrimary);
+  return (
+    <section className="momo-panel">
+      <div className="momo-panel-heading">
+        <div>
+          <p className="eyebrow">RESTAURANT CONTACTS</p>
+          <h2>Owner and responsible managers</h2>
+          <small>
+            Contact confirmations and corrections apply directly from the
+            restaurant. Team Faraz cannot apply them.
+          </small>
+        </div>
+        <span>{contacts.length}</span>
+      </div>
+      <div className="momo-record-list momo-contact-list">
+        {contacts.map((contact) => (
+          <RestaurantContactEditor
+            key={contact.id}
+            contact={contact}
+            restaurantName={restaurantName}
+            restaurantId={restaurantId}
+            busy={busy}
+            run={run}
+          />
+        ))}
+        {!hasPrimary && (
+          <RestaurantContactEditor
+            contact={null}
+            restaurantName={restaurantName}
+            restaurantId={restaurantId}
+            busy={busy}
+            run={run}
+          />
+        )}
+      </div>
+    </section>
+  );
+}
+
 function Setup({
   snapshot,
   restaurantName,
@@ -1301,11 +1583,6 @@ function Setup({
     snapshot.profile.truthFields.every((item) =>
       Boolean(ownerSnapshots[item.id] && (values[item.id] || "").trim()),
     );
-  const restaurantDetailsConfirmed =
-    snapshot.profile.truthFields.length > 0 &&
-    snapshot.profile.truthFields.every(
-      (item) => item.status === "owner_confirmed",
-    );
   const confirmCompleteProfile = async (): Promise<string> => {
     if (!completeProfile) throw new Error("owner_truth_confirmation_invalid");
     const result = await confirmAllMomoOwnerTruth({
@@ -1345,6 +1622,19 @@ function Setup({
         </span>
         <em>Restaurant decision</em>
       </section>
+      <RestaurantContacts
+        key={snapshot.profile.contacts
+          .map(
+            (item) =>
+              `${item.id}:${item.status}:${item.subjectSnapshotSha256 || "unverified"}`,
+          )
+          .join("|")}
+        contacts={snapshot.profile.contacts}
+        restaurantName={restaurantName}
+        restaurantId={restaurantId}
+        busy={busy}
+        run={run}
+      />
       <section className="momo-panel">
         <div className="momo-panel-heading">
           <div>
@@ -1456,48 +1746,6 @@ function Setup({
           </>
         )}
       </section>
-      <section className="momo-panel">
-        <div className="momo-panel-heading">
-          <div>
-            <p className="eyebrow">CONNECTED PLATFORMS</p>
-            <h2>Platform access and profile status</h2>
-          </div>
-          <span>
-            {restaurantDetailsConfirmed ? snapshot.profile.presence.length : 0}
-          </span>
-        </div>
-        {!restaurantDetailsConfirmed ? (
-          <Empty
-            title="Confirm restaurant details first."
-            detail="Connected-platform records appear here after the complete restaurant profile is owner-confirmed."
-          />
-        ) : snapshot.profile.presence.length === 0 ? (
-          <Empty
-            title="No connected-platform record is ready."
-            detail="Veroxa will add Google, Instagram, Facebook, website, or ordering records here when they are available."
-          />
-        ) : (
-          <div className="momo-card-grid">
-            {snapshot.profile.presence.map((item) => (
-              <article className="momo-small-card" key={item.id}>
-                <div>
-                  <strong>{label(item.provider)}</strong>
-                  <Status value={item.accessStatus} />
-                </div>
-                <p>{item.publicUrl || "No public URL recorded"}</p>
-                <small>
-                  Profile truth: {label(item.truthStatus)} · Last checked: {when(item.lastCheckedAt)}
-                </small>
-              </article>
-            ))}
-          </div>
-        )}
-        {restaurantDetailsConfirmed && (
-          <a className="secondary-button" href={clientRoutes.services}>
-            Open connected platforms
-          </a>
-        )}
-      </section>
     </div>
   );
 }
@@ -1508,8 +1756,11 @@ function mediaUploadAttentionMessage(
 ): string {
   const handoff =
     failureReceipt?.status === "team_exception_recorded"
-      ? " The exception receipt is recorded, so Team Faraz owns the next step; you do not need to retry or upload another copy."
+      ? " The exception receipt is recorded for Veroxa recovery; you do not need to retry or upload another copy."
       : " Your upload is saved and queued for private recovery. Veroxa is confirming its recovery status; do not upload another copy. Nothing was posted or connected.";
+  if (errorCode === "automatic_preparation_needs_attention") {
+    return "Your original and upload instruction were saved privately. Veroxa's automatic preparation workflow needs internal recovery attention; do not upload another copy. Team remains read-only until Ready, and nothing was posted or connected.";
+  }
   if (errorCode === "media_not_platform_ready") {
     return `Your original and upload instruction were saved privately. Veroxa found a file-fit exception.${handoff}`;
   }
@@ -1557,8 +1808,8 @@ function Media({
     setFile(null);
     setFileValidationBusy(Boolean(next));
     if (!next) return;
-    if (!/^image\/[a-z0-9.+-]{1,64}$/u.test(next.type)) {
-      setUploadError("Choose an image from your phone or computer.");
+    if (!["image/jpeg", "image/png", "image/webp"].includes(next.type)) {
+      setUploadError("Choose a JPEG, PNG, or WebP image.");
       setFileValidationBusy(false);
       return;
     }
@@ -1573,7 +1824,8 @@ function Media({
     if (outcome.status === "uploaded_but_needs_attention") {
       if (
         outcome.assetId === null &&
-        outcome.failureReceipt?.status !== "team_exception_recorded"
+        outcome.failureReceipt?.status !== "team_exception_recorded" &&
+        outcome.errorCode !== "automatic_preparation_needs_attention"
       ) {
         throw new MomoClientMediaUploadRetryError(
           outcome.errorCode,
@@ -1600,15 +1852,7 @@ function Media({
     setUploadKey((value) => value + 1);
     setUploadAttested(false);
     setUploadError("");
-    if (!outcome.assessment) {
-      return "Your image and upload instruction were saved. Veroxa is handling the remaining private assessment; you do not need to do anything. Nothing was posted or connected.";
-    }
-    if (!outcome.associationRecorded) {
-      return "Your image was assessed privately and its upload instruction is saved. Veroxa is confirming the remaining association record; you do not need to upload another copy.";
-    }
-    return outcome.assessment.reused
-      ? "Veroxa reused the same byte-level assessment. This upload keeps its own permission and restaurant-association record. Nothing was posted."
-      : "Your image was assessed and tagged privately. Nothing was posted, scheduled, or connected.";
+    return "Your original, permission, and current-offering instruction are saved. Veroxa has durably accepted the automatic path through private assessment, image preparation, and the exact Ready package; you may leave this page. Nothing was posted, scheduled, or connected.";
   };
   const submitUpload = async (): Promise<string> => {
     if (!file) throw new Error("media_file_required");
@@ -1641,7 +1885,8 @@ function Media({
   };
   const newest = snapshot.media[0];
   const newestAssessable = Boolean(
-    newest && ["image/jpeg", "image/png", "image/webp"].includes(newest.mimeType),
+    newest &&
+    ["image/jpeg", "image/png", "image/webp"].includes(newest.mimeType),
   );
   const newestSourceMediaDiscarded = newest?.sourceMediaDiscarded === true;
   const newestRestaurantContentEligible = Boolean(
@@ -1680,6 +1925,10 @@ function Media({
     !newestSourceMediaDiscarded &&
     (newest?.pipelineStatus === "needs_attention" ||
       (newestV2Known && !newestWorkflow.rightsConfirmed));
+  const newestCoordinatorRetrying =
+    newest?.uploadReadyPreparationStatus === "retrying";
+  const newestCoordinatorException =
+    newest?.uploadReadyPreparationStatus === "needs_veroxa_attention";
   const newestReady = newestV2Ready;
   const newestVerified = newestV2Known
     ? newestV2Verified && !newestV2Attention
@@ -1706,15 +1955,19 @@ function Media({
               ? "Your newest image is excluded from future Ready use"
               : newestReady
                 ? "Your newest image is Veroxa Ready"
-                : newestV2Attention
-                  ? "Team Faraz owns the current exception"
-                  : newest?.privateAssessmentStatus === "failed"
-                    ? "Team Faraz owns the assessment exception"
-                    : newest?.privateAssessmentStatus === "completed"
-                      ? "Veroxa is preparing your platform package"
-                      : newest
-                        ? "Veroxa is handling your newest upload"
-                        : "Your first upload starts here"}
+                : newestCoordinatorRetrying
+                  ? "Veroxa is retrying your newest image automatically"
+                  : newestCoordinatorException
+                    ? "Veroxa recorded a preparation exception"
+                    : newestV2Attention
+                      ? "Veroxa owns the current recovery exception"
+                      : newest?.privateAssessmentStatus === "failed"
+                        ? "Veroxa owns the assessment recovery"
+                        : newest?.privateAssessmentStatus === "completed"
+                          ? "Veroxa is preparing your platform package"
+                          : newest
+                            ? "Veroxa is handling your newest upload"
+                            : "Your first upload starts here"}
           </h2>
           <p>
             {newest && !snapshot.mediaAssessmentReadbackAvailable
@@ -1722,30 +1975,34 @@ function Media({
               : newestSourceMediaDiscarded
                 ? "Team discarded these exact image bytes from future content and Veroxa Ready for this restaurant. Every duplicate upload and asset record with the same SHA-256 hash is excluded; the immutable original and audit evidence remain stored."
                 : newest && !newestAssessable
-                  ? "This earlier original remains private. Team Faraz will contact you only if a replacement is genuinely needed."
-                  : newestV2Attention
-                    ? "Preparation stopped safely and is in Team Faraz’s exception queue. You do not need to retry or upload another copy."
-                    : newest?.privateAssessmentStatus === "failed"
-                      ? "The private assessment stopped safely and is now a Team Faraz exception. You do not need to do anything."
-                      : newest?.assessmentReusedFromId
-                        ? "Veroxa reused only the identical-byte visual assessment. Permissions and restaurant association remain separate for this upload."
-                        : newestV2Ready
-                          ? "Image quality, factual copy, SEO, hashtags, alt text, and Instagram, Facebook, and Google Business variants are evidence-complete. Team’s Ready decision is separate; nothing was scheduled, posted, or connected."
-                          : newest?.privateAssessmentStatus === "completed" &&
-                              !newestRestaurantContentEligible
-                            ? "Neutral tags are ready. Team Faraz will resolve any remaining rights or restaurant-fact gate and contact you only if needed."
-                            : newestV2Preparing
-                              ? "Veroxa is verifying image quality and preparing all three platform packages from current owner-confirmed facts. The original remains unchanged unless a separate enhancement is generated and verified."
-                              : newestV2Verified
-                                ? "Private checks passed; Veroxa is handling the remaining owner-rights and association gates."
-                                : readbackUnavailable
-                                  ? "Legacy rendition status is temporarily unavailable. Your original remains private and unchanged."
-                                  : newestWorkflow.nextAction ===
-                                      "confirm_rights"
-                                    ? "Team Faraz will contact you if the permission record needs to be renewed."
-                                    : newest
-                                      ? "Your upload is saved and Veroxa is handling it."
-                                      : "Choose a food image you are authorized to use. Veroxa will preserve the original, repair it to the maximum safe capability, create only a faithful byte-verified enhancement, and prepare the complete platform package."}
+                  ? "This earlier original remains private. Veroxa will contact you only if a replacement is genuinely needed."
+                  : newestCoordinatorRetrying
+                    ? `A recoverable preparation problem is recorded. Veroxa will retry automatically${newest?.uploadReadyRetryAt ? ` at ${when(newest.uploadReadyRetryAt)}` : ""}; you do not need to retry or upload another copy.`
+                    : newestCoordinatorException
+                      ? "Automatic preparation stopped safely and Team owns the recorded exception. You do not need to retry or upload another copy; nothing was scheduled, posted, or connected."
+                      : newestV2Attention
+                        ? "Preparation stopped safely in Veroxa’s internal recovery queue. You do not need to retry or upload another copy; Team remains read-only until Ready."
+                        : newest?.privateAssessmentStatus === "failed"
+                          ? "The private assessment stopped safely and is now in Veroxa’s internal recovery queue. You do not need to do anything; Team remains read-only until Ready."
+                          : newest?.assessmentReusedFromId
+                            ? "Veroxa reused only the identical-byte visual assessment. Permissions and restaurant association remain separate for this upload."
+                            : newestV2Ready
+                              ? "Image quality, factual copy, SEO, hashtags, alt text, and Instagram, Facebook, and Google Business variants are evidence-complete. Team’s Ready decision is separate; nothing was scheduled, posted, or connected."
+                              : newest?.privateAssessmentStatus === "completed" &&
+                                  !newestRestaurantContentEligible
+                                ? "Neutral tags are ready. Veroxa will resolve any remaining rights or restaurant-fact gate and contact you only if owner evidence is needed."
+                                : newestV2Preparing
+                                  ? "Veroxa is verifying image quality and preparing all three platform packages from current owner-confirmed facts. The original remains unchanged unless a separate enhancement is generated and verified."
+                                  : newestV2Verified
+                                    ? "Private checks passed; Veroxa is handling the remaining owner-rights and association gates."
+                                    : readbackUnavailable
+                                      ? "Legacy rendition status is temporarily unavailable. Your original remains private and unchanged."
+                                      : newestWorkflow.nextAction ===
+                                          "confirm_rights"
+                                        ? "Veroxa will contact you if the permission record needs to be renewed."
+                                        : newest
+                                          ? "Your upload is saved and Veroxa is handling it."
+                                          : "Choose a food image you are authorized to use. Veroxa will preserve the original, repair it to the maximum safe capability, create only a faithful byte-verified enhancement, and prepare the complete platform package."}
           </p>
         </div>
         <ol>
@@ -1842,8 +2099,8 @@ function Media({
             <p className="eyebrow">STEP 1 · UPLOAD</p>
             <h2>Add a food image</h2>
             <small>
-              Choose the image you have. Veroxa preserves the original and
-              handles technical repair, conversion, and platform preparation.
+              Choose a JPEG, PNG, or WebP image. Veroxa preserves the original
+              and handles technical repair and private platform preparation.
             </small>
           </div>
         </div>
@@ -1853,7 +2110,7 @@ function Media({
             key={uploadKey}
             type="file"
             disabled={busy}
-            accept="image/*"
+            accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
             onChange={(event) =>
               void chooseFile(event.target.files?.[0] || null)
             }
@@ -1899,13 +2156,11 @@ function Media({
         <p className="momo-form-note">
           Choose the image, confirm permission and restaurant association, and
           stop there. Veroxa handles image-quality verification, safe technical
-          repair and conversion, SEO, and all three platform packages to the
-          maximum supported capability. A separate enhancement is represented
-          only after its generated file is byte-verified. If a format needs
-          special conversion, Veroxa routes that exception to Team Faraz without
-          asking you to upload another copy. Nothing is scheduled, posted, or
-          connected from this screen. A connected platform is required only for
-          publishing, not for uploading or preparing this media.
+          repair, SEO, and all three private platform packages automatically. A
+          separate enhancement is represented only after its generated file is
+          byte-verified. Nothing is scheduled, posted, or connected from this
+          screen. A connected platform is required only for publishing, not for
+          uploading or preparing this media.
         </p>
         <button
           className="primary-button"
@@ -2032,15 +2287,23 @@ function ClientMediaCard({
     workflow.rightsConfirmed
       ? item.pipelineAttentionReasons
       : ["permission_needs_update"];
+  const coordinatorRetrying =
+    item.uploadReadyPreparationStatus === "retrying";
+  const coordinatorException =
+    item.uploadReadyPreparationStatus === "needs_veroxa_attention";
   const ready = v2Ready;
   const status = item.sourceMediaDiscarded
     ? "discarded"
-    : v2Attention
-      ? "needs_attention"
-      : item.privateAssessmentStatus === "completed" &&
-          !restaurantContentEligible
-        ? "assessed_private"
-        : (item.pipelineStatus ?? (item.reviewStatus || item.status));
+    : coordinatorException
+      ? "veroxa_exception"
+      : coordinatorRetrying
+        ? "veroxa_retrying"
+        : v2Attention
+          ? "needs_attention"
+          : item.privateAssessmentStatus === "completed" &&
+              !restaurantContentEligible
+            ? "assessed_private"
+            : (item.pipelineStatus ?? (item.reviewStatus || item.status));
   return (
     <article className="momo-small-card client-media-card">
       <div
@@ -2134,8 +2397,8 @@ function ClientMediaCard({
       )}
       {!item.sourceMediaDiscarded && !assessableImage && (
         <p className="momo-warning">
-          Your original remains private. Veroxa is handling the format conversion
-          needed for verified assessment and will not ask you to re-upload it.
+          This legacy file format remains private but cannot enter the automatic
+          preparation path. New uploads accept JPEG, PNG, or WebP.
         </p>
       )}
       {item.privateAssessment && (
@@ -2196,9 +2459,10 @@ function ClientMediaCard({
       {!item.sourceMediaDiscarded &&
         item.privateAssessmentStatus === "failed" && (
           <p className="momo-warning">
-            The private assessment stopped safely and is now a Team Faraz
-            exception. You do not need to retry or upload another copy. Nothing
-            was posted or connected.
+            The private assessment stopped safely and is now in Veroxa&apos;s
+            internal recovery queue. Team remains read-only until Ready. You do
+            not need to retry or upload another copy. Nothing was posted or
+            connected.
           </p>
         )}
       {item.privateAssessmentStatus === "completed" &&
@@ -2249,10 +2513,23 @@ function ClientMediaCard({
             ? v2AttentionReasons
                 .map((reason) => clientAttentionMessage[reason])
                 .join(" ")
-            : "Team Faraz is reviewing it and will ask if you need to act."}
+            : "Veroxa is handling internal recovery and will ask only if owner evidence is needed."}
         </p>
       )}
-      {v2Preparing && restaurantContentEligible && (
+      {coordinatorRetrying && (
+        <div className="momo-warning">
+          <strong>Veroxa is retrying automatically.</strong>
+          <p>
+            A recoverable preparation problem is recorded
+            {item.uploadReadyRetryAt
+              ? ` and the next attempt is due ${when(item.uploadReadyRetryAt)}`
+              : ""}
+            . You do not need to retry or upload another copy. Team remains
+            read-only until Ready.
+          </p>
+        </div>
+      )}
+      {v2Preparing && restaurantContentEligible && !coordinatorRetrying && (
         <p className="momo-form-note">
           Veroxa is verifying the exact image and preparing factual copy, SEO,
           hashtags, alt text, and Instagram, Facebook, and Google Business
@@ -2650,291 +2927,6 @@ function Reports({
           </div>
         )}
       </section>
-    </div>
-  );
-}
-
-function ActionScope({
-  item,
-}: {
-  item: MomoClientSnapshot["actionConsents"][number];
-}) {
-  return (
-    <div className="momo-callout">
-      <strong>Exact scope</strong>
-      <p>Target: {item.scope.target}</p>
-      <p>Action: {item.scope.operation}</p>
-      {item.scope.before !== undefined && (
-        <p>Current value: {compactValue(item.scope.before)}</p>
-      )}
-      {item.scope.after !== undefined && (
-        <p>Proposed value: {compactValue(item.scope.after)}</p>
-      )}
-      {item.scope.contentPreview && <p>Content: {item.scope.contentPreview}</p>}
-      {item.scope.scheduledFor && (
-        <p>Scheduled: {when(item.scope.scheduledFor)}</p>
-      )}
-      <small>
-        {item.scope.batchSize
-          ? `${item.scope.batchSize} action(s) only · `
-          : ""}
-        Expires {when(item.expiresAt)}
-      </small>
-    </div>
-  );
-}
-
-function Services({
-  snapshot,
-  navigate,
-}: {
-  snapshot: MomoClientSnapshot;
-  navigate: (view: ClientView) => void;
-}) {
-  const [notes, setNotes] = useState<Record<string, string>>({});
-  const [revocationReasons, setRevocationReasons] = useState<
-    Record<string, string>
-  >({});
-  const [busy, setBusy] = useState(false);
-  const [feedback, setFeedback] = useState("");
-  const pending = snapshot.actionConsents.filter(
-    (item) => item.status === "pending",
-  );
-  const history = snapshot.actionConsents.filter(
-    (item) => item.status !== "pending",
-  );
-  const restaurantDetailsConfirmed =
-    snapshot.profile.truthFields.length > 0 &&
-    snapshot.profile.truthFields.every(
-      (item) => item.status === "owner_confirmed",
-    );
-
-  const perform = async (action: () => Promise<void>, failure: string) => {
-    if (busy) return;
-    setBusy(true);
-    setFeedback("");
-    try {
-      await action();
-      window.location.reload();
-    } catch {
-      setFeedback(failure);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="view">
-      <Intro
-        eyebrow="CONNECTED PLATFORMS"
-        title="Platform access and decisions"
-        description="See connected-platform records and make a decision only when Veroxa presents an exact action."
-      />
-      <section className="momo-boundary">
-        <strong>Connected platforms are a publishing requirement only</strong>
-        <span>
-          Media upload and private preparation do not wait for an account
-          connection. Veroxa will explain any exact access request before a
-          connection is made.
-        </span>
-        <em>Waiting</em>
-      </section>
-      {!restaurantDetailsConfirmed ? (
-        <section className="momo-panel">
-          <Empty
-            title="Confirm restaurant details first."
-            detail="Connected-platform records and access decisions become available after the complete restaurant profile is owner-confirmed."
-          />
-          <button
-            className="secondary-button"
-            onClick={() => navigate("setup")}
-          >
-            Open restaurant profile
-          </button>
-        </section>
-      ) : (
-        <>
-      {feedback && (
-        <p className="notice" role="status">
-          {feedback}
-        </p>
-      )}
-      {pending.length > 0 && (
-        <section className="momo-panel">
-          <div className="momo-panel-heading">
-            <div>
-              <p className="eyebrow">SPECIFIC DECISIONS</p>
-              <h2>Actions waiting for your decision</h2>
-            </div>
-            <span>{pending.length}</span>
-          </div>
-          <p className="momo-form-note">
-            Your decision covers only the target, action, value or content,
-            quantity, and time shown below.
-          </p>
-          <div className="momo-record-list">
-            {pending.map((item) => (
-              <article key={item.id}>
-                <div>
-                  <strong>{label(item.actionKind)}</strong>
-                  <p>{item.description}</p>
-                </div>
-                <Status value={item.status} />
-                <ActionScope item={item} />
-                <label>
-                  Optional note
-                  <input
-                    value={notes[item.id] || ""}
-                    onChange={(event) =>
-                      setNotes((current) => ({
-                        ...current,
-                        [item.id]: event.target.value,
-                      }))
-                    }
-                  />
-                </label>
-                <div className="momo-decision">
-                  <button
-                    disabled={busy}
-                    onClick={() =>
-                      void perform(
-                        () =>
-                          decideMomoClientAction(
-                            item.id,
-                            "approved",
-                            notes[item.id],
-                          ),
-                        "This decision could not be saved. It may have expired; ask Veroxa to send a new request.",
-                      )
-                    }
-                  >
-                    Approve this exact action
-                  </button>
-                  <button
-                    disabled={busy}
-                    onClick={() =>
-                      void perform(
-                        () =>
-                          decideMomoClientAction(
-                            item.id,
-                            "rejected",
-                            notes[item.id],
-                          ),
-                        "This decision could not be saved. Please ask Veroxa for help.",
-                      )
-                    }
-                  >
-                    Do not proceed
-                  </button>
-                  <button disabled={busy} onClick={() => navigate("requests")}>
-                    Ask a question
-                  </button>
-                </div>
-              </article>
-            ))}
-          </div>
-        </section>
-      )}
-      {history.length > 0 && (
-        <section className="momo-panel">
-          <div className="momo-panel-heading">
-            <div>
-              <p className="eyebrow">DECISION HISTORY</p>
-              <h2>Past exact actions</h2>
-            </div>
-            <span>{history.length}</span>
-          </div>
-          <div className="momo-record-list">
-            {history.map((item) => (
-              <article key={item.id}>
-                <div>
-                  <strong>{label(item.actionKind)}</strong>
-                  <p>{item.description}</p>
-                  <small>
-                    Decided {when(item.decidedAt)}
-                    {item.revokedAt
-                      ? ` · withdrawn ${when(item.revokedAt)}`
-                      : ""}
-                  </small>
-                </div>
-                <Status value={item.status} />
-                <ActionScope item={item} />
-                {item.status === "approved" && (
-                  <>
-                    <label>
-                      Reason to withdraw approval
-                      <input
-                        minLength={10}
-                        value={revocationReasons[item.id] || ""}
-                        onChange={(event) =>
-                          setRevocationReasons((current) => ({
-                            ...current,
-                            [item.id]: event.target.value,
-                          }))
-                        }
-                      />
-                    </label>
-                    <button
-                      disabled={
-                        busy ||
-                        (revocationReasons[item.id] || "").trim().length < 10
-                      }
-                      onClick={() =>
-                        void perform(
-                          () =>
-                            revokeMomoClientAction(
-                              item.id,
-                              revocationReasons[item.id],
-                            ),
-                          "Approval could not be withdrawn. Please ask Veroxa for help.",
-                        )
-                      }
-                    >
-                      Withdraw this approval
-                    </button>
-                  </>
-                )}
-              </article>
-            ))}
-          </div>
-        </section>
-      )}
-      <section className="momo-panel">
-        <div className="momo-panel-heading">
-          <div>
-            <p className="eyebrow">CONNECTED PLATFORMS</p>
-            <h2>Known platform records</h2>
-          </div>
-          <span>{snapshot.profile.presence.length}</span>
-        </div>
-        {snapshot.profile.presence.length === 0 ? (
-          <Empty
-            title="No public profile record is ready."
-            detail="Veroxa will add a reviewable record before asking for anything."
-          />
-        ) : (
-          <div className="momo-card-grid">
-            {snapshot.profile.presence.map((item) => (
-              <article className="momo-small-card" key={item.id}>
-                <div>
-                  <strong>{label(item.provider)}</strong>
-                  <Status value={item.accessStatus} />
-                </div>
-                <p>{item.publicUrl || "No public URL recorded"}</p>
-                <small>Profile truth: {label(item.truthStatus)}</small>
-              </article>
-            ))}
-          </div>
-        )}
-        <button
-          className="secondary-button"
-          onClick={() => navigate("requests")}
-        >
-          Ask a question about access
-        </button>
-      </section>
-        </>
-      )}
     </div>
   );
 }

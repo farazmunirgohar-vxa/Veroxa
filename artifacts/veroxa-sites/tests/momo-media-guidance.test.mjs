@@ -191,7 +191,7 @@ test("Client and Team source preserve real links, real-image-first selection, in
   assert.match(client, /const newestV2Ready =[\s\S]*?newestWorkflow\.rightsConfirmed\s*&&\s*newestRestaurantContentEligible/, "The Client journey must re-check current rights and association before showing Ready");
   assert.match(client, /const newestV2Preparing =[\s\S]*?newestWorkflow\.rightsConfirmed\s*&&\s*newestRestaurantContentEligible/, "The Client journey must re-check current rights and association before showing preparation");
   assert.match(client, /const newestV2Attention =[^;]*\|\|\s*\(newestV2Known && !newestWorkflow\.rightsConfirmed\)/, "The Client journey must surface cached rows whose rights became stale");
-  assert.match(client, /newestV2Attention[\s\S]*?Preparation stopped safely and is in Team Faraz’s exception queue[\s\S]*?newest\?\.assessmentReusedFromId/, "Assessment reuse must not hide a current-rights exception in the Client journey");
+  assert.match(client, /newestV2Attention[\s\S]*?Preparation stopped safely in Veroxa’s internal recovery queue[\s\S]*?Team remains read-only until Ready[\s\S]*?newest\?\.assessmentReusedFromId/, "Assessment reuse must not hide a current-rights exception or assign pre-Ready work to Team");
   assert.match(client, /item\.privateAssessmentStatus === "completed"\s*\?\s*"done"\s*:\s*item\.sourceMediaDiscarded\s*\?\s*""\s*:\s*"current"/, "Each Client media card must show assessment completion without reopening a discarded source");
   assert.match(client, /const v2Preparing =[\s\S]*?workflow\.rightsConfirmed\s*&&\s*restaurantContentEligible/, "Each Client media card must keep content preparation gated by current real-owner association");
   assert.match(client, /const restaurantContentEligible =\s*!item\.sourceMediaDiscarded\s*&&[\s\S]*?item\.privateAssessmentStatus === "completed"[\s\S]*?item\.associationEvidenceClass === "real_owner"/, "Each Client media card must fail closed until its assessment and owner association are current");
@@ -562,8 +562,8 @@ test("Client v4 readback adds sanitized assessment, association, and source-medi
       }],
     },
   }]);
-  assert.equal(malformed.mediaPipelineReadbackAvailable, true);
-  assert.equal(malformed.mediaAssessmentReadbackAvailable, true);
+  assert.equal(malformed.mediaPipelineReadbackAvailable, false);
+  assert.equal(malformed.mediaAssessmentReadbackAvailable, false);
   assert.equal(malformed.media[0].privateAssessmentStatus, null);
   assert.equal(malformed.media[0].privateAssessment, null);
   assert.equal(malformed.media[0].restaurantAssociation, null);
@@ -576,6 +576,8 @@ test("Client v4 readback adds sanitized assessment, association, and source-medi
   assert.ok(v4 >= 0, "Client readback must use the tombstone-aware v4 contract");
   assert.equal(v3, -1, "Client must not fall back to v3, which cannot represent a terminal source tombstone");
   assert.match(clientData.slice(v4), /const withPipeline = !pipelineV4\.error/u);
-  assert.match(clientData.slice(v4), /return withPipeline/u);
+  assert.match(clientData.slice(v4), /const withCoordinatorStatus = mergeMomoClientUploadReadyStatusV1/u);
+  assert.match(clientData.slice(v4), /return withCoordinatorStatus/u);
+  assert.doesNotMatch(clientData.slice(v4), /return withPipeline/u);
   assert.match(clientData, /source_media_discarded[\s\S]*?source_media_discarded_at/u);
 });

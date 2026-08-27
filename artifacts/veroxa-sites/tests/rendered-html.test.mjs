@@ -446,11 +446,13 @@ test("Team navigation exposes only live daily work while focused routes remain r
   assert.match(center, /openIncidents\.map\(\(incident\)/, "Only unresolved consolidated v2 incidents must enter the visible Team attention queue");
   assert.match(center, /legacyReviewRuns\.map\(\(item\) =>\s*\(?\s*<ContentPackageReviewCard/, "Legacy manual review controls must remain available only inside history and recovery");
   assert.match(center, /VEROXA READY · TEAM DECISION/, "Veroxa Ready must expose the Team decision boundary");
-  assert.match(center, /No external action\s+happens automatically\./, "A scheduling approval must explicitly exclude automatic external action");
+  assert.match(center, /No external action\s+happens\s+automatically\./, "A scheduling approval must explicitly exclude automatic external action");
 });
 
 test("Momo operating center uses live tenant data and exact production contracts", async () => {
-  const [page, center, rawData, clientData, ownerTruthContract, migration, processorMigration, processorFix, acceptanceMigration] = await Promise.all([
+  const [page, center, rawData, clientData, ownerTruthContract, migration,
+    processorMigration, processorFix, acceptanceMigration,
+    durableUploadReadyMigration] = await Promise.all([
     readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/momo-operating-center.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/momo-data.ts", import.meta.url), "utf8"),
@@ -460,6 +462,7 @@ test("Momo operating center uses live tenant data and exact production contracts
     readFile(new URL("../supabase/migrations/20260809231409_momo_media_instruction_team_processing_v1.sql", import.meta.url), "utf8"),
     readFile(new URL("../supabase/migrations/20260809232154_momo_media_instruction_team_processor_fix_v1.sql", import.meta.url), "utf8"),
     readFile(new URL("../supabase/migrations/20260815191500_veroxa_preintervention_acceptance_v1.sql", import.meta.url), "utf8"),
+    readFile(new URL("../supabase/migrations/20260826210000_momo_durable_upload_ready_coordinator_v1.sql", import.meta.url), "utf8"),
   ]);
   const data = rawData.replace(/\.rpc\(\s*/gu, ".rpc(");
 
@@ -495,7 +498,7 @@ test("Momo operating center uses live tenant data and exact production contracts
   assert.doesNotMatch(center + data, /"team_verified"|"google_business_profile"|"content_variants"|"owner_content_approval"|"team_content_approval"|"needs_better_version"|status:\s*"scheduled"|status:\s*"draft"|RLS protected/, "Invalid enum values and implementation jargon must stay out");
   assert.match(clientData, /usageScope:\s*string\[\]/, "Media rights scope input must be an explicit token array");
   assert.match(clientData, /const usageScope = \[\.\.\.new Set\(input\.usageScope\)\]/, "Media rights tokens must be deduplicated before registration");
-  assert.match(clientData, /MOMO_CLIENT_MEDIA_SCOPES\.includes/, "Media rights tokens must be allowlisted before registration");
+  assert.match(clientData, /MOMO_CLIENT_MEDIA_SCOPES\.every\(\(scope\) => usageScope\.includes\(scope\)\)/, "Media rights tokens must be the exact automatic Ready scope before registration");
   assert.match(clientData, /p_usage_scope:\s*usageScope/, "Media registration RPC must receive only the validated token array");
   assert.match(center, /"instagram",\s*"facebook",\s*"google_business"/, "Media rights UI must start from the three supported ready-package providers");
   assert.doesNotMatch(center, /"instagram",\s*"facebook",\s*"google_business",\s*"website"/, "Website rights must not appear in the upload-to-ready release");
@@ -513,7 +516,7 @@ test("Momo operating center uses live tenant data and exact production contracts
   assert.doesNotMatch(data, /\.rpc\("veroxa_apply_confirmation_v1"/, "Browser adapters must not apply owner decisions on Team's behalf");
   assert.match(data, /\.rpc\("veroxa_apply_approval_v1"/, "Team approval decisions must atomically update their subject");
   assert.match(data, /\.rpc\("veroxa_review_momo_media_v1"/, "Media review replacement and asset state must be atomic");
-  assert.match(clientData, /"veroxa_begin_media_upload_v1"/, "Every authenticated client upload must reserve one replay-safe private object path");
+  assert.match(clientData, /"veroxa_begin_supported_media_upload_v2"/, "Every authenticated Client upload must enter the supported automatic Ready path");
   assert.doesNotMatch(clientData, /"veroxa_commit_media_upload_v1"/, "The authenticated browser must not call a registration commit RPC");
   assert.match(clientData, /finalizeMomoMediaUploadSession/, "The server-side byte verifier must own session registration and finalization");
   assert.match(clientData, /p_original_sha256:\s*originalSha256/, "The durable upload session must bind the browser's full-file SHA-256");
@@ -527,11 +530,15 @@ test("Momo operating center uses live tenant data and exact production contracts
       `Authenticated Client registration must not retain the ${legacyVersion} direct-write RPC`,
     );
   }
-  assert.match(acceptanceMigration, /grant execute on function public\.veroxa_begin_media_upload_v1\([\s\S]{0,220}to authenticated;/, "Authenticated Client registration must enter through the durable begin RPC");
+  assert.match(durableUploadReadyMigration, /create or replace function public\.veroxa_begin_media_upload_v1\([\s\S]{0,1800}from public\.veroxa_begin_supported_media_upload_v2\(/, "The deprecated v1 begin signature must be only a bounded wrapper over strict v2 admission");
+  assert.match(durableUploadReadyMigration, /grant execute on function public\.veroxa_begin_media_upload_v1\([\s\S]{0,220}to authenticated;/, "Old browser sessions may use only the strict deprecated compatibility wrapper during DB-first rollout");
+  assert.match(durableUploadReadyMigration, /set schema veroxa_private;[\s\S]{0,180}revoke all on function\s+veroxa_private\.veroxa_begin_media_upload_pre_durable_ready_v1\([\s\S]{0,220}from public, anon, authenticated, service_role;/, "The broad predecessor implementation must be private and fully held");
+  assert.match(durableUploadReadyMigration, /grant execute on function public\.veroxa_begin_supported_media_upload_v2\([\s\S]{0,220}to authenticated;/, "Authenticated Client registration must enter through the supported automatic Ready RPC");
   assert.match(acceptanceMigration, /revoke all on function public\.veroxa_commit_media_upload_v1\(uuid,uuid\)[\s\S]{0,120}from public, anon, authenticated, service_role;/, "The browser-callable v1 commit must stay revoked");
   assert.match(acceptanceMigration, /grant execute on function public\.veroxa_commit_media_upload_v2\([\s\S]{0,220}to service_role;/, "Only the signed server bridge may execute the observed-byte commit");
   assert.match(clientData, /p_expires_on:\s*input\.expiresAt \|\| null/, "Rights expiry must be sent as a Momo-local calendar date, not browser-local timestamp");
-  assert.match(data, /\.rpc\([\s\S]{0,80}"veroxa_apply_momo_media_upload_instruction_v1"/, "Team must apply the immutable saved instruction through the narrow processor");
+  assert.doesNotMatch(data, /veroxa_apply_momo_media_upload_instruction_v1/, "Team must not retain a pre-Ready instruction mutation adapter");
+  assert.match(durableUploadReadyMigration, /revoke all on function public\.veroxa_apply_momo_media_upload_instruction_v1\([\s\S]{0,180}from public, anon, authenticated, service_role;/, "The pre-Ready saved-instruction RPC must stay held for every runtime role");
   assert.match(processorMigration, /revoke all on function public\.veroxa_register_momo_media_v2\([\s\S]{0,180}from public, anon, authenticated, service_role;/, "The legacy browser bypass must be revoked");
   assert.match(processorFix, /instruction_submitted_by,[\s\S]{0,120}instruction_evidence_class,[\s\S]{0,120}applied_by/, "The Team application audit must preserve uploader evidence and Team attribution");
   assert.match(data, /\.rpc\("veroxa_retry_work_item_v1"/, "Retries must write the bounded attempt ledger transactionally");
@@ -555,7 +562,17 @@ test("Momo operating center uses live tenant data and exact production contracts
   assert.match(data, /\.rpc\("veroxa_update_momo_presence_v1"/, "Team presence state must use the confirmation-aware RPC");
   assert.match(data, /table:\s*"veroxa_content_input_ledger"/, "Team content reads must include immutable input provenance");
   assert.match(data, /table:\s*"veroxa_activation_decisions"/, "Team readiness reads must include immutable activation decisions");
-  assert.match(data, /\.rpc\("veroxa_register_primary_contact_v1"/, "Initial owner contact must use the narrow bootstrap contract");
+  assert.match(data, /\.rpc\("veroxa_register_primary_contact_v2"/, "Initial owner contact must use the idempotent owner-only contract");
+  assert.doesNotMatch(data, /\.rpc\("veroxa_register_primary_contact_v1"/, "Client contact registration must not retain the non-idempotent bootstrap RPC");
+  assert.match(data, /\.rpc\("veroxa_owner_apply_contact_confirmation_v1"/, "Existing contact confirmation must apply atomically for the real owner");
+  assert.match(clientData, /"veroxa_register_primary_contact_v2"/, "The dedicated Client adapter must register an initial contact idempotently");
+  assert.match(clientData, /"veroxa_owner_apply_contact_confirmation_v1"/, "The dedicated Client adapter must bind contact confirmation to the exact snapshot");
+  assert.match(clientData, /p_expected_subject_snapshot_sha256:\s*input\.expectedSubjectSnapshotSha256/, "The contact authority RPC must receive the sanitized snapshot hash");
+  assert.doesNotMatch(data + clientData, /veroxa_save_momo_contact_prefill_v1/, "No browser adapter may expose the retired Team contact-prefill path");
+  assert.match(data, /item\.subject_type !== "contact"/, "Legacy contact decisions must not enter Team's pending-review queue");
+  assert.match(data, /key:\s*"confirmations"[\s\S]*?notEquals:\s*\{ subject_type: "contact" \}/, "Team must exclude contact confirmations before they reach the browser");
+  assert.match(clientData, /row\.subjectType !== "contact"/, "Legacy contact decisions must not return as a Client Team-review task");
+  assert.match(clientData, /owner_contact_confirmation_stale/, "Stale contact snapshots must retain a refreshable error state");
   assert.match(data, /source:\s*String\(item\.source\)/, "Client truth mapping must preserve the sanitized provenance");
   assert.match(data, /if \(item\.reviewStatus\)\s*result\.mediaReviews\.push/, "Client media mapping must not invent a pending review");
   assert.match(data, /display_name:\s*String\(item\.displayFileName/, "Client media mapping must use the safe display filename");
@@ -581,7 +598,10 @@ test("Momo operating center uses live tenant data and exact production contracts
   assert.match(data, /rpc\("veroxa_transition_momo_alert_v1"/, "Monitoring alerts must use the audited lifecycle RPC");
   assert.doesNotMatch(data, /from\("veroxa_media_(?:asset_)?tags"\)\.upsert/, "Media tagging must not mutate provenance tables directly");
   assert.doesNotMatch(data, /from\("veroxa_content_variants"\)\.insert/, "Manual variants must not bypass their protected RPC");
-  assert.match(data, /input\.role === "client"[\s\S]*?submitMomoConfirmation/, "Owner truth and contact changes must use append-only subject-validating confirmations");
+  assert.match(data, /input\.role === "client"[\s\S]*?applyMomoOwnerContactConfirmation/, "Owner contact changes must use the atomic subject-validating confirmation contract");
+  assert.match(center, /contact\.status !== "owner_confirmed"[\s\S]*?applyMomoOwnerContactConfirmation/, "An already owner-confirmed contact must not render another unchanged confirm action");
+  assert.match(center, /!contact\.is_primary[\s\S]*?contact\.status !== "owner_confirmed"/, "The primary correction form must be the only primary-contact action surface");
+  assert.doesNotMatch(center, /Contact (?:confirmation|correction)[^\n.]*Team review/i, "Contact authority must never be represented as queued for Team review");
   assert.doesNotMatch(data, /from\("veroxa_provider_connections"\)\.update/, "Client UI must not mutate provider connection state");
   assert.doesNotMatch(data, /from\("veroxa_reports"\)\.insert/, "Report creation must not bypass server-side evidence-period validation");
   assert.doesNotMatch(data, /from\("veroxa_media_usage"\)\.insert/, "Approved reuse must not bypass the rights/review gate");
@@ -590,7 +610,7 @@ test("Momo operating center uses live tenant data and exact production contracts
   assert.match(center, /Other restaurants remain Restaurant Audit Center records only/, "Runtime readiness must preserve the Momo-only operating boundary");
   assert.match(center, /No cached or sample records are being shown/, "Load failure must fail closed");
   assert.match(center, /No provider is connected/, "Missing integrations must have an honest safe-empty state");
-  assert.match(center, /Confirm as shown/, "Owners must be able to confirm an unchanged Team prefill");
+  assert.match(center, /Confirm contact/, "Owners must be able to atomically confirm an unchanged unconfirmed contact");
   assert.match(center, /Run no-credential preflight/, "Team must be able to prove Meta and Google fail closed without credentials");
   assert.match(center, /Recheck readiness/, "Team must be able to persist a final No-Go rehearsal without activation");
   assert.match(center, /Connected platforms/, "Team must move directly from restaurant truth to connected platforms");

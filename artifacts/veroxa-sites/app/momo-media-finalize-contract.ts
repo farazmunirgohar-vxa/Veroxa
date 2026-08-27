@@ -7,7 +7,13 @@ export type MomoMediaFinalizeResult = {
   duplicateAssetId: string | null;
 };
 
-export type MomoMediaFinalizeApiResult = MomoMediaFinalizeResult & {
+export type MomoMediaFinalizeQueuedResult = MomoMediaFinalizeResult & {
+  workflowId: string;
+  workflowState: "pending" | "leased" | "retry_wait" | "completed";
+  workflowStage: "assessment" | "association" | "image" | "ready";
+};
+
+export type MomoMediaFinalizeApiResult = MomoMediaFinalizeQueuedResult & {
   externalWriteAllowed: false;
 };
 
@@ -76,15 +82,55 @@ export function parseMomoMediaFinalizeApiResult(
   requestedAssetId: string,
 ): MomoMediaFinalizeApiResult | null {
   if (!isRecord(value) || !exactKeys(value, [
-    "verificationId", "status", "canonicalAssetId", "duplicateAssetId", "externalWriteAllowed",
+    "verificationId", "status", "canonicalAssetId", "duplicateAssetId",
+    "workflowId", "workflowState", "workflowStage", "externalWriteAllowed",
   ]) || value.externalWriteAllowed !== false) return null;
+  const result = parseMomoMediaFinalizeQueuedResult({
+    verificationId: value.verificationId,
+    status: value.status,
+    canonicalAssetId: value.canonicalAssetId,
+    duplicateAssetId: value.duplicateAssetId,
+    workflowId: value.workflowId,
+    workflowState: value.workflowState,
+    workflowStage: value.workflowStage,
+  }, requestedAssetId);
+  return result ? { ...result, externalWriteAllowed: false } : null;
+}
+
+export function parseMomoMediaFinalizeQueuedResult(
+  value: unknown,
+  requestedAssetId: string,
+): MomoMediaFinalizeQueuedResult | null {
+  if (!isRecord(value) || !exactKeys(value, [
+    "verificationId", "status", "canonicalAssetId", "duplicateAssetId",
+    "workflowId", "workflowState", "workflowStage",
+  ]) || !isMomoContentUuid(value.workflowId) ||
+    typeof value.workflowState !== "string" ||
+    typeof value.workflowStage !== "string" ||
+    !["pending", "leased", "retry_wait", "completed"].includes(
+      value.workflowState,
+    ) || !["assessment", "association", "image", "ready"].includes(
+      value.workflowStage,
+    ) || ((value.workflowState === "completed") !==
+      (value.workflowStage === "ready"))) {
+    return null;
+  }
   const result = parseMomoMediaFinalizeResult({
     verificationId: value.verificationId,
     status: value.status,
     canonicalAssetId: value.canonicalAssetId,
     duplicateAssetId: value.duplicateAssetId,
   }, requestedAssetId);
-  return result ? { ...result, externalWriteAllowed: false } : null;
+  return result
+    ? {
+      ...result,
+      workflowId: value.workflowId.toLowerCase(),
+      workflowState: value.workflowState as
+        MomoMediaFinalizeQueuedResult["workflowState"],
+      workflowStage: value.workflowStage as
+        MomoMediaFinalizeQueuedResult["workflowStage"],
+    }
+    : null;
 }
 
 export function parseMomoMediaFinalizeFailureReceipt(

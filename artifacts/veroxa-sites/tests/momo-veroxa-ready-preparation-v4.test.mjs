@@ -3,7 +3,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const [migration, clientData, clientPortal, workspaceData, operatingCenter, mediaCore,
-  mediaRoute, contentProvider, dispatchCore, mediaLifecycle] =
+  mediaRoute, contentProvider, dispatchCore, mediaLifecycle, coordinatorRoute,
+  coordinatorMigration] =
   await Promise.all([
     readFile(new URL(
       "../supabase/migrations/20260824190000_momo_veroxa_ready_preparation_v4.sql",
@@ -31,6 +32,14 @@ const [migration, clientData, clientPortal, workspaceData, operatingCenter, medi
     ), "utf8"),
     readFile(new URL(
       "../supabase/functions/momo-media-ai-lifecycle/index.ts",
+      import.meta.url,
+    ), "utf8"),
+    readFile(new URL(
+      "../app/api/internal/momo/upload-ready/route.ts",
+      import.meta.url,
+    ), "utf8"),
+    readFile(new URL(
+      "../../../supabase/migrations/20260826210000_momo_durable_upload_ready_coordinator_v1.sql",
       import.meta.url,
     ), "utf8"),
   ]);
@@ -92,10 +101,21 @@ test("Veroxa Ready shows Team the verified original, all saved finished versions
 test("restaurant upload starts Veroxa preparation and Team first acts at Ready", () => {
   assert.match(clientData, /requestMomoReadyImagePreparation/u);
   assert.match(clientData, /\/api\/momo\/ready-image\/prepare/u);
-  assert.match(clientData, /workflowReferenceId: association\.associationId/u);
-  assert.match(clientPortal, /accept="image\/\*"/u);
-  assert.match(clientPortal, /Veroxa preserves the original and\s+handles technical repair, conversion, and platform preparation/u);
+  const upload = clientData.slice(
+    clientData.indexOf("export async function uploadMomoClientMediaWithDependencies"),
+    clientData.indexOf("export async function uploadMomoClientMedia(")
+  );
+  assert.doesNotMatch(upload, /requestMomoReadyImagePreparation|fetch\(|assessMomoClientMedia|recordMomoMediaRestaurantAssociation/u);
+  assert.match(clientData, /parseMomoMediaFinalizeApiResult/u);
+  assert.match(clientData, /workflowState/u);
+  assert.match(clientPortal, /accept="image\/jpeg,image\/png,image\/webp,\.jpg,\.jpeg,\.png,\.webp"/u);
+  assert.match(clientPortal, /durably accepted the automatic path through private assessment, image preparation, and the exact Ready package/u);
   assert.doesNotMatch(clientPortal, /JPEG · high-resolution originals supported|10 KB to 5 MB|320 ×\s+250 px minimum/u);
+  assert.match(coordinatorRoute, /createMomoUploadReadyHandler/u);
+  assert.match(coordinatorRoute, /veroxa_reserve_initial_momo_ready_image_v1/u);
+  assert.match(coordinatorRoute, /coordinatorOwnsReadyFinalization: true/u);
+  assert.match(coordinatorMigration, /veroxa_finalize_supported_media_and_enqueue_v2/u);
+  assert.match(coordinatorMigration, /veroxa_claim_momo_upload_ready_workflow_v1/u);
   assert.match(mediaCore, /!input\.readyWorkflow && actor\.role !== "team"/u);
   assert.match(mediaRoute, /veroxa_reserve_momo_ready_image_v4/u);
   assert.match(mediaLifecycle, /veroxa_start_momo_media_ai_provider_v2/u);

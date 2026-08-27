@@ -14,7 +14,6 @@ const allowedPaths = new Set([
   "/client/media",
   "/client/content",
   "/client/reports",
-  "/client/services",
 ]);
 
 export default async function MomoClientRoute({ params }: { params: Promise<{ slug?: string[] }> }) {

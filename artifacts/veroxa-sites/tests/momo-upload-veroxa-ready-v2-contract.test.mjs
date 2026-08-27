@@ -541,21 +541,33 @@ test("legacy media fan-out is retired without deleting its historical rows", () 
   assert.doesNotMatch(replacement, /insert into public\.veroxa_ai_jobs/u);
 });
 
-test("finalize advances through the signed lifecycle and records failures independently", () => {
+test("finalize atomically returns a durable workflow receipt and never advances in Edge", () => {
   const finalize = between(
     lifecycle,
     "if (body.operation === \"finalize_upload\")",
     "if (body.operation === \"record_intake_attempt\")",
   );
-  const finalizeRpc = finalize.indexOf("veroxa_finalize_private_media_assessment_intake_v1");
-  const platformGate = finalize.indexOf("if (!finalized.platform_ready)");
-  const advanceRpc = finalize.indexOf("veroxa_momo_upload_pipeline_v2");
-  const success = finalize.lastIndexOf("return response({ data }, 200)");
-  assert.ok(finalizeRpc >= 0 && platformGate > finalizeRpc && advanceRpc > platformGate && success > advanceRpc);
-  assert.match(finalize, /if \(!finalized\.platform_ready\) \{[\s\S]*?status: "verified"[\s\S]*?canonicalAssetId: body\.assetId/u);
-  assert.match(finalize, /p_operation: "advance_verified_asset"/u);
-  assert.match(finalize, /verificationId,[\s\S]*?actorId: userData\.user\.id/u);
-  assert.match(finalize, /finalizeError \|\| !isPlainObject\(finalized\)[\s\S]*?typeof finalized\.intake_id !== "string"[\s\S]*?finalized\.external_write_allowed !== false/u);
+  const finalizeRpc = finalize.indexOf(
+    "veroxa_finalize_supported_media_and_enqueue_v2",
+  );
+  const workflowProof = finalize.indexOf(
+    "UPLOAD_READY_ACTIVE_STATES.has(finalized.workflow_state)",
+  );
+  const success = finalize.lastIndexOf("return response({ data:");
+  assert.ok(finalizeRpc >= 0 && workflowProof > finalizeRpc &&
+    success > workflowProof);
+  assert.match(finalize, /finalized\.platform_ready !== true/u);
+  assert.match(finalize, /typeof finalized\.workflow_id !== "string"/u);
+  assert.match(finalize, /workflowId: finalized\.workflow_id/u);
+  assert.match(finalize, /workflowState: finalized\.workflow_state/u);
+  assert.match(finalize, /workflowStage: finalized\.workflow_stage/u);
+  assert.match(finalize,
+    /finalized\.workflow_state === "dead_letter"[\s\S]*?AUTOMATIC_PREPARATION_NEEDS_ATTENTION/u);
+  assert.match(finalize, /\[WORKFLOW_REJECTION_HEADER\]/u);
+  assert.doesNotMatch(finalize, /workflowState: "pending"/u);
+  assert.doesNotMatch(finalize, /advance_verified_asset/u);
+  assert.doesNotMatch(finalize, /veroxa_momo_upload_pipeline_v2/u);
+  assert.match(finalize, /p_actor_id: userData\.user\.id/u);
 
   const failureLedger = between(
     lifecycle,

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveMomoAssetPipeline } from "../app/momo-operating-gates.ts";
+import {
+  momoConnectedPlatformWorkflowAvailable,
+  resolveMomoAssetPipeline,
+} from "../app/momo-operating-gates.ts";
+import { MOMO_OWNER_TRUTH_FIELD_INPUTS } from "../app/momo-owner-truth-contract.ts";
 
 const HASH = "a".repeat(64);
 const CANONICAL = "00000000-0000-4000-8000-000000000001";
@@ -114,4 +118,79 @@ test("v2 UI fails closed when Ready points at a different source or an incident 
   const resolution = resolveMomoAssetPipeline(incident, PROCESSING);
   assert.equal(resolution.state, "blocked");
   assert.deepEqual(resolution.blockers, ["claim_validation_failed"]);
+});
+
+test("connected-platform workflow requires exact profile plus canonical Ready proof", () => {
+  const data = fixture();
+  data.confirmations = [];
+  data.truth = MOMO_OWNER_TRUTH_FIELD_INPUTS.slice(0, 17).map(
+    ([fieldKey, section], index) => ({
+      id: `truth-${index}`,
+      field_key: fieldKey,
+      section,
+      is_current: true,
+      status: "owner_confirmed",
+    }),
+  );
+  data.veroxaReadyPackagesV2.push({
+    id: "00000000-0000-4000-8000-000000000009",
+    identity_id: IDENTITY,
+    content_ai_run_id: RUN,
+    canonical_asset_id: CANONICAL,
+    source_asset_id: PROCESSING,
+    intake_verification_id: PROCESSING_VERIFICATION,
+    rights_id: PROCESSING_RIGHTS,
+    rights_attestation_sha256: "c".repeat(64),
+    source_content_sha256: HASH,
+    status: "veroxa_ready",
+    external_write_allowed: false,
+  });
+  data.teamPlatformWorkflowGate = {
+    profile_lock_recorded: false,
+    canonical_ready_proof_recorded: true,
+    connected_platform_workflow_available: false,
+  };
+  assert.equal(
+    momoConnectedPlatformWorkflowAvailable(data),
+    false,
+    "Ready with only 17 of 18 owner fields must keep platform actions deferred",
+  );
+
+  const [lastFieldKey, lastSection] = MOMO_OWNER_TRUTH_FIELD_INPUTS[17];
+  data.truth.push({
+    id: "truth-17",
+    field_key: lastFieldKey,
+    section: lastSection,
+    is_current: true,
+    status: "owner_confirmed",
+  });
+  assert.equal(
+    momoConnectedPlatformWorkflowAvailable(data),
+    false,
+    "18 display rows cannot substitute for the durable profile marker",
+  );
+
+  data.teamPlatformWorkflowGate = {
+    profile_lock_recorded: true,
+    canonical_ready_proof_recorded: true,
+    connected_platform_workflow_available: true,
+  };
+  assert.equal(momoConnectedPlatformWorkflowAvailable(data), true);
+
+  data.veroxaReadyPackagesV2 = [];
+  assert.equal(
+    momoConnectedPlatformWorkflowAvailable(data),
+    true,
+    "scoped views consume authoritative proof without loading media rows",
+  );
+  data.teamPlatformWorkflowGate = {
+    profile_lock_recorded: true,
+    canonical_ready_proof_recorded: false,
+    connected_platform_workflow_available: false,
+  };
+  assert.equal(
+    momoConnectedPlatformWorkflowAvailable(data),
+    false,
+    "profile completion alone must not expose connected-platform actions",
+  );
 });

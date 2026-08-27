@@ -14,6 +14,8 @@ import {
 import type { VeroxaRole } from "./veroxa-supabase";
 import {
   MOMO_MANUAL_REPORT_NARRATIVES,
+  momoCanonicalOwnerTruthCompletion,
+  momoConnectedPlatformWorkflowAvailable,
   momoContentAiRunNeedsRecovery,
   momoConnectionIsCurrentlyEligible as connectionIsCurrentlyEligible,
   momoMediaIsCurrentlyUsable as mediaIsCurrentlyUsable,
@@ -36,13 +38,11 @@ import {
   loadMomoOwnerTruthSubjectSnapshots,
   requestMomoReadyImagePreparation,
   uploadMomoClientMedia,
-  uploadMomoTeamPrivateMedia,
 } from "./momo-client-data";
 import {
   MOMO_OWNER_TRUTH_FIELD_INPUTS,
   momoOwnerTruthStoredValue,
 } from "./momo-owner-truth-contract";
-import type { VeroxaPrivateMediaAssessment } from "./veroxa-private-media-assessment";
 import { MOMO_READY_V3_SCHEDULING_ATTESTATION } from "./momo-content-ai-contract";
 import {
   MOMO_READY_MEDIA_CHANGE_SUMMARY,
@@ -51,7 +51,7 @@ import {
 } from "./momo-media-ai-contract";
 import {
   addMomoMediaTag,
-  applyMomoMediaUploadInstruction,
+  applyMomoOwnerContactConfirmation,
   appendMomoRequestMessage,
   completeMomoRecoveryRun,
   approveMomoContentPackage,
@@ -77,7 +77,6 @@ import {
   newMomoRequestIdempotencyKey,
   requestMomoApproval,
   requestMomoContentPackageRevision,
-  retryMomoMediaVerification,
   recordMomoMediaReuse,
   recordMomoMonitorCheck,
   reviseMomoReportDraft,
@@ -85,7 +84,6 @@ import {
   reviewMomoMedia,
   revokeMomoMediaRights,
   saveMomoContact,
-  saveMomoTruthRevisions,
   startMomoRecoveryRun,
   submitMomoContentConfirmation,
   submitMomoConfirmation,
@@ -132,7 +130,7 @@ const sectionForView = (view: string): MomoWorkspaceSection => {
     return "intelligence";
   if (view === "media" || view === "team-media") return "media";
   if (view === "content" || view === "team-content") return "content";
-  if (view === "services" || view === "team-presence") return "connections";
+  if (view === "team-presence") return "connections";
   if (view === "reports" || view === "team-reports" || view === "team-work")
     return "operations";
   if (view === "team-readiness") return "readiness";
@@ -294,7 +292,7 @@ const MOMO_ACTION_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     "Veroxa preserved the image and routed its format for private conversion. The restaurant does not need to retry or re-upload.",
   invalid_media_type: "Choose an image from your phone or computer.",
   invalid_media_size:
-    "Veroxa could not safely receive this file. Team Faraz owns the private intake exception.",
+    "Veroxa could not safely receive this file. Choose a supported file; no Team action is available before Ready.",
   media_not_platform_ready:
     "Veroxa preserved the original and owns the technical preparation exception. The restaurant does not need to retry or re-upload.",
   media_format_conversion_required:
@@ -308,7 +306,7 @@ const MOMO_ACTION_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   media_instruction_needs_restaurant_fact_or_permission:
     "The upload instruction is saved, but applying it requires a real restaurant fact or permission. Contact the restaurant only for that specific fact or permission—not for verification or another upload.",
   media_instruction_processor_failed:
-    "The saved upload instruction could not be applied from current evidence. Nothing was connected or posted; review the Team exception without asking the restaurant to retry.",
+    "The saved upload instruction could not be applied from current evidence. Veroxa owns automatic recovery; nothing was connected or posted, and Team remains read-only until Ready.",
   content_ai_disabled:
     "Content preparation is paused. No AI call was started and nothing was marked Ready.",
   content_ai_configuration_unavailable:
@@ -369,6 +367,14 @@ const MOMO_ACTION_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     "Review every restaurant detail before confirming the complete profile.",
   owner_truth_confirmation_failed:
     "The complete restaurant confirmation did not apply. Refresh the current profile and try again; partial confirmation was rolled back.",
+  owner_contact_confirmation_invalid:
+    "Review the current contact and refresh if its exact version is unavailable.",
+  owner_contact_confirmation_failed:
+    "The contact decision did not apply. Refresh the current contact before trying again.",
+  owner_contact_confirmation_stale:
+    "The contact changed before this decision. The current profile was refreshed; review it before trying again.",
+  owner_contact_confirmation_uncertain:
+    "Veroxa could not confirm the contact response. The current profile was refreshed; review it before retrying the same idempotent action.",
   revision_note_required:
     "Add a clear revision note of at least 10 characters.",
   team_prefill_required:
@@ -626,6 +632,12 @@ export function MomoOperatingCenter({
       await reload();
     } catch (error) {
       const code = error instanceof Error ? error.message : "";
+      if (
+        code === "owner_contact_confirmation_stale" ||
+        code === "owner_contact_confirmation_uncertain"
+      ) {
+        await reload();
+      }
       notify(momoActionErrorMessage(code));
     } finally {
       setBusy(false);
@@ -691,8 +703,7 @@ export function MomoOperatingCenter({
     return <MediaPanel {...shared} />;
   if (view === "content" || view === "team-content")
     return <ContentPanel {...shared} onNavigate={onNavigate} />;
-  if (view === "services" || view === "team-presence")
-    return <ConnectionsPanel {...shared} />;
+  if (view === "team-presence") return <ConnectionsPanel {...shared} />;
   if (view === "team-work") return <OperationsPanel {...shared} mode="work" />;
   if (view === "reports" || view === "team-reports")
     return <OperationsPanel {...shared} mode="reports" />;
@@ -726,12 +737,6 @@ function DashboardPanel({
   ).length;
   const approvedMedia = data.media.filter((item) =>
     mediaIsCurrentlyUsable(data, item.id),
-  ).length;
-  const eligibleConnections = data.connections.filter((connection) =>
-    connection.provider === "google_business"
-      ? connectionIsCurrentlyEligible(connection, "google_business_publish")
-      : connectionIsCurrentlyEligible(connection, "facebook_publish") ||
-        connectionIsCurrentlyEligible(connection, "instagram_publish"),
   ).length;
   const currentOwnerTruth = data.truth.filter((item) =>
     momoTruthFieldIsCurrentlyUsable(data, item.id),
@@ -918,7 +923,7 @@ function DashboardPanel({
       <MomoIntro
         eyebrow={restaurantName.toLocaleUpperCase("en-US")}
         title={`${restaurantName} workspace`}
-        description="One focused place for today’s work, restaurant setup, media, content approvals, online presence, reports, and readiness."
+        description="One focused place for today’s work, restaurant setup, media, content approvals, reports, and readiness."
       />
       <SafetyBoundary role={role} />
       <section className="momo-metrics">
@@ -989,17 +994,6 @@ function DashboardPanel({
           }
           action="Open content"
           onClick={() => onNavigate("content")}
-        />
-        <Module
-          title="Online presence"
-          detail={
-            data.connections.length
-              ? `${eligibleConnections} of ${data.connections.length} provider records have current owner authorization, capability, and verification.`
-              : "Meta and Google are not represented as connected."
-          }
-          status={eligibleConnections > 0 ? "connected" : "blocked"}
-          action="Review online presence"
-          onClick={() => onNavigate("services")}
         />
         <Module
           title="Reporting"
@@ -2151,7 +2145,7 @@ type MomoProfileSection = "profile" | "owner" | "connections";
 function IntelligencePanel(props: PanelProps) {
   const { data, role, restaurantName, busy, run, onNavigate } = props;
   const [activeSection, setActiveSection] =
-    useState<MomoProfileSection>("profile");
+    useState<MomoProfileSection>(role === "team" ? "owner" : "profile");
   const [ownerRequest, setOwnerRequest] = useState<MomoConfirmation | null>(
     null,
   );
@@ -2163,12 +2157,14 @@ function IntelligencePanel(props: PanelProps) {
   const [ownerRequestCorrection, setOwnerRequestCorrection] = useState("");
   const currentTruthFields = data.truth.filter((item) => item.is_current);
   const historicalTruthFields = data.truth.filter((item) => !item.is_current);
-  const currentOwnerTruth = currentTruthFields.filter((item) =>
-    momoTruthFieldIsCurrentlyUsable(data, item.id),
-  ).length;
-  const restaurantDetailsConfirmed =
-    currentTruthFields.length > 0 &&
-    currentOwnerTruth === currentTruthFields.length;
+  const ownerTruth = momoCanonicalOwnerTruthCompletion(data);
+  const currentOwnerTruth = ownerTruth.usableFieldCount;
+  const authoritativeProfileComplete =
+    data.teamPlatformWorkflowGate?.profile_lock_recorded === true;
+  const uploadReadyProofComplete =
+    data.teamPlatformWorkflowGate?.canonical_ready_proof_recorded === true;
+  const platformConnectionGateComplete =
+    momoConnectedPlatformWorkflowAvailable(data);
   const currentOwnerContacts = data.contacts.filter(
     (item) =>
       item.status === "owner_confirmed" &&
@@ -2258,7 +2254,7 @@ function IntelligencePanel(props: PanelProps) {
       </article>
     );
   };
-  const profileEditor = (
+  const profileEditor = role === "client" ? (
     <>
       <RestaurantTruthForm
         key={data.truth
@@ -2268,12 +2264,15 @@ function IntelligencePanel(props: PanelProps) {
       />
       <ContactForm
         key={data.contacts
-          .map((item) => `${item.id}:${item.updated_at}`)
+          .map(
+            (item) =>
+              `${item.id}:${item.updated_at}:${item.status}:${item.subject_snapshot_sha256 || "unverified"}`,
+          )
           .join("|")}
         {...props}
       />
     </>
-  );
+  ) : null;
   const ownerReview = (
     <section className="momo-panel">
       <div className="momo-panel-heading">
@@ -2428,8 +2427,10 @@ function IntelligencePanel(props: PanelProps) {
   const connectionNextAction =
     pendingConfirmations.length > 0
       ? `Review ${restaurantName}'s response in Owner review.`
-      : currentOwnerTruth < currentTruthFields.length
+      : !authoritativeProfileComplete
         ? `${restaurantName} still needs to confirm current business details.`
+        : !uploadReadyProofComplete
+          ? "Connected platforms stay deferred until the first upload reaches Veroxa Ready."
         : data.presence.length === 0
           ? "Add the connected-platform records that apply to this restaurant."
           : "Review connected-platform access and profile status.";
@@ -2442,7 +2443,7 @@ function IntelligencePanel(props: PanelProps) {
         >
           <span>
             <strong>
-              {currentOwnerTruth}/{currentTruthFields.length}
+              {currentOwnerTruth}/{ownerTruth.canonicalFieldCount}
             </strong>{" "}
             confirmed facts
           </span>
@@ -2530,10 +2531,15 @@ function IntelligencePanel(props: PanelProps) {
           )}
         </div>
       </details>
-      {!restaurantDetailsConfirmed ? (
+      {!authoritativeProfileComplete ? (
         <EmptyState
           title={`${restaurantName} must confirm restaurant details first.`}
-          detail="Connected-platform records become active after every current business detail is owner-confirmed."
+          detail="Connected-platform records remain deferred until all 18 canonical business details are owner-confirmed."
+        />
+      ) : !platformConnectionGateComplete ? (
+        <EmptyState
+          title="Connected platforms stay deferred."
+          detail="First verify one canonical upload through automatic preparation to Veroxa Ready. No provider connection or preflight is a Team task before that proof."
         />
       ) : (
       <details className="momo-setup-disclosure">
@@ -2586,10 +2592,11 @@ function IntelligencePanel(props: PanelProps) {
           >
             <button
               type="button"
-              className={activeSection === "profile" ? "active" : ""}
-              onClick={() => setActiveSection("profile")}
+              className="momo-profile-tab-disabled"
+              disabled
+              aria-describedby="momo-team-profile-locked"
             >
-              Profile
+              Restaurant profile
             </button>
             <button
               type="button"
@@ -2609,8 +2616,17 @@ function IntelligencePanel(props: PanelProps) {
               Connected platforms
             </button>
           </nav>
-          <section hidden={activeSection !== "profile"}>
-            {profileEditor}
+          <section
+            id="momo-team-profile-locked"
+            className="momo-panel momo-team-profile-locked"
+            aria-label="Restaurant profile is restaurant-owned"
+          >
+            <p className="eyebrow">RESTAURANT-OWNED</p>
+            <h2>Restaurant profile</h2>
+            <p>
+              Momo completed onboarding. Team cannot prefill, edit, review, or
+              apply restaurant profile details here.
+            </p>
           </section>
           <section hidden={activeSection !== "owner"}>{ownerReview}</section>
           <section hidden={activeSection !== "connections"}>
@@ -2621,7 +2637,6 @@ function IntelligencePanel(props: PanelProps) {
         <>
           {profileEditor}
           {ownerReview}
-          {connectionDetails}
         </>
       )}
     </div>
@@ -2972,16 +2987,6 @@ function RestaurantTruthForm({
         ? ownerSnapshotLoad.state
         : "loading"
       : "idle";
-  const changedFields = useMemo(
-    () =>
-      truthDefinitions.filter(
-        ([key]) =>
-          (values[key] || "").trim() &&
-          (values[key] || "").trim() !== (current[key] || "").trim(),
-      ),
-    [current, values],
-  );
-
   useEffect(() => {
     if (role !== "client") return;
     let active = true;
@@ -3174,115 +3179,28 @@ function RestaurantTruthForm({
     );
   }
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (changedFields.length === 0) return;
-    void run(
-      () =>
-        saveMomoTruthRevisions({
-          restaurantId,
-          revisions: changedFields.map(([key, section]) => {
-            const existing = data.truth.find(
-              (item) => item.field_key === key && item.is_current,
-            );
-            const raw = values[key].trim();
-            const value = storedValue(key, raw);
-            return {
-              existingId: existing?.id,
-              existingStatus: existing?.status,
-              fieldKey: key,
-              section,
-              value,
-            };
-          }),
-        }),
-      "Team business truth revisions saved atomically.",
-    );
-  };
-
   return (
-    <form className="momo-panel momo-form" onSubmit={submit}>
+    <section
+      className="momo-panel momo-team-profile-locked"
+      aria-label="Restaurant profile is restaurant-owned"
+    >
       <div className="momo-panel-heading">
         <div>
-          <p className="eyebrow">TEAM PREFILL</p>
+          <p className="eyebrow">RESTAURANT-OWNED</p>
           <h2>Restaurant profile</h2>
         </div>
-        <StatusBadge status="team_review" />
-      </div>
-      <div className="momo-form-grid">
-        {truthDefinitions.map(([key, , label, type]) => (
-          <label className={type === "textarea" ? "wide" : ""} key={key}>
-            {label}
-            {type === "textarea" ? (
-              <textarea
-                value={values[key] || ""}
-                onChange={(event) =>
-                  setValues((previous) => ({
-                    ...previous,
-                    [key]: event.target.value,
-                  }))
-                }
-                rows={3}
-              />
-            ) : type === "halal_select" ? (
-              <select
-                value={values[key] || ""}
-                onChange={(event) =>
-                  setValues((previous) => ({
-                    ...previous,
-                    [key]: event.target.value,
-                  }))
-                }
-              >
-                <option value="">Select status</option>
-                <option value="yes">Yes</option>
-                <option value="no">No</option>
-              </select>
-            ) : (
-              <input
-                type={type}
-                value={values[key] || ""}
-                onChange={(event) =>
-                  setValues((previous) => ({
-                    ...previous,
-                    [key]: event.target.value,
-                  }))
-                }
-              />
-            )}
-          </label>
-        ))}
+        <StatusBadge status="restaurant_owned" />
       </div>
       <p className="momo-form-note">
-        Only populated, changed fields are saved as Team-prefilled review data.
-        “Save Team revisions” persists a prefill; {restaurantName} must still
-        confirm or correct each field before it becomes owner truth.
+        This area is read-only for Team. Restaurant profile details originate
+        and remain controlled in the Client Portal.
       </p>
-      <div className="momo-review-save-status" aria-live="polite">
-        <strong>
-          {changedFields.length > 0
-            ? `${changedFields.length} unsaved prefill change${changedFields.length === 1 ? "" : "s"}`
-            : "No unsaved prefill changes"}
-        </strong>
-        <span>
-          Save persists the Team prefill; it never confirms owner truth.
-        </span>
-      </div>
-      <button
-        className="primary-button"
-        type="submit"
-        disabled={busy || changedFields.length === 0}
-      >
-        {busy ? "Saving prefill…" : "Save Team prefill"}
-      </button>
-    </form>
+    </section>
   );
 }
 
 function ContactForm({
   data,
-  role,
-  restaurantName,
   restaurantId,
   busy,
   run,
@@ -3291,10 +3209,30 @@ function ContactForm({
   const [name, setName] = useState(primary?.name || "");
   const [email, setEmail] = useState(primary?.email || "");
   const [phone, setPhone] = useState(primary?.phone || "");
-  const [contactKind, setContactKind] = useState(
-    primary?.contact_kind || "owner",
+  const [idempotencyKey, setIdempotencyKey] = useState(() =>
+    crypto.randomUUID(),
   );
-  const [isPrimary, setIsPrimary] = useState(true);
+  const [contactDecisionKeys] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      data.contacts.map((contact) => [contact.id, crypto.randomUUID()]),
+    ),
+  );
+  const primaryChanged = Boolean(
+    primary &&
+      (name.trim() !== primary.name.trim() ||
+        email.trim().toLowerCase() !==
+          (primary.email || "").trim().toLowerCase() ||
+        phone.trim() !== (primary.phone || "").trim()),
+  );
+  const primaryDecision = primaryChanged
+    ? ("correct" as const)
+    : primary?.status === "owner_confirmed"
+      ? null
+      : ("confirm" as const);
+  const update = (setter: (value: string) => void, value: string) => {
+    setter(value);
+    setIdempotencyKey(crypto.randomUUID());
+  };
   return (
     <section className="momo-panel">
       <form
@@ -3302,55 +3240,40 @@ function ContactForm({
         onSubmit={(event) => {
           event.preventDefault();
           if (!name.trim() || (!email.trim() && !phone.trim())) return;
-          const existing = isPrimary ? primary : undefined;
-          const success =
-            role === "team"
-              ? `Team contact prefill saved. ${restaurantName} confirmation is still required.`
-              : existing
-                ? "Contact correction queued for Team review."
-                : "Owner-confirmed primary contact registered.";
+          const existing = primary;
+          const success = existing
+            ? primaryDecision === "correct"
+              ? "Contact correction applied directly by the restaurant."
+              : "Contact confirmed directly by the restaurant."
+            : "Primary contact registered directly by the restaurant.";
+          if (existing && !primaryDecision) return;
           void run(
             () =>
               saveMomoContact({
                 restaurantId,
                 existingId: existing?.id,
-                existingStatus: existing?.status,
-                contactKind,
                 name,
                 email,
                 phone,
-                isPrimary,
-                role,
+                isPrimary: true,
+                expectedSubjectSnapshotSha256:
+                  existing?.subject_snapshot_sha256 || undefined,
+                decision: primaryDecision || undefined,
+                idempotencyKey,
               }),
             success,
           );
         }}
       >
         <div>
-          <p className="eyebrow">
-            {role === "team" ? "TEAM PREFILL" : "CONTACTS"}
-          </p>
+          <p className="eyebrow">CONTACTS</p>
           <h2>Owner and responsible managers</h2>
         </div>
-        {role === "team" && (
-          <label>
-            Kind
-            <select
-              value={contactKind}
-              onChange={(event) => setContactKind(event.target.value)}
-            >
-              <option value="owner">Owner</option>
-              <option value="primary">Primary</option>
-              <option value="manager">Manager</option>
-              <option value="secondary">Secondary</option>
-            </select>
-          </label>
-        )}
         <label>
           Name
           <input
             value={name}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => update(setName, event.target.value)}
             required
           />
         </label>
@@ -3359,7 +3282,7 @@ function ContactForm({
           <input
             type="email"
             value={email}
-            onChange={(event) => setEmail(event.target.value)}
+            onChange={(event) => update(setEmail, event.target.value)}
           />
         </label>
         <label>
@@ -3367,24 +3290,25 @@ function ContactForm({
           <input
             type="tel"
             value={phone}
-            onChange={(event) => setPhone(event.target.value)}
+            onChange={(event) => update(setPhone, event.target.value)}
           />
         </label>
-        {role === "team" && (
-          <label className="momo-check">
-            <input
-              type="checkbox"
-              checked={isPrimary}
-              onChange={(event) => setIsPrimary(event.target.checked)}
-            />
-            <span>Primary contact</span>
-          </label>
-        )}
         <button
           className="secondary-button"
-          disabled={busy || (!email.trim() && !phone.trim())}
+          disabled={
+            busy ||
+            (!email.trim() && !phone.trim()) ||
+            (Boolean(primary) &&
+              (!primaryDecision || !primary?.subject_snapshot_sha256))
+          }
         >
-          {role === "team" ? "Save contact prefill" : "Save contact"}
+          {primaryDecision === "confirm"
+            ? "Confirm contact"
+            : primaryDecision === "correct"
+              ? "Save contact correction"
+              : primary
+                ? "Contact confirmed"
+                : "Register primary contact"}
         </button>
       </form>
       {data.contacts.length > 0 && (
@@ -3409,53 +3333,33 @@ function ContactForm({
                   </small>
                 </div>
                 <StatusBadge status={pending ? "pending" : contact.status} />
-                {role === "client" && (
+                {!contact.is_primary &&
+                  contact.status !== "owner_confirmed" && (
                   <div className="momo-decision">
                     <button
                       type="button"
-                      disabled={busy || pending}
+                      disabled={
+                        busy || pending || !contact.subject_snapshot_sha256
+                      }
                       onClick={() =>
                         void run(
-                          () =>
-                            submitMomoConfirmation({
+                          async () => {
+                            await applyMomoOwnerContactConfirmation({
                               restaurantId,
-                              subjectType: "contact",
-                              subjectId: contact.id,
-                              confirmationKind: "contact",
+                              contactId: contact.id,
+                              expectedSubjectSnapshotSha256:
+                                contact.subject_snapshot_sha256 || "",
                               decision: "confirm",
-                              proposedValue: {
-                                name: contact.name,
-                                email: contact.email,
-                                phone: contact.phone,
-                                isPrimary: contact.is_primary,
-                              },
-                            }),
-                          "Contact confirmation queued for Team review.",
+                              proposedValue: null,
+                              clientIdempotencyKey:
+                                contactDecisionKeys[contact.id] || "",
+                            });
+                          },
+                          "Contact confirmed directly by the restaurant.",
                         )
                       }
                     >
-                      Confirm as shown
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy || pending}
-                      onClick={() =>
-                        void run(
-                          () =>
-                            submitMomoConfirmation({
-                              restaurantId,
-                              subjectType: "contact",
-                              subjectId: contact.id,
-                              confirmationKind: "contact",
-                              decision: "needs_help",
-                              notes:
-                                "Owner requested help correcting this contact.",
-                            }),
-                          "Contact marked as needing help.",
-                        )
-                      }
-                    >
-                      Need help
+                      Confirm contact
                     </button>
                   </div>
                 )}
@@ -3476,7 +3380,6 @@ function MediaPanel(props: PanelProps) {
     ...MOMO_MEDIA_DEFAULT_SCOPE,
   ]);
   const [expiresAt, setExpiresAt] = useState("");
-  const [recoveryAssetId, setRecoveryAssetId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const momoToday = momoLocalDate(new Date().toISOString());
   const invalidExpiry = Boolean(expiresAt && expiresAt < momoToday);
@@ -3503,22 +3406,10 @@ function MediaPanel(props: PanelProps) {
         "media_intake",
         "rights_reconciliation",
         "automation_reservation",
+        "provider_review",
       ].includes(item.stage),
   );
-  const recoveryAsset = recoveryAssetId
-    ? data.media.find((asset) => asset.id === recoveryAssetId)
-    : undefined;
-  const recoveryEvent = recoveryAssetId
-    ? data.exceptionEventsV2.find(
-        (event) =>
-          event.source_asset_id === recoveryAssetId &&
-          event.event_kind !== "resolved" &&
-          openIncidents.some((incident) => incident.id === event.incident_id),
-      )
-    : undefined;
-  const historyMedia = orderedMedia.filter(
-    (asset) => asset.id !== recoveryAssetId,
-  );
+  const historyMedia = orderedMedia;
   const mediaLibrary = (
     <section className="momo-panel">
       <div className="momo-panel-heading">
@@ -3549,7 +3440,7 @@ function MediaPanel(props: PanelProps) {
         title="Media"
         description={
           role === "team"
-            ? "Run a private assessment-only food upload or resolve a consolidated exception. Assessment tags never authorize restaurant use or posting."
+            ? "Monitor automatic media preparation. Team controls begin only when an exact package reaches Veroxa Ready."
             : "Upload a private food image you are authorized to use and follow it to Veroxa Ready."
         }
       />
@@ -3593,7 +3484,7 @@ function MediaPanel(props: PanelProps) {
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
+              accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
               onChange={(event) => setFile(event.target.files?.[0] || null)}
               required
             />
@@ -3669,27 +3560,31 @@ function MediaPanel(props: PanelProps) {
         </form>
       ) : (
         <>
-          <TeamPrivateAssessmentIntake
+          <TeamAutomaticPreparationReadOnly
             restaurantName={restaurantName}
             restaurantId={restaurantId}
             busy={busy}
             run={run}
           />
+          <TeamUploadReadyCoordinatorMonitor
+            monitor={data.uploadReadyTeamMonitor}
+          />
           <section className="momo-panel" id="momo-media-exceptions">
             <div className="momo-panel-heading">
               <div>
                 <p className="eyebrow">EXCEPTION-ONLY QUEUE</p>
-                <h2>Media issues that need Team Faraz</h2>
+                <h2>Automatic preparation exceptions</h2>
                 <small>
-                  Repeated occurrences with the same canonical asset, stage,
-                  policy, and blockers appear once.
+                  Read-only before Ready. Veroxa owns recovery; an ambiguous
+                  provider result is held for internal review and is never sent
+                  to the provider a second time.
                 </small>
               </div>
               <span>{openIncidents.length}</span>
             </div>
             {openIncidents.length === 0 ? (
               <EmptyState
-                title="No media exception needs Team Faraz."
+                title="No automatic media exception is open."
                 detail="Routine verified uploads and exact duplicates continue automatically. Nothing is scheduled, posted, or connected."
               />
             ) : (
@@ -3714,7 +3609,9 @@ function MediaPanel(props: PanelProps) {
                             ? "Upload verification"
                             : incident.stage === "rights_reconciliation"
                               ? "Rights reconciliation"
-                              : "Automatic preparation start"}
+                              : incident.stage === "provider_review"
+                                ? "Provider result needs review"
+                                : "Automatic preparation start"}
                         </strong>
                         <p>
                           {jsonList(incident.blockers)
@@ -3744,56 +3641,26 @@ function MediaPanel(props: PanelProps) {
                         )}
                       </div>
                       <StatusBadge status="needs_attention" />
-                      <button
-                        type="button"
-                        className="momo-provider-action"
-                        disabled={!sourceExists}
-                        onClick={() =>
-                          sourceAssetId && setRecoveryAssetId(sourceAssetId)
-                        }
-                      >
-                        {recoveryAssetId === sourceAssetId
-                          ? "Recovery controls open"
-                          : sourceExists
-                            ? "Open recovery controls"
-                            : "Recovery source unavailable"}
-                      </button>
+                      <small>
+                        {sourceExists
+                          ? incident.stage === "provider_review"
+                            ? "Read-only provider-review hold; no second provider call is allowed."
+                            : "Read-only until Veroxa Ready; automatic recovery continues."
+                          : "Recovery source unavailable; no Team mutation is exposed."}
+                      </small>
                     </article>
                   );
                 })}
               </div>
             )}
           </section>
-          {recoveryAsset && (
-            <section className="momo-panel">
-              <div className="momo-panel-heading">
-                <div>
-                  <p className="eyebrow">MANUAL RECOVERY</p>
-                  <h2>Exact exception source</h2>
-                  <small>
-                    Use only for this immutable source event. Canonical identity{" "}
-                    {recoveryEvent?.canonical_asset_id.slice(0, 8) || "unknown"}
-                    … remains separate from the selected upload and its
-                    permission history.
-                  </small>
-                </div>
-                <button type="button" onClick={() => setRecoveryAssetId(null)}>
-                  Close
-                </button>
-              </div>
-              <div className="momo-media-grid">
-                <MediaAssetCard asset={recoveryAsset} {...props} />
-              </div>
-            </section>
-          )}
           {historyMedia.length > 0 && (
             <details className="momo-work-history">
               <summary>
                 <span>
-                  <strong>Media history & manual recovery</strong>
+                  <strong>Media history</strong>
                   <small>
-                    Routine and legacy rows stay out of the daily queue. Open
-                    only for audit or controlled recovery.
+                    Routine and legacy rows remain read-only before Ready.
                   </small>
                 </span>
                 <b>{historyMedia.length}</b>
@@ -3812,155 +3679,105 @@ function MediaPanel(props: PanelProps) {
   );
 }
 
-function TeamPrivateAssessmentIntake({
+function TeamAutomaticPreparationReadOnly({
   restaurantName,
-  restaurantId,
-  busy,
-  run,
 }: Pick<PanelProps, "restaurantName" | "restaurantId" | "busy" | "run">) {
-  const [file, setFile] = useState<File | null>(null);
-  const [rightsConfirmed, setRightsConfirmed] = useState(false);
-  const [assessmentRequested, setAssessmentRequested] = useState(false);
-  const [assessment, setAssessment] =
-    useState<VeroxaPrivateMediaAssessment | null>(null);
-  const [localError, setLocalError] = useState("");
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const selectFile = (next: File | null) => {
-    setAssessment(null);
-    setLocalError("");
-    if (!next) {
-      setFile(null);
-      return;
-    }
-    if (
-      !["image/jpeg", "image/png"].includes(next.type) ||
-      next.size < 10 * 1024 ||
-      next.size > 10 * 1024 * 1024
-    ) {
-      setFile(null);
-      setLocalError("Choose a valid JPEG or PNG from 10 KB through 10 MB.");
-      if (fileInputRef.current) fileInputRef.current.value = "";
-      return;
-    }
-    setFile(next);
-  };
   return (
-    <section className="momo-panel" aria-label="Team private food assessment">
+    <section className="momo-panel" aria-label="Automatic media preparation">
       <div className="momo-panel-heading">
         <div>
-          <p className="eyebrow">PRIVATE ASSESSMENT</p>
-          <h2>Recognize and tag a food image</h2>
-          <small>JPEG or PNG · 10 KB–10 MB · private assessment only</small>
+          <p className="eyebrow">VEROXA AUTOMATION</p>
+          <h2>Team waits for Ready</h2>
+          <small>
+            {restaurantName} uploads are verified, assessed, enhanced, and
+            packaged by Veroxa without a Team action.
+          </small>
         </div>
         <StatusBadge status="no_external_write" />
       </div>
-      <form
-        className="momo-form momo-upload"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!file || !rightsConfirmed || !assessmentRequested) return;
-          setLocalError("");
-          void run(async () => {
-            const outcome = await uploadMomoTeamPrivateMedia({
-              restaurantId,
-              file,
-            });
-            if (outcome.status === "uploaded_but_needs_attention") {
-              setLocalError(
-                "The private original was retained, but assessment could not finish. No provider or external write was authorized.",
-              );
-              throw new Error(outcome.errorCode);
-            }
-            if (!outcome.assessment) {
-              setLocalError(
-                "The private original was verified, but visual tags are not ready yet.",
-              );
-              throw new Error(
-                outcome.assessmentErrorCode ||
-                  "private_media_assessment_unavailable",
-              );
-            }
-            setAssessment(outcome.assessment.assessment);
-            setFile(null);
-            setRightsConfirmed(false);
-            setAssessmentRequested(false);
-            if (fileInputRef.current) fileInputRef.current.value = "";
-          }, "Private food recognition and tags are ready. Nothing was posted.");
-        }}
-      >
-        <label className="momo-file">
-          Food image
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/jpeg,image/png,.jpg,.jpeg,.png"
-            onChange={(event) => selectFile(event.target.files?.[0] || null)}
-          />
-        </label>
-        {localError && (
-          <p className="momo-warning" role="alert">
-            {localError}
-          </p>
-        )}
-        <label className="momo-check">
-          <input
-            type="checkbox"
-            checked={rightsConfirmed}
-            onChange={(event) => setRightsConfirmed(event.target.checked)}
-          />
-          <span>
-            I own this image or have permission to submit it for this private
-            assessment.
-          </span>
-        </label>
-        <label className="momo-check">
-          <input
-            type="checkbox"
-            checked={assessmentRequested}
-            onChange={(event) => setAssessmentRequested(event.target.checked)}
-          />
-          <span>
-            Analyze the pixels now and create private confidence-aware food
-            tags.
-          </span>
-        </label>
-        <p className="momo-form-note">
-          Team intake is assessment-only and records development-proxy evidence.
-          It cannot claim a current {restaurantName} offering, become Ready,
-          schedule, or post. A real owner must separately upload or confirm
-          eligible media for restaurant use.
-        </p>
-        <button
-          className="primary-button"
-          disabled={busy || !file || !rightsConfirmed || !assessmentRequested}
-        >
-          {busy ? "Assessing privately…" : "Upload, recognize, and tag"}
-        </button>
-      </form>
-      {assessment && (
-        <section
-          className="client-private-assessment"
-          aria-label="Latest Team private visual assessment"
-        >
-          <p className="eyebrow">VISIBLE EVIDENCE ONLY</p>
-          <strong>{assessment.visualSummary}</strong>
-          <div className="momo-tag-row">
-            {assessment.tags.map((tag) => (
-              <span
-                key={tag.slug}
-                title={tag.uncertainty || "Directly visible"}
-              >
-                {tag.label} · {Math.round(tag.confidence * 100)}%
-              </span>
-            ))}
-          </div>
-          <small>{assessment.uncertainties.join(" ")}</small>
-          <p className="momo-form-note">
-            “Possible” food identities are private visual hypotheses, not
-            restaurant facts. They are never copied into public claims.
-          </p>
-        </section>
+      <p className="momo-form-note">
+        Status and exceptions are read-only before Ready. Team&apos;s first
+        mutation is the exact-package Ready decision. Nothing here can schedule,
+        post, connect an account, or write to an external platform.
+      </p>
+    </section>
+  );
+}
+
+function TeamUploadReadyCoordinatorMonitor({
+  monitor,
+}: {
+  monitor: MomoWorkspaceData["uploadReadyTeamMonitor"];
+}) {
+  return (
+    <section
+      className="momo-panel"
+      id="momo-upload-ready-monitor"
+      aria-label="Upload to Ready coordinator monitor"
+    >
+      <div className="momo-panel-heading">
+        <div>
+          <p className="eyebrow">AUTOMATIC PREPARATION MONITOR</p>
+          <h2>Upload-to-Ready lifecycle</h2>
+          <small>
+            Tenant-bound and read-only. Only sanitized coordinator state is
+            shown; raw workflow evidence remains private.
+          </small>
+        </div>
+        <span>{monitor.length}</span>
+      </div>
+      {monitor.length === 0 ? (
+        <EmptyState
+          title="No active coordinator work is waiting."
+          detail="Completed Ready packages are shown in the Ready queue. Nothing here can schedule, post, connect an account, or change Client media."
+        />
+      ) : (
+        <div className="momo-record-list">
+          {monitor.map((item) => (
+            <article key={item.workflow_id}>
+              <div>
+                <strong>
+                  Asset {item.asset_id.slice(0, 8)}… ·{" "}
+                  {labelStatus(item.workflow_stage)}
+                </strong>
+                <p>
+                  Stage attempts {item.stage_attempt_count}/
+                  {item.max_stage_attempts} · total claims{" "}
+                  {item.total_claim_count}
+                </p>
+                {item.workflow_state === "retry_wait" && (
+                  <small>
+                    Automatic retry due {formatDate(item.due_at)}. Client sees
+                    retrying and is not asked to re-upload.
+                  </small>
+                )}
+                {item.workflow_state === "dead_letter" && (
+                  <small>
+                    Exception recorded {formatDate(item.dead_lettered_at)}.
+                    Client sees that Veroxa needs attention and is not asked to
+                    re-upload.
+                  </small>
+                )}
+                {item.workflow_state === "pending" && (
+                  <small>Queued since {formatDate(item.due_at)}.</small>
+                )}
+                {item.workflow_state === "leased" && (
+                  <small>Veroxa is processing this stage now.</small>
+                )}
+                {item.failure_code && (
+                  <small>Failure category: {labelStatus(item.failure_code)}</small>
+                )}
+              </div>
+              <StatusBadge status={item.workflow_state} />
+            </article>
+          ))}
+        </div>
       )}
+      <p className="momo-form-note">
+        Team can observe and triage an exception here, but cannot mutate an
+        upload before Ready. Prompts, captions, paths, secrets, leases, raw
+        payloads, and Client contact data are never returned by this monitor.
+      </p>
     </section>
   );
 }
@@ -4306,8 +4123,7 @@ function MediaAssetCard({
       {intakeInstruction && (
         <p className="momo-form-note">
           <strong>{restaurantName} upload instruction:</strong>{" "}
-          {labelStatus(intakeInstruction)} · technical recovery belongs to Team
-          Faraz.
+          {labelStatus(intakeInstruction)} · Veroxa owns automatic preparation.
         </p>
       )}
       {pipeline.blockers[0] && (
@@ -4333,44 +4149,14 @@ function MediaAssetCard({
           </p>
         </div>
       )}
-      {role === "team" && intakeInstruction && (
-        <button
-          className="momo-preview-button"
-          disabled={busy}
-          onClick={() =>
-            void run(
-              () =>
-                applyMomoMediaUploadInstruction({
-                  restaurantId,
-                  assetId: asset.id,
-                }),
-              `Saved upload instruction applied from immutable ${restaurantName} evidence. Nothing was posted or connected.`,
-            )
-          }
-        >
-          {busy ? "Applying…" : "Apply saved upload instruction"}
-        </button>
+      {role === "team" && pipeline.state !== "veroxa_ready" && (
+        <p className="momo-form-note">
+          Automatic preparation is system-owned. Team controls unlock only on
+          the exact Ready package.
+        </p>
       )}
-      {role === "team" && !intake && (
-        <button
-          className="momo-preview-button"
-          disabled={busy}
-          onClick={() =>
-            void run(
-              () =>
-                retryMomoMediaVerification({
-                  restaurantId,
-                  assetId: asset.id,
-                  storagePath: asset.storage_path,
-                }),
-              "Server byte verification completed. This image can now continue through Team-owned assessment and instruction processing.",
-            )
-          }
-        >
-          {busy ? "Verifying…" : "Retry secure verification"}
-        </button>
-      )}
-      {asset.storage_path && (
+      {asset.storage_path &&
+        (role === "client" || pipeline.state === "veroxa_ready") && (
         <button
           className="momo-preview-button"
           disabled={previewBusy}
@@ -4408,7 +4194,7 @@ function MediaAssetCard({
           ))}
         </div>
       )}
-      {role === "team" && !identityLink && (
+      {role === "team" && pipeline.state === "veroxa_ready" && !identityLink && (
         <details
           className="momo-media-review-controls"
           open={displayedReviewExpanded}
@@ -6638,12 +6424,10 @@ function ConnectionsPanel(props: PanelProps) {
   const [preflights, setPreflights] = useState<
     Record<string, MomoProviderPreflight>
   >({});
-  const currentTruthFields = data.truth.filter((item) => item.is_current);
   const restaurantDetailsConfirmed =
-    currentTruthFields.length > 0 &&
-    currentTruthFields.every((item) =>
-      momoTruthFieldIsCurrentlyUsable(data, item.id),
-    );
+    data.teamPlatformWorkflowGate?.profile_lock_recorded === true;
+  const platformConnectionGateComplete =
+    momoConnectedPlatformWorkflowAvailable(data);
   return (
     <div className="view">
       <MomoIntro
@@ -6656,7 +6440,7 @@ function ConnectionsPanel(props: PanelProps) {
         <section className="momo-panel">
           <EmptyState
             title={`${restaurantName} must confirm restaurant details first.`}
-            detail="Connected-platform records and provider checks become available after every current business detail is owner-confirmed."
+            detail="Connected-platform records and provider checks remain deferred until all 18 canonical business details are owner-confirmed."
           />
           {role === "team" && onNavigate && (
             <button
@@ -6666,6 +6450,13 @@ function ConnectionsPanel(props: PanelProps) {
               Open restaurant profile
             </button>
           )}
+        </section>
+      ) : !platformConnectionGateComplete ? (
+        <section className="momo-panel">
+          <EmptyState
+            title="Connected platforms stay deferred."
+            detail="First verify one canonical upload through automatic preparation to Veroxa Ready. No connection, provider preflight, or external action is available before that proof."
+          />
         </section>
       ) : (
         <>
@@ -7942,6 +7733,14 @@ function ReadinessPanel({
 }: PanelProps) {
   const gate = data.readinessGate;
   const required = data.readiness.filter((item) => item.required);
+  const platformConnectionGateComplete =
+    momoConnectedPlatformWorkflowAvailable(data);
+  const effectiveCanActivate =
+    gate?.can_activate === true && platformConnectionGateComplete;
+  const effectiveBlockerCount =
+    (gate?.blocker_count ??
+      required.filter((item) => jsonList(item.blockers).length > 0).length) +
+    (platformConnectionGateComplete ? 0 : 1);
   const [rehearsalResult, setRehearsalResult] = useState<{
     status: string;
     blocker_count: number;
@@ -7952,7 +7751,7 @@ function ReadinessPanel({
       <MomoIntro
         eyebrow={`${restaurantName.toLocaleUpperCase("en-US")} PILOT PROGRESS`}
         title={
-          gate?.can_activate
+          effectiveCanActivate
             ? "Ready for final review"
             : "See what remains before launch"
         }
@@ -7960,15 +7759,17 @@ function ReadinessPanel({
       />
       <SafetyBoundary role={role} />
       <section
-        className={`momo-gate ${gate?.can_activate ? "pass" : "blocked"}`}
+        className={`momo-gate ${effectiveCanActivate ? "pass" : "blocked"}`}
       >
         <div>
           <p className="eyebrow">OVERALL STATE</p>
           <strong>
-            {labelStatus(gate?.overall_status || "not_evaluated")}
+            {platformConnectionGateComplete
+              ? labelStatus(gate?.overall_status || "not_evaluated")
+              : "Deferred"}
           </strong>
           <span>
-            {gate?.can_activate
+            {effectiveCanActivate
               ? "All database-enforced prerequisites passed. Final human approval is still a separate decision."
               : "No publishing, account action, or live provider execution may begin."}
           </span>
@@ -7979,9 +7780,7 @@ function ReadinessPanel({
         </article>
         <article>
           <strong>
-            {gate?.blocker_count ??
-              required.filter((item) => jsonList(item.blockers).length > 0)
-                .length}
+            {effectiveBlockerCount}
           </strong>
           <span>blocking conditions</span>
         </article>
@@ -8072,7 +7871,7 @@ function ReadinessPanel({
           partial completion is never converted into a readiness percentage.
           Other restaurants remain Restaurant Audit Center records only.
         </span>
-        <em>{gate?.can_activate ? "Review required" : "Blocked"}</em>
+        <em>{effectiveCanActivate ? "Review required" : "Blocked"}</em>
       </section>
       {role === "team" && (
         <TeamSystemTools
@@ -8087,7 +7886,11 @@ function ReadinessPanel({
                   <h2>Recheck the launch gate</h2>
                 </div>
                 <StatusBadge
-                  status={rehearsalResult?.status || "not_evaluated"}
+                  status={
+                    rehearsalResult && !platformConnectionGateComplete
+                      ? "deferred"
+                      : rehearsalResult?.status || "not_evaluated"
+                  }
                 />
               </div>
               <p className="momo-form-note">
@@ -8113,25 +7916,42 @@ function ReadinessPanel({
               {rehearsalResult && (
                 <div
                   className={
-                    rehearsalResult.can_activate
+                    rehearsalResult.can_activate && platformConnectionGateComplete
                       ? "momo-callout"
                       : "momo-warning"
                   }
                 >
                   <strong>
-                    {rehearsalResult.can_activate
+                    {rehearsalResult.can_activate && platformConnectionGateComplete
                       ? "Requirements passed; final human review is still required"
-                      : "Still blocked"}
+                      : platformConnectionGateComplete
+                        ? "Still blocked"
+                        : "Still deferred"}
                   </strong>
-                  <p>{rehearsalResult.blocker_count} blocker(s) remain.</p>
+                  <p>
+                    {rehearsalResult.blocker_count +
+                      (platformConnectionGateComplete ? 0 : 1)} blocker(s)
+                    remain.
+                    {!platformConnectionGateComplete &&
+                      " The durable profile marker and canonical automatic Ready proof are still required."}
+                  </p>
                 </div>
               )}
             </section>
-            <MomoTeamPreconnectionCenter
-              mode="readiness"
-              restaurantId={restaurantId}
-              workspace={data}
-            />
+            {platformConnectionGateComplete ? (
+              <MomoTeamPreconnectionCenter
+                mode="readiness"
+                restaurantId={restaurantId}
+                workspace={data}
+              />
+            ) : (
+              <section className="momo-panel">
+                <EmptyState
+                  title="Connected-platform readiness stays deferred."
+                  detail="All 18 canonical owner-confirmed details and one canonical upload-to-Ready proof are required. No provider-access workflow is available before both gates pass."
+                />
+              </section>
+            )}
           </>
         </TeamSystemTools>
       )}

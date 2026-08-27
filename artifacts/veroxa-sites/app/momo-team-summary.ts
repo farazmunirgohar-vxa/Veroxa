@@ -1,7 +1,8 @@
 import type { MomoWorkspaceData } from "./momo-data.ts";
 import {
+  momoCanonicalOwnerTruthCompletion,
+  momoConnectedPlatformWorkflowAvailable,
   momoConnectionIsCurrentlyEligible,
-  momoTruthFieldIsCurrentlyUsable,
 } from "./momo-operating-gates.ts";
 
 export type MomoTeamDestination =
@@ -24,6 +25,7 @@ export type MomoTeamAttention = {
 
 export type MomoTeamStageStatus =
   | "Complete"
+  | "Deferred"
   | "In progress"
   | "Needs attention"
   | "Waiting on Momo"
@@ -42,6 +44,37 @@ export type MomoTeamRecentUpdate = {
   id: string;
   title: string;
   occurredAt: string;
+};
+
+type RankedMomoTeamAttention = {
+  item: MomoTeamAttention;
+  occurredAt: number;
+};
+
+const attentionToneRank: Record<MomoTeamAttention["tone"], number> = {
+  urgent: 0,
+  decision: 1,
+  standard: 2,
+};
+
+const attentionTime = (value: string | null | undefined): number => {
+  const parsed = typeof value === "string" ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+const latestAttentionTime = (
+  values: Array<string | null | undefined>,
+): string | null => {
+  let latest: string | null = null;
+  let latestTime = 0;
+  for (const value of values) {
+    const parsed = attentionTime(value);
+    if (parsed > latestTime) {
+      latest = value ?? null;
+      latestTime = parsed;
+    }
+  }
+  return latest;
 };
 
 const providerCapability = (provider: string) =>
@@ -66,6 +99,7 @@ const incidentTitle = (stage: string) => {
   if (stage === "media_intake") return "Media upload needs attention";
   if (stage === "rights_reconciliation") return "Media permission needs attention";
   if (stage === "automation_reservation") return "Automatic preparation could not start";
+  if (stage === "provider_review") return "Provider result needs review";
   if (stage === "content_processing") return "Content preparation needs recovery";
   return "Content package failed verification";
 };
@@ -78,7 +112,11 @@ const incidentDetail = (value: unknown): string => {
 };
 
 export function buildMomoTeamSummary(data: MomoWorkspaceData) {
-  const currentOwnerTruth = data.truth.filter((item) => momoTruthFieldIsCurrentlyUsable(data, item.id)).length;
+  const ownerTruth = momoCanonicalOwnerTruthCompletion(data);
+  const authoritativeProfileComplete =
+    data.teamPlatformWorkflowGate?.profile_lock_recorded === true;
+  const connectedPlatformWorkflowAvailable =
+    momoConnectedPlatformWorkflowAvailable(data);
   const eligibleConnections = data.connections.filter((connection) => {
     const capability = providerCapability(connection.provider);
     return capability ? momoConnectionIsCurrentlyEligible(connection, capability) : false;
@@ -90,8 +128,23 @@ export function buildMomoTeamSummary(data: MomoWorkspaceData) {
   const failedWork = data.work.filter((item) => item.status === "failed").length;
   const openAlerts = data.alerts.filter((item) => ["open", "active"].includes(item.status)).length;
   const openIncidents = (data.exceptionIncidentsV2 ?? []).filter((item) => item.status === "open");
-  const mediaIncidents = openIncidents.filter((item) => ["media_intake", "rights_reconciliation", "automation_reservation"].includes(item.stage));
+  const mediaIncidents = openIncidents.filter((item) => ["media_intake", "rights_reconciliation", "automation_reservation", "provider_review"].includes(item.stage));
   const contentIncidents = openIncidents.filter((item) => ["content_processing", "content_validation"].includes(item.stage));
+  const coordinatorRetries = (data.uploadReadyTeamMonitor ?? []).filter(
+    (item) => item.workflow_state === "retry_wait",
+  );
+  const coordinatorDeadLetters = (data.uploadReadyTeamMonitor ?? []).filter(
+    (item) => item.workflow_state === "dead_letter",
+  );
+  const openProviderReviewIncidentIds = new Set(
+    mediaIncidents
+      .filter((item) => item.stage === "provider_review")
+      .map((item) => item.id.toLowerCase()),
+  );
+  const coordinatorDeadLettersWithoutIncident = coordinatorDeadLetters.filter(
+    (workflow) => !workflow.exception_incident_id ||
+      !openProviderReviewIncidentIds.has(workflow.exception_incident_id),
+  );
   const latestAutomationRunByIdentity = new Map<string, MomoWorkspaceData["contentAiRuns"][number]>();
   for (const run of data.contentAiRuns) {
     if (run.decision_mode === "automation_policy_v2" && run.automation_identity_id &&
@@ -113,48 +166,73 @@ export function buildMomoTeamSummary(data: MomoWorkspaceData) {
     : new Set(data.media.map((item) => item.content_sha256 || item.id)).size;
   const readyCanonicalCount = new Set(veroxaReady.map((item) => item.identity_id || item.canonical_asset_id)).size;
 
-  const attention: MomoTeamAttention[] = [];
-  for (const incident of openIncidents) attention.push({
+  const attentionCandidates: RankedMomoTeamAttention[] = [];
+  const addAttention = (
+    item: MomoTeamAttention,
+    occurredAt?: string | null,
+  ) => attentionCandidates.push({ item, occurredAt: attentionTime(occurredAt) });
+  for (const workflow of coordinatorDeadLettersWithoutIncident) addAttention({
+    key: `momo-upload-ready-${workflow.workflow_id}`,
+    title: "Automatic preparation stopped safely",
+    detail: `Asset ${workflow.asset_id.slice(0, 8)}… · ${workflow.failure_code?.replaceAll("_", " ") || "terminal preparation failure"} · exception recorded ${workflow.dead_lettered_at || "without a timestamp"}`,
+    action: "Review automatic exception",
+    destination: "team-media",
+    tone: "urgent",
+  }, workflow.dead_lettered_at);
+  for (const incident of openIncidents) addAttention({
     key: `momo-exception-${incident.id}`,
     title: incidentTitle(incident.stage),
     detail: `${incidentDetail(incident.blockers)}${incident.occurrence_count > 1 ? ` · ${incident.occurrence_count} matching occurrences consolidated` : ""}`,
     action: "Review exception",
     destination: ["content_processing", "content_validation"].includes(incident.stage) ? "team-content" : "team-media",
-    tone: ["content_processing", "content_validation"].includes(incident.stage) ? "urgent" : "standard",
-  });
-  if (openAlerts || failedWork) attention.push({
+    tone: ["content_processing", "content_validation", "provider_review"].includes(incident.stage) ? "urgent" : "standard",
+  }, incident.last_seen_at);
+  if (openAlerts || failedWork) addAttention({
     key: "recovery",
     title: `${openAlerts + failedWork} urgent ${openAlerts + failedWork === 1 ? "issue needs" : "issues need"} review`,
     detail: "Open the work area to see the problem, owner, and safest next action.",
     action: "Review issue",
     destination: "team-work",
     tone: "urgent",
-  });
-  if (pendingConfirmations) attention.push({
+  }, latestAttentionTime([
+    ...data.alerts
+      .filter((item) => ["open", "active"].includes(item.status))
+      .map((item) => item.opened_at),
+    ...data.work
+      .filter((item) => item.status === "failed")
+      .map((item) => item.updated_at),
+  ]));
+  if (pendingConfirmations) addAttention({
     key: "restaurant-decisions",
     title: `${pendingConfirmations} restaurant ${pendingConfirmations === 1 ? "detail is" : "details are"} waiting for you`,
     detail: "Review the proposed Momo information and either accept it or request a correction.",
     action: "Review details",
     destination: "team-intelligence",
     tone: "decision",
-  });
-  if (pendingReportApprovals) attention.push({
+  }, latestAttentionTime(data.confirmations
+    .filter((item) => ["pending", "in_review"].includes(item.status))
+    .map((item) => item.created_at)));
+  if (pendingReportApprovals) addAttention({
     key: "report-decisions",
     title: `${pendingReportApprovals} report ${pendingReportApprovals === 1 ? "decision" : "decisions"} waiting`,
     detail: "Check the evidence and wording before a progress update can be released.",
     action: "Review report",
     destination: "team-reports",
     tone: "decision",
-  });
-  if (blockedWork) attention.push({
+  }, latestAttentionTime(data.approvals
+    .filter((item) => item.status === "pending" && item.subject_type === "report")
+    .map((item) => item.requested_at)));
+  if (blockedWork) addAttention({
     key: "blocked-work",
     title: `${blockedWork} ${blockedWork === 1 ? "task is" : "tasks are"} blocked`,
     detail: "See what is missing and whether Veroxa or Momo owns the next step.",
     action: "Resolve blocker",
     destination: "team-work",
     tone: "urgent",
-  });
-  if (attention.length === 0 && data.readinessGate?.blocker_count) attention.push({
+  }, latestAttentionTime(data.work
+    .filter((item) => item.status === "blocked" || Boolean(item.blocked_reason))
+    .map((item) => item.updated_at)));
+  if (attentionCandidates.length === 0 && data.readinessGate?.blocker_count) addAttention({
     key: "readiness-blockers",
     title: `${data.readinessGate.blocker_count} readiness ${data.readinessGate.blocker_count === 1 ? "blocker remains" : "blockers remain"}`,
     detail: "Review the exact unfinished requirements before the pilot can advance.",
@@ -163,20 +241,34 @@ export function buildMomoTeamSummary(data: MomoWorkspaceData) {
     tone: "standard",
   });
 
+  const attention = attentionCandidates
+    .sort((left, right) =>
+      attentionToneRank[left.item.tone] - attentionToneRank[right.item.tone] ||
+      right.occurredAt - left.occurredAt ||
+      left.item.key.localeCompare(right.item.key))
+    .map(({ item }) => item)
+    .slice(0, 5);
+
   const releasedReports = data.reports.filter((item) => ["approved", "published"].includes(item.status)).length;
+  const terminalMediaExceptionCount =
+    coordinatorDeadLettersWithoutIncident.length + mediaIncidents.length;
   const stages: MomoTeamStage[] = [
     {
       key: "restaurant",
       title: "Restaurant setup",
-      status: data.truth.length === 0 ? "Not started" : pendingConfirmations ? "Needs attention" : currentOwnerTruth === data.truth.length ? "Complete" : currentOwnerTruth ? "In progress" : "Waiting on Momo",
-      detail: data.truth.length ? `${currentOwnerTruth} of ${data.truth.length} details owner-confirmed` : "No restaurant details recorded",
+      status: ownerTruth.currentFieldCount === 0 && !authoritativeProfileComplete ? "Not started" : pendingConfirmations ? "Needs attention" : authoritativeProfileComplete ? "Complete" : ownerTruth.usableFieldCount ? "In progress" : "Waiting on Momo",
+      detail: authoritativeProfileComplete
+        ? "Durable real-owner profile completion recorded"
+        : ownerTruth.currentFieldCount
+          ? `${ownerTruth.usableFieldCount} of ${ownerTruth.canonicalFieldCount} displayed details; durable real-owner completion not recorded`
+        : "No restaurant details recorded",
       destination: "team-intelligence",
     },
     {
       key: "media",
       title: "Media readiness",
-      status: data.media.length === 0 ? "Waiting on Momo" : mediaIncidents.length ? "Needs attention" : readyCanonicalCount > 0 && readyCanonicalCount >= canonicalMediaCount ? "Complete" : "In progress",
-      detail: data.media.length ? mediaIncidents.length ? `${mediaIncidents.length} consolidated media exception${mediaIncidents.length === 1 ? "" : "s"}` : `${readyCanonicalCount} canonical media package${readyCanonicalCount === 1 ? "" : "s"} Veroxa Ready; routine work stays automatic` : "No media uploaded",
+      status: data.media.length === 0 ? "Waiting on Momo" : terminalMediaExceptionCount ? "Needs attention" : readyCanonicalCount > 0 && readyCanonicalCount >= canonicalMediaCount ? "Complete" : "In progress",
+      detail: data.media.length ? terminalMediaExceptionCount ? `${terminalMediaExceptionCount} consolidated media exception${terminalMediaExceptionCount === 1 ? "" : "s"}; Client status stays truthful` : coordinatorRetries.length ? `${coordinatorRetries.length} automatic preparation ${coordinatorRetries.length === 1 ? "retry is" : "retries are"} in progress; Veroxa will retry without Team action` : `${readyCanonicalCount} canonical media package${readyCanonicalCount === 1 ? "" : "s"} Veroxa Ready; routine work stays automatic` : "No media uploaded",
       destination: "team-media",
     },
     {
@@ -189,8 +281,8 @@ export function buildMomoTeamSummary(data: MomoWorkspaceData) {
     {
       key: "presence",
       title: "Online presence",
-      status: data.connections.length === 0 ? "Not started" : eligibleConnections === data.connections.length ? "Complete" : eligibleConnections ? "In progress" : "Waiting on Momo",
-      detail: data.connections.length ? `${eligibleConnections} of ${data.connections.length} connections ready` : "No connections recorded",
+      status: !connectedPlatformWorkflowAvailable ? "Deferred" : data.connections.length === 0 ? "Not started" : eligibleConnections === data.connections.length ? "Complete" : eligibleConnections ? "In progress" : "Waiting on Momo",
+      detail: !connectedPlatformWorkflowAvailable ? "Connected platforms stay deferred until the durable profile marker and canonical automatic Ready proof both exist" : data.connections.length ? `${eligibleConnections} of ${data.connections.length} connections ready` : "No connections recorded",
       destination: "team-presence",
     },
     {
@@ -203,8 +295,8 @@ export function buildMomoTeamSummary(data: MomoWorkspaceData) {
     {
       key: "readiness",
       title: "Final readiness",
-      status: data.readinessGate?.can_activate ? "Complete" : data.readinessGate?.blocker_count ? "Blocked" : data.readinessGate ? "In progress" : "Not started",
-      detail: data.readinessGate ? `${data.readinessGate.verified_count} of ${data.readinessGate.required_count} requirements verified` : "Final gate not evaluated",
+      status: !connectedPlatformWorkflowAvailable ? "Deferred" : data.readinessGate?.can_activate ? "Complete" : data.readinessGate?.blocker_count ? "Blocked" : data.readinessGate ? "In progress" : "Not started",
+      detail: !connectedPlatformWorkflowAvailable ? "Final connected-platform readiness remains deferred until upload-to-Ready proof" : data.readinessGate ? `${data.readinessGate.verified_count} of ${data.readinessGate.required_count} requirements verified` : "Final gate not evaluated",
       destination: "team-readiness",
     },
   ];
@@ -216,9 +308,11 @@ export function buildMomoTeamSummary(data: MomoWorkspaceData) {
   }));
 
   return {
-    attention: attention.slice(0, 5),
+    attention,
     stages,
     recentUpdates,
-    nextAction: attention[0] ?? stages.find((stage) => stage.status !== "Complete") ?? null,
+    nextAction: attention[0] ?? stages.find((stage) =>
+      !["Complete", "Deferred"].includes(stage.status)
+    ) ?? null,
   };
 }
