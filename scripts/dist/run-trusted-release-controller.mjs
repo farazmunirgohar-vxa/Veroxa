@@ -1288,7 +1288,7 @@ function assertExactReleaseLedgerIssueIdentity(contract, issue) {
     );
   }
 }
-function validateReleaseLedger(contract, issue, comments, expectedCandidateHead = null, expectedTail = null, requiredPrefixTail = null) {
+var validateReleaseLedgerInternal = (contract, issue, comments, expectedCandidateHead = null, expectedTail = null, requiredPrefixTail = null, allowHistoricalPrefixBeforeDurableAnchor = false) => {
   const authority = contract.mutableStateAuthority;
   const expectedOwner = authority.repository.split("/")[0];
   assertExactReleaseLedgerIssueIdentity(contract, issue);
@@ -1502,11 +1502,14 @@ function validateReleaseLedger(contract, issue, comments, expectedCandidateHead 
   }
   if (!previousEvent || !previousHash)
     throw new Error("release ledger did not derive a current state.");
-  assertPrefixAnchor(
-    points,
-    authority.durablePrefixAnchor,
-    "contract durable prefix anchor"
-  );
+  const isHistoricalPrefixBeforeDurableAnchor = allowHistoricalPrefixBeforeDurableAnchor && points.length < authority.durablePrefixAnchor.eventCount;
+  if (!isHistoricalPrefixBeforeDurableAnchor) {
+    assertPrefixAnchor(
+      points,
+      authority.durablePrefixAnchor,
+      "contract durable prefix anchor"
+    );
+  }
   if (requiredPrefixTail) {
     assertTailPrefix(contract, points, requiredPrefixTail);
   }
@@ -1548,6 +1551,17 @@ function validateReleaseLedger(contract, issue, comments, expectedCandidateHead 
     }
   }
   return state;
+};
+function validateReleaseLedger(contract, issue, comments, expectedCandidateHead = null, expectedTail = null, requiredPrefixTail = null) {
+  return validateReleaseLedgerInternal(
+    contract,
+    issue,
+    comments,
+    expectedCandidateHead,
+    expectedTail,
+    requiredPrefixTail,
+    false
+  );
 }
 
 // scripts/src/successor-release-initialization.ts

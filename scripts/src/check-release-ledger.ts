@@ -33,6 +33,7 @@ import {
   parseReleaseEventComment,
   parseReleaseLedgerTailCommitment,
   stableJson,
+  validateHistoricalReleaseLedgerPrefix,
   validateReleaseLedger,
   type GithubIssueCommentSnapshot,
   type GithubIssueSnapshot,
@@ -734,7 +735,7 @@ const validateControllerOperationIntent = async (
     );
   }
   const eventIndex = comments.findIndex((value) => value.id === comment.id);
-  const prefixState = validateReleaseLedger(
+  const prefixState = validateHistoricalReleaseLedgerPrefix(
     contract,
     { ...issue, state: "open" },
     comments.slice(0, eventIndex),

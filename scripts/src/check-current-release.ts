@@ -20,6 +20,7 @@ import {
   formatReleaseEventComment,
   releaseEventSha256,
   releaseLedgerMarker,
+  validateHistoricalReleaseLedgerPrefix,
   validateReleaseLedger,
   type GithubIssueCommentSnapshot,
   type GithubIssueSnapshot,
@@ -905,6 +906,126 @@ if (contract) {
     rawComment(built, 9001, built.occurredAt),
     rawComment(reviewed, 9002, reviewed.occurredAt),
   ];
+  const anchoredTestContract = structuredClone(testContract);
+  anchoredTestContract.mutableStateAuthority.durablePrefixAnchor = {
+    eventCount: 2,
+    finalCommentId: 9001,
+    finalEventSha256: releaseEventSha256(built),
+    checkpointContinuityStartedAt: contract.createdAt,
+  };
+  anchoredTestContract.mutableStateAuthority.durableCheckpointHighWater = {
+    ...anchoredTestContract.mutableStateAuthority.durableCheckpointHighWater!,
+    eventCount: 2,
+    finalCommentId: 9001,
+    finalEventSha256: releaseEventSha256(built),
+  };
+  let strictHistoricalPrefixRejected = false;
+  try {
+    validateReleaseLedger(
+      anchoredTestContract,
+      issue,
+      validComments.slice(0, 1),
+    );
+  } catch {
+    strictHistoricalPrefixRejected = true;
+  }
+  must(
+    strictHistoricalPrefixRejected,
+    "Strict ledger validation accepted a prefix before its durable anchor.",
+  );
+  try {
+    const historicalPrefix = validateHistoricalReleaseLedgerPrefix(
+      anchoredTestContract,
+      issue,
+      validComments.slice(0, 1),
+    );
+    must(
+      historicalPrefix.eventCount === 1 &&
+        historicalPrefix.lastEventSha256 === releaseEventSha256(genesis),
+      "Historical ledger-prefix validation derived the wrong predecessor tail.",
+    );
+  } catch (error) {
+    failures.push(
+      `Historical prefix before a durable anchor was rejected: ${String(error)}`,
+    );
+  }
+  const wrongAnchoredTestContract = structuredClone(anchoredTestContract);
+  wrongAnchoredTestContract.mutableStateAuthority.durablePrefixAnchor = {
+    ...wrongAnchoredTestContract.mutableStateAuthority.durablePrefixAnchor,
+    finalCommentId: 9999,
+  };
+  let reachedWrongAnchorRejected = false;
+  try {
+    validateHistoricalReleaseLedgerPrefix(
+      wrongAnchoredTestContract,
+      issue,
+      validComments.slice(0, 2),
+    );
+  } catch {
+    reachedWrongAnchorRejected = true;
+  }
+  must(
+    reachedWrongAnchorRejected,
+    "Historical ledger-prefix validation bypassed an anchor it had reached.",
+  );
+  try {
+    const reachedAnchor = validateHistoricalReleaseLedgerPrefix(
+      anchoredTestContract,
+      issue,
+      validComments.slice(0, 2),
+    );
+    must(
+      reachedAnchor.eventCount === 2 &&
+        reachedAnchor.lastEventSha256 === releaseEventSha256(built),
+      "Historical ledger-prefix validation derived the wrong reached anchor.",
+    );
+  } catch (error) {
+    failures.push(
+      `Historical prefix rejected its exact reached anchor: ${String(error)}`,
+    );
+  }
+  const wrongHashAnchoredTestContract = structuredClone(anchoredTestContract);
+  wrongHashAnchoredTestContract.mutableStateAuthority.durablePrefixAnchor = {
+    ...wrongHashAnchoredTestContract.mutableStateAuthority.durablePrefixAnchor,
+    finalEventSha256: "f".repeat(64),
+  };
+  let reachedWrongAnchorHashRejected = false;
+  try {
+    validateHistoricalReleaseLedgerPrefix(
+      wrongHashAnchoredTestContract,
+      issue,
+      validComments.slice(0, 2),
+    );
+  } catch {
+    reachedWrongAnchorHashRejected = true;
+  }
+  must(
+    reachedWrongAnchorHashRejected,
+    "Historical ledger-prefix validation bypassed a reached anchor hash mismatch.",
+  );
+  const tamperedHistoricalComments = [
+    {
+      ...validComments[0]!,
+      body: validComments[0]!.body.replace(
+        '"status": "WORKING"',
+        '"status": "BLOCKED"',
+      ),
+    },
+  ];
+  let tamperedHistoricalPrefixRejected = false;
+  try {
+    validateHistoricalReleaseLedgerPrefix(
+      anchoredTestContract,
+      issue,
+      tamperedHistoricalComments,
+    );
+  } catch {
+    tamperedHistoricalPrefixRejected = true;
+  }
+  must(
+    tamperedHistoricalPrefixRejected,
+    "Historical ledger-prefix validation accepted a tampered event.",
+  );
   let validTail: ReturnType<typeof createReleaseLedgerTailCommitment> | null =
     null;
   try {
