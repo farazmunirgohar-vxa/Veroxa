@@ -928,6 +928,90 @@ await expectAsyncReject("comment pagination exceeds its bound", () =>
   }),
 );
 
+const cappedCompareCommits = [
+  ...Array.from({ length: 249 }, (_, index) => ({
+    sha: (index + 1).toString(16).padStart(40, "0"),
+  })),
+  { sha: checkout },
+];
+const exactAheadCompare = {
+  status: "ahead",
+  ahead_by: 2,
+  behind_by: 0,
+  total_commits: 2,
+  base_commit: { sha: base },
+  merge_base_commit: { sha: base },
+  commits: [{ sha: replacement }, { sha: checkout }],
+};
+const exactCappedAheadCompare = {
+  ...exactAheadCompare,
+  ahead_by: 251,
+  total_commits: 251,
+  commits: cappedCompareCommits,
+};
+const exactIdenticalCompare = {
+  status: "identical",
+  ahead_by: 0,
+  behind_by: 0,
+  total_commits: 0,
+  base_commit: { sha: base },
+  merge_base_commit: { sha: base },
+  commits: [],
+};
+const rejectedAheadCompareFixtures = [
+  { ...exactAheadCompare, base_commit: { sha: replacement } },
+  { ...exactAheadCompare, merge_base_commit: { sha: replacement } },
+  {
+    ...exactAheadCompare,
+    commits: [{ sha: checkout }, { sha: replacement }],
+  },
+  { ...exactAheadCompare, commits: [{ sha: checkout }] },
+  {
+    ...exactAheadCompare,
+    commits: [{ sha: replacement }, { sha: replacement }],
+  },
+  {
+    ...exactAheadCompare,
+    commits: [{ sha: replacement }, { sha: "4".repeat(40) }, { sha: checkout }],
+  },
+  {
+    ...exactAheadCompare,
+    commits: [{ sha: "not-a-git-sha" }, { sha: checkout }],
+  },
+  { ...exactAheadCompare, behind_by: 1 },
+  { ...exactAheadCompare, total_commits: 3 },
+  { ...exactAheadCompare, ahead_by: 0, total_commits: 0, commits: [] },
+  { ...exactAheadCompare, ahead_by: -1, total_commits: -1, commits: [] },
+  { ...exactAheadCompare, ahead_by: 2.5 },
+  {
+    ...exactAheadCompare,
+    ahead_by: Number.MAX_SAFE_INTEGER + 1,
+    total_commits: Number.MAX_SAFE_INTEGER + 1,
+  },
+  { ...exactAheadCompare, status: "behind" },
+  { ...exactAheadCompare, status: "diverged" },
+  { ...exactCappedAheadCompare, commits: cappedCompareCommits.slice(1) },
+  {
+    status: "ahead",
+    base_commit: { sha: base },
+    merge_base_commit: { sha: base },
+    head_commit: { sha: checkout },
+  },
+];
+const rejectedIdenticalCompareFixtures = [
+  {
+    status: "identical",
+    ahead_by: 0,
+    behind_by: 0,
+    total_commits: 0,
+    base_commit: { sha: base },
+    merge_base_commit: { sha: base },
+  },
+  { ...exactIdenticalCompare, commits: {} },
+  { ...exactIdenticalCompare, ahead_by: 1 },
+  { ...exactIdenticalCompare, commits: [{ sha: base }] },
+];
+
 if (
   !isOneTimeControllerInstallRelease(currentContract) ||
   isOneTimeControllerInstallRelease({
@@ -944,46 +1028,18 @@ if (
       },
     },
   }) ||
-  !isExactCommitAncestorCompare(
-    {
-      status: "ahead",
-      base_commit: { sha: base },
-      merge_base_commit: { sha: base },
-      head_commit: { sha: checkout },
-    },
-    base,
-    checkout,
+  !isExactCommitAncestorCompare(exactAheadCompare, base, checkout) ||
+  !isExactCommitAncestorCompare(exactCappedAheadCompare, base, checkout) ||
+  rejectedAheadCompareFixtures.some((fixture) =>
+    isExactCommitAncestorCompare(fixture, base, checkout),
   ) ||
-  isExactCommitAncestorCompare(
-    {
-      status: "ahead",
-      base_commit: { sha: base },
-      merge_base_commit: { sha: replacement },
-      head_commit: { sha: checkout },
-    },
-    base,
-    checkout,
+  !isExactCommitAncestorCompare(exactIdenticalCompare, base, base) ||
+  isExactCommitAncestorCompare(exactIdenticalCompare, base, checkout) ||
+  rejectedIdenticalCompareFixtures.some((fixture) =>
+    isExactCommitAncestorCompare(fixture, base, base),
   ) ||
-  isExactCommitAncestorCompare(
-    {
-      status: "ahead",
-      base_commit: { sha: base },
-      merge_base_commit: { sha: base },
-      head_commit: { sha: replacement },
-    },
-    base,
-    checkout,
-  ) ||
-  isExactCommitAncestorCompare(
-    {
-      status: "identical",
-      base_commit: { sha: base },
-      merge_base_commit: { sha: base },
-      head_commit: { sha: checkout },
-    },
-    base,
-    checkout,
-  )
+  isExactCommitAncestorCompare(exactAheadCompare, "not-a-git-sha", checkout) ||
+  isExactCommitAncestorCompare(exactAheadCompare, base, "not-a-git-sha")
 ) {
   throw new Error(
     "one-time v1 moved-main allowance is not exact or ancestor-bound.",

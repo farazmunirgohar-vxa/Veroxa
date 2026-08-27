@@ -1,6 +1,9 @@
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+const GITHUB_COMPARE_UNPAGINATED_COMMIT_CAP = 250;
+const GIT_SHA1_PATTERN = /^[0-9a-f]{40}$/;
+
 /** The sole v1 bootstrap release allowed to verify from a descendant main. */
 export const isOneTimeControllerInstallRelease = (
   value: unknown,
@@ -47,19 +50,50 @@ export const isExactCommitAncestorCompare = (
   ancestor: string,
   descendant: string,
 ): boolean => {
-  if (!isObject(value)) return false;
+  if (
+    !isObject(value) ||
+    !GIT_SHA1_PATTERN.test(ancestor) ||
+    !GIT_SHA1_PATTERN.test(descendant) ||
+    !Array.isArray(value.commits)
+  ) {
+    return false;
+  }
   const mergeBase = isObject(value.merge_base_commit)
     ? value.merge_base_commit
     : {};
   const baseCommit = isObject(value.base_commit) ? value.base_commit : {};
-  const headCommit = isObject(value.head_commit) ? value.head_commit : {};
-  const exactStatus =
-    (value.status === "ahead" && ancestor !== descendant) ||
-    (value.status === "identical" && ancestor === descendant);
+  const commits = value.commits;
+  if (baseCommit.sha !== ancestor || mergeBase.sha !== ancestor) return false;
+
+  if (ancestor === descendant) {
+    return (
+      value.status === "identical" &&
+      value.ahead_by === 0 &&
+      value.behind_by === 0 &&
+      value.total_commits === 0 &&
+      commits.length === 0
+    );
+  }
+
+  const aheadBy = value.ahead_by;
+  const totalCommits = value.total_commits;
+  const commitShas = commits.map((commit) =>
+    isObject(commit) &&
+    typeof commit.sha === "string" &&
+    GIT_SHA1_PATTERN.test(commit.sha)
+      ? commit.sha
+      : null,
+  );
   return (
-    exactStatus &&
-    baseCommit.sha === ancestor &&
-    mergeBase.sha === ancestor &&
-    headCommit.sha === descendant
+    value.status === "ahead" &&
+    Number.isSafeInteger(aheadBy) &&
+    (aheadBy as number) > 0 &&
+    value.behind_by === 0 &&
+    totalCommits === aheadBy &&
+    commits.length ===
+      Math.min(aheadBy as number, GITHUB_COMPARE_UNPAGINATED_COMMIT_CAP) &&
+    commitShas.every((commit) => commit !== null) &&
+    new Set(commitShas).size === commitShas.length &&
+    commitShas.at(-1) === descendant
   );
 };
