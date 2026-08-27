@@ -728,8 +728,12 @@ const mergeAutomationPolicyFailures = (
   const forceWithLease = runnerSource.indexOf(
     "--force-with-lease=refs/heads/main:",
   );
-  const finalPreCasSnapshot = runnerSource.lastIndexOf(
-    "snapshot = await loadSnapshot();",
+  const finalPreCasEvidence = runnerSource.lastIndexOf(
+    "evidence = await loadMergeEvidence(",
+    forceWithLease,
+  );
+  const finalPreCasPullRequestRead = runnerSource.lastIndexOf(
+    "await loadTrustedPullRequestSnapshot(",
     forceWithLease,
   );
   const finalPreCasValidation = runnerSource.lastIndexOf(
@@ -750,8 +754,10 @@ const mergeAutomationPolicyFailures = (
   );
   requireValue(
     forceWithLease > 0 &&
-      finalPreCasSnapshot > 0 &&
-      finalPreCasValidation > finalPreCasSnapshot &&
+      finalPreCasEvidence > 0 &&
+      finalPreCasPullRequestRead > finalPreCasEvidence &&
+      finalPreCasPullRequestRead < forceWithLease &&
+      finalPreCasValidation > finalPreCasPullRequestRead &&
       finalPreCasValidation < forceWithLease &&
       postCasSnapshot > forceWithLease &&
       postCasValidation > postCasSnapshot &&
@@ -1068,6 +1074,23 @@ expectMergeAutomationSourceReject(
 expectMergeAutomationSourceReject(
   "an automation guard in generic snapshot loading that wedges repair",
   `${trustedControllerRunnerSource}\nassertTrustedIndependentMergeAutomationDisabled(snapshot.pullRequest);`,
+  trustedControllerCoreSource,
+);
+const finalPreCasFenceStart = trustedControllerRunnerSource.indexOf(
+  "      // Evidence loading can take multiple API reads.",
+);
+const finalPreCasFenceEnd = trustedControllerRunnerSource.indexOf(
+  "      execFileSync(",
+  finalPreCasFenceStart,
+);
+must(
+  finalPreCasFenceStart > 0 && finalPreCasFenceEnd > finalPreCasFenceStart,
+  "final pre-CAS automation fence fixture is missing.",
+);
+expectMergeAutomationSourceReject(
+  "a deleted final post-evidence automation fence",
+  trustedControllerRunnerSource.slice(0, finalPreCasFenceStart) +
+    trustedControllerRunnerSource.slice(finalPreCasFenceEnd),
   trustedControllerCoreSource,
 );
 expectReject("a second workflow writer", (fixture) => {
