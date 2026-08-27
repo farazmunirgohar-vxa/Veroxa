@@ -1,41 +1,50 @@
-# Current Milestone — Reliable Release Completion
+# Current Milestone — Momo Upload-to-Ready Reliability
 
-The immediate outcome is to make one Veroxa task progress through durable,
-evidence-backed gates without repeated refreshes or reconstructed status.
+The immediate outcome is to repair the complete Momo media path from private
+original upload through durable intake, browser-independent preparation,
+Veroxa Ready, and Team review.
 
-GitHub issue #222 is the sole mutable ledger. Its append-only, hash-chained
-transition comments are the only source for current gate, status, candidate,
-and blocker state. The repository holds one compact contract and one dated
-production snapshot, never a second mutable release-state copy. Historical
-release manifests, candidate dispatchers, and duplicated status narratives are
-no longer active release gates.
+GitHub issue #229 is the sole mutable release ledger. Its append-only,
+hash-chained transition comments are the only source for current gate, status,
+candidate, and blocker state. The repository retains compact immutable release
+identity and snapshot evidence, never a second mutable gate ledger.
 
-The issue remains locked against public comments. CI commits the validated
-ledger tail (event count, final comment ID, and final hash) into the exact-head
-attestation, and that tail is rebound immediately before merge.
+The controller-install predecessor (#222) is closed and has one exact successor
+reservation. The controller created and locked issue #229, then authored its one
+`planned/WORKING` genesis event at sequence 0. Draft PR #228 carries the
+materialized protocol-v2 `seed_pending` receipt. Its durable checkpoint
+high-water remains null until the exact `planned -> built` controller operation
+obtains and pins the first valid checkpoint.
 
-## Production baseline
+No product code, Supabase migration, Sites deployment, customer media,
+publishing path, or provider action changed during successor initialization.
 
-The restaurant setup checklist retirement is now reconciled in production:
+## Product boundary
 
-- GitHub main includes PR #221.
-- Supabase is healthy on Pro and the retirement migration is applied.
-- The readiness actor guard exists, the retired readiness dimension is absent,
-  and no active checklist rows, confirmations, writer, or public access remain.
-- Eleven checklist steps and one decision remain privately hash-verifiable.
-- Sites v76 is live and responding at `https://veroxasystems.com`.
-- Momo's verified owner account remains active with all 18 current restaurant
-  facts owner-confirmed.
-- Media intake and private preparation do not depend on connected platforms.
-- Provider writes, replies, website writes, scheduling, publishing, and other
-  external actions remain locked.
+The target contract is: restaurant upload completion occurs only after both the
+immutable private original and enough durable, recoverable workflow state exist.
+After that acknowledgment, Momo is released from the upload screen while Veroxa
+continues verification, assessment, safe enhancement or repair, destination
+variants, SEO and copy preparation, and Ready validation independently.
 
-## Completion gates
+The historical stranded Momo upload remains read-only evidence until an
+explicitly authorized recovery phase.
 
-This hardening release is complete only after its unchanged head passes all
-four hosted workflows, independent exact-head review, merge, Supabase
-unchanged-state readback, an exact Sites checkpoint/deployment, role and lock
-verification, and final issue closeout.
+## Connected baseline
 
-Use only `WORKING`, `BLOCKED`, `LIVE_VERIFIED`, or `CLOSED` for status. A failed
-gate is evidence and a next action, not a reason to restart the task.
+- GitHub `main` is `889759ac373eebe5faca31ecebdc515377e2417c`, merged through PR #227.
+- Supabase remains healthy on Pro with 70 applied migrations.
+- Sites v76 remains live from source `41997ee` at `https://veroxasystems.com`.
+- Momo ownership and confirmed restaurant truth remain unchanged.
+- Provider connections and writes, replies, website writes, scheduling,
+  publishing, advertising, messaging, and every other external action remain
+  locked.
+
+## Completion boundary
+
+This release is complete only after durable intake, browser-independent
+processing, deterministic recovery, retry and duplicate safety, Client and Team
+visibility, security/RLS isolation, complete Upload-to-Ready behavior, exact-head
+review, hosted checks, governed merge, production deployment, and live role and
+lock readback all pass on the tested workflow. No publishing or scheduling is
+part of this release.

@@ -6,17 +6,17 @@
   "mutableStateAuthority": {
     "kind": "github_issue",
     "repository": "farazmunirgohar-vxa/Veroxa",
-    "issueNumber": 0,
-    "url": "https://github.com/farazmunirgohar-vxa/Veroxa/issues/0",
+    "issueNumber": 229,
+    "url": "https://github.com/farazmunirgohar-vxa/Veroxa/issues/229",
     "eventMarker": "veroxa-release-transition:v1",
-    "issueBodySha256": "0000000000000000000000000000000000000000000000000000000000000000",
-    "genesisCommentId": 0,
-    "genesisEventSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "issueBodySha256": "94aec000a4a9cbc1eb48b10e830dcb5edeb2c089761064e204428b3e35ae6b95",
+    "genesisCommentId": 5445615106,
+    "genesisEventSha256": "17b6227b98e6358240f896e7249f70c4005e2ab1d474b110a038c30e256ee5ad",
     "durablePrefixAnchor": {
-      "eventCount": 0,
-      "finalCommentId": 0,
-      "finalEventSha256": "0000000000000000000000000000000000000000000000000000000000000000",
-      "checkpointContinuityStartedAt": "2026-08-27T21:34:29Z"
+      "eventCount": 1,
+      "finalCommentId": 5445615106,
+      "finalEventSha256": "17b6227b98e6358240f896e7249f70c4005e2ab1d474b110a038c30e256ee5ad",
+      "checkpointContinuityStartedAt": "2026-08-27T21:47:59.366Z"
     },
     "durableCheckpointHighWater": null
   },
@@ -115,6 +115,23 @@
   "initialization": {
     "schemaVersion": 1,
     "recordKind": "veroxa_release_initialization",
-    "state": "seed_pending"
+    "state": "seed_pending",
+    "initializationKey": "f9aa2ef5559cb23527d14cb45b65142ee1680666146821ef72251ccf87e5c222",
+    "operationId": "c015b8d206929e2a0d136072233aa3ce64a840471530ba112f83cb49955995cd",
+    "requestSha256": "82bbebec35a7a36c2340242514e159685f2855023a0e36c9e94174ca74418a0e",
+    "draftSha256": "48c7b3b4caeacbcc8ec08dfd7a8c6f064decf6a4527525cfde6275dc1cc202e6",
+    "controllerRunId": 33119130684,
+    "controllerRunAttempt": 1,
+    "controllerWorkflowSha": "889759ac373eebe5faca31ecebdc515377e2417c",
+    "genesisControllerRunId": 33119130684,
+    "genesisControllerRunAttempt": 1,
+    "genesisControllerWorkflowSha": "889759ac373eebe5faca31ecebdc515377e2417c",
+    "predecessorReleaseId": "release-controller-v1-20260826",
+    "predecessorIssueNumber": 222,
+    "predecessorTailSha256": "cc2bb6548aed0609c7fd075973e50d4547c509a59232f3173827a464fc5b57f6",
+    "predecessorReservationCommentId": 5445587389,
+    "predecessorReservationSha256": "2bacef86802b11cb7e7c0427153de110bf6472db44509e002a43c1ceb0b3c189",
+    "seedCandidateHead": "c55758f3e850482ce97333637f3b8d2730f20260",
+    "seedBaseHead": "889759ac373eebe5faca31ecebdc515377e2417c"
   }
 }

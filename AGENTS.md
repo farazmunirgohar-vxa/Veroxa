@@ -93,11 +93,11 @@ Rules:
 - Independent GitHub merge automation stays disabled (`allow_auto_merge=false`, no `main` `merge_queue`, PR auto/queue state, or malformed REST/GraphQL/rules proof); initialization, pre-CAS merge, and appends fail closed while exact relock and post-CAS reconciliation remain operable.
 - The controller-install release is trust-on-first-use; no later release may use its bootstrap exception.
 - Never store credentials, bypass tokens, customer media, or private payloads in the ledger.
-The active v1 ledger is `https://github.com/farazmunirgohar-vxa/Veroxa/issues/222`; all successor routing reads `CURRENT_RELEASE.json`, never a literal issue number.
+The active v2 ledger is `https://github.com/farazmunirgohar-vxa/Veroxa/issues/229`; all release routing reads `CURRENT_RELEASE.json`, never a literal issue number.
 
 ## Successor release initialization
 
-The current v1 ledger (#222) is `site_deployed/BLOCKED` at sequence 28; recover it at the same gate, then append `live_verified` and `closed`; initialization is forbidden before terminal readback.
+The controller-install predecessor (#222) is terminal, locked, and reserved by the active successor. The successor ledger (#229) has one controller-authored `planned/WORKING` genesis at sequence 0, and its source contract is a materialized protocol-v2 `seed_pending` receipt with null high-water.
 
 After `closed`, one same-repository draft PR carries a protocol-v2
 `seed_pending` contract with zero placeholders and null high-water; it cannot

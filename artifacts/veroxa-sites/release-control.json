@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "releaseId": "release-controller-v1-20260826",
+  "releaseId": "momo-upload-ready-reliability-20260827",
   "contractPath": "artifacts/veroxa/docs/release/CURRENT_RELEASE.json",
-  "mutableStateAuthority": "https://github.com/farazmunirgohar-vxa/Veroxa/issues/222",
+  "mutableStateAuthority": "https://github.com/farazmunirgohar-vxa/Veroxa/issues/229",
   "runtimeAuthority": false,
   "externalActionsAuthorized": false
 }

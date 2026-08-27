@@ -1,24 +1,24 @@
 {
   "schemaVersion": 3,
   "recordKind": "veroxa_current_state",
-  "updatedAt": "2026-08-26T02:10:43Z",
+  "updatedAt": "2026-08-27T21:56:13Z",
   "snapshotOnly": true,
   "authority": {
     "connectedReadbackOutranksSnapshot": true,
     "releaseContract": "artifacts/veroxa/docs/release/CURRENT_RELEASE.json",
-    "mutableReleaseLedger": "https://github.com/farazmunirgohar-vxa/Veroxa/issues/222"
+    "mutableReleaseLedger": "https://github.com/farazmunirgohar-vxa/Veroxa/issues/229"
   },
   "releaseReference": {
-    "releaseId": "release-controller-v1-20260826",
-    "ledger": "https://github.com/farazmunirgohar-vxa/Veroxa/issues/222",
+    "releaseId": "momo-upload-ready-reliability-20260827",
+    "ledger": "https://github.com/farazmunirgohar-vxa/Veroxa/issues/229",
     "mutableStateStoredHere": false
   },
   "production": {
     "github": {
       "repository": "farazmunirgohar-vxa/Veroxa",
       "branch": "main",
-      "head": "a68d021a8b880fab77787486a2cc5940bf8a3447",
-      "lastMergedPullRequest": 221,
+      "head": "889759ac373eebe5faca31ecebdc515377e2417c",
+      "lastMergedPullRequest": 227,
       "checklistRetirementSourceMerged": true
     },
     "supabase": {
