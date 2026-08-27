@@ -71,14 +71,19 @@ import {
   type GithubIssueSnapshot,
 } from "./release-ledger";
 import {
+  activeMergeQueueRuleCountFromGithubPages,
   assertExactSuccessorOperationBase,
   assertTrustedBoundaryFileUnchanged,
   assertTrustedMergeWorkflowOrigin,
+  assertTrustedPullRequestRevisionReadback,
   classifyTrustedMergeRefState,
   deriveTrustedReleaseInitializationIdentity,
   materializeTrustedAppendEvent,
   mergeEventFor,
   parseReleaseContract,
+  parseTrustedPullRequestMergeAutomationGraphql,
+  parseTrustedRepositoryAllowsAutoMerge,
+  parseTrustedRestAutoMergeRequestPresent,
   parseTrustedControllerRequest,
   trustedMergeRefAction,
   trustedAppendAppliedState,
@@ -489,14 +494,83 @@ const loadGitCommit = async (commit: string): Promise<GitCommitIdentity> => {
   return normalized;
 };
 
+interface PullRequestMergeAutomationReadback {
+  graphHeadSha: string;
+  graphBaseSha: string;
+  graphAutoMergeRequestPresent: boolean;
+  repositoryAllowsAutoMerge: boolean;
+  isInMergeQueue: boolean;
+  isMergeQueueEnabled: boolean;
+  mergeQueuePresent: boolean;
+  mergeQueueEntryPresent: boolean;
+  mergeStateStatus: string;
+  activeMergeQueueRuleCount: number;
+}
+
+const loadActiveMainBranchRulePagesOnce = async (): Promise<unknown[][]> => {
+  const pages: unknown[][] = [];
+  for (let page = 1; page <= 100; page += 1) {
+    const value = await jsonFor(
+      `${repositoryApi}/rules/branches/main?per_page=100&page=${page}`,
+    );
+    if (!Array.isArray(value) || value.length > 100) {
+      throw new Error(`active main branch-rule page ${page} is malformed.`);
+    }
+    pages.push(value);
+    if (value.length < 100) return pages;
+  }
+  throw new Error("active main branch-rule pagination exceeded its bound.");
+};
+
+const loadPullRequestMergeAutomation = async (
+  pullRequestNumber: number,
+): Promise<PullRequestMergeAutomationReadback> => {
+  const repositoryValue = await jsonFor(repositoryApi);
+  const repositoryAllowsAutoMerge = parseTrustedRepositoryAllowsAutoMerge(
+    repositoryValue,
+    repository,
+  );
+
+  const [owner, name] = repository.split("/");
+  const graphValue = await jsonFor(`${apiRoot}/graphql`, {
+    method: "POST",
+    body: JSON.stringify({
+      query:
+        "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){nameWithOwner pullRequest(number:$number){number headRefOid baseRefOid autoMergeRequest{enabledAt mergeMethod} isInMergeQueue isMergeQueueEnabled mergeQueue{id} mergeQueueEntry{id state} mergeStateStatus}}}",
+      variables: { owner, name, number: pullRequestNumber },
+    }),
+    headers: { "Content-Type": "application/json" },
+  });
+  const graphPull = parseTrustedPullRequestMergeAutomationGraphql(
+    graphValue,
+    repository,
+    pullRequestNumber,
+  );
+
+  const firstRulePages = await loadActiveMainBranchRulePagesOnce();
+  const secondRulePages = await loadActiveMainBranchRulePagesOnce();
+  if (stableJson(firstRulePages) !== stableJson(secondRulePages)) {
+    throw new Error("active main branch rules changed during readback.");
+  }
+  return {
+    ...graphPull,
+    repositoryAllowsAutoMerge,
+    activeMergeQueueRuleCount:
+      activeMergeQueueRuleCountFromGithubPages(secondRulePages),
+  };
+};
+
 const normalizePullRequest = async (
   value: unknown,
+  mergeAutomation: PullRequestMergeAutomationReadback,
 ): Promise<TrustedPullRequestSnapshot> => {
   if (!isObject(value)) throw new Error("GitHub pull request is malformed.");
   const head = isObject(value.head) ? value.head : {};
   const base = isObject(value.base) ? value.base : {};
   const headRepo = isObject(head.repo) ? head.repo : {};
   const baseRepo = isObject(base.repo) ? base.repo : {};
+  const restAutoMergeRequestPresent =
+    parseTrustedRestAutoMergeRequestPresent(value);
   if (
     (value.state !== "open" && value.state !== "closed") ||
     typeof value.draft !== "boolean" ||
@@ -505,6 +579,14 @@ const normalizePullRequest = async (
   ) {
     throw new Error("GitHub pull request state is malformed.");
   }
+  const headSha = stringAt(head.sha, "pull.head.sha");
+  const baseSha = stringAt(base.sha, "pull.base.sha");
+  assertTrustedPullRequestRevisionReadback(
+    headSha,
+    baseSha,
+    mergeAutomation.graphHeadSha,
+    mergeAutomation.graphBaseSha,
+  );
   let mergeCommitSha: string | null = null;
   let mergeCommitParents: string[] | null = null;
   let mergeCommitTree: string | null = null;
@@ -544,6 +626,8 @@ const normalizePullRequest = async (
     state: value.state,
     draft: value.draft,
     mergeable: value.mergeable,
+    restAutoMergeRequestPresent,
+    ...mergeAutomation,
     merged: value.merged,
     mergedAt,
     mergeCommitSha,
@@ -551,14 +635,22 @@ const normalizePullRequest = async (
     mergeCommitTree,
     mainHead,
     mergeCommitOnBase,
-    headSha: stringAt(head.sha, "pull.head.sha"),
+    headSha,
     headRef: stringAt(head.ref, "pull.head.ref"),
     headRepository: stringAt(headRepo.full_name, "pull.head.repo.full_name"),
-    baseSha: stringAt(base.sha, "pull.base.sha"),
+    baseSha,
     baseRef: stringAt(base.ref, "pull.base.ref"),
     baseRepository: stringAt(baseRepo.full_name, "pull.base.repo.full_name"),
   };
 };
+
+const loadTrustedPullRequestSnapshot = async (
+  pullRequestNumber: number,
+): Promise<TrustedPullRequestSnapshot> =>
+  normalizePullRequest(
+    await jsonFor(`${repositoryApi}/pulls/${pullRequestNumber}`),
+    await loadPullRequestMergeAutomation(pullRequestNumber),
+  );
 
 let loadedCandidateContractSha256: string | null = null;
 const releaseContractAtCommit = async (commit: string, subject: string) =>
@@ -699,8 +791,8 @@ const validateRuntimeSuccessorLineage = async (
 };
 
 const loadSnapshot = async (): Promise<TrustedControllerSnapshot> => {
-  const pullRequest = await normalizePullRequest(
-    await jsonFor(`${repositoryApi}/pulls/${request.pullRequestNumber}`),
+  const pullRequest = await loadTrustedPullRequestSnapshot(
+    request.pullRequestNumber,
   );
   const contractBytes = await regularGitBlobAtCommit(
     request.expectedCandidateHead,
@@ -746,10 +838,8 @@ const loadInitializationSnapshot = async (
       "initialize_release requires the exact current main base and matching trusted workflow commit.",
     );
   }
-  const pullRequest = await normalizePullRequest(
-    await jsonFor(
-      `${repositoryApi}/pulls/${initializeRequest.pullRequestNumber}`,
-    ),
+  const pullRequest = await loadTrustedPullRequestSnapshot(
+    initializeRequest.pullRequestNumber,
   );
   const candidateContract = parseReleaseContract(
     JSON.parse(
@@ -2900,6 +2990,22 @@ if (!appliedMergeEvent) {
       snapshot.pullRequest.state,
     );
     if (refAction === "write_cas") {
+      validateTrustedMergeRequest(
+        mergeRequest,
+        snapshot,
+        evidence.checkpointValue,
+        evidence.checks,
+        evidence.reviewThreads,
+      );
+      // Evidence loading can take multiple API reads. Fence independent merge
+      // automation and the exact PR revision one final time immediately before
+      // the ref CAS, without making repair_locks depend on this admission.
+      snapshot = {
+        ...snapshot,
+        pullRequest: await loadTrustedPullRequestSnapshot(
+          mergeRequest.pullRequestNumber,
+        ),
+      };
       validateTrustedMergeRequest(
         mergeRequest,
         snapshot,

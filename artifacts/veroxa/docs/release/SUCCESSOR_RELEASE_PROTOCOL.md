@@ -60,6 +60,16 @@ the named source and pull-request merge refs remain mandatory. After CAS,
 exact live main plus the integration commit's base/candidate parents and tree
 remain authority even if GitHub auto-deleted the source branch. It never admits
 a merely ancestral integration commit.
+
+Independent GitHub merge automation is outside protocol authority. Live
+repository `allow_auto_merge` must be `false`; `main` must have no active
+`merge_queue` rule; and the exact PR must have no auto-merge request, queue
+enablement, membership, or queue entry. Missing or malformed REST, GraphQL, or
+active-rules evidence fails closed during initialization, immediately before
+CAS, and for every append transition. Exact relock recovery and durable
+recording of an already-applied, identity-proven merge remain available, but
+later release progression blocks until the unsafe setting is remediated.
+
 The sole migration exception is the named protocol-v1 controller-install
 release (#222 / PR #223): current-main controller repair commits may finish and
 close that one bootstrap ledger only when the workflow SHA and checkout both

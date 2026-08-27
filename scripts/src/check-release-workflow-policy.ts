@@ -53,12 +53,18 @@ const uploadPin =
   "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02";
 const pristineCheckoutCommand =
   'test "$(git rev-parse HEAD)" = "$GITHUB_SHA" && test -z "$(git status --porcelain --untracked-files=all)"';
+const independentMergeAutomationCommand =
+  'test "$VEROXA_PULL_REQUEST_ACTION" != "auto_merge_enabled" && test "$VEROXA_PULL_REQUEST_ACTION" != "enqueued" && test "$VEROXA_PULL_REQUEST_AUTO_MERGE_DISABLED" = "true"';
 const hostedAttestationGeneratorSource = readFileSync(
   resolve(root, "scripts/trusted/generate-hosted-check-attestation.mjs"),
   "utf8",
 );
 const trustedControllerRunnerSource = readFileSync(
   resolve(root, "scripts/src/run-trusted-release-controller.ts"),
+  "utf8",
+);
+const trustedControllerCoreSource = readFileSync(
+  resolve(root, "scripts/src/trusted-release-controller-core.ts"),
   "utf8",
 );
 const hostedLedgerCheckerSource = readFileSync(
@@ -112,6 +118,7 @@ const requiredWorkflows = {
     stepNames: [
       "Checkout",
       "Verify pristine exact checkout",
+      "Reject independent GitHub merge automation",
       "Setup Node.js",
       "Enable pnpm with Corepack",
       "Install dependencies",
@@ -261,6 +268,10 @@ const requiredWorkflowFailures = (
             "reopened",
             "converted_to_draft",
             "ready_for_review",
+            "auto_merge_enabled",
+            "auto_merge_disabled",
+            "enqueued",
+            "dequeued",
           ],
           branches: ["main"],
         }
@@ -346,6 +357,18 @@ const requiredWorkflowFailures = (
     "verification workflow enables paid AI calls",
   );
   if (path === ".github/workflows/ci.yml") {
+    const independentMergeAutomation = steps[checkoutIndex + 2];
+    requireValue(
+      independentMergeAutomation?.name ===
+        "Reject independent GitHub merge automation" &&
+        same(objectAt(independentMergeAutomation.env), {
+          VEROXA_PULL_REQUEST_ACTION: "${{ github.event.action }}",
+          VEROXA_PULL_REQUEST_AUTO_MERGE_DISABLED:
+            "${{ github.event_name != 'pull_request' || github.event.pull_request.auto_merge == null }}",
+        }) &&
+        independentMergeAutomation.run === independentMergeAutomationCommand,
+      "independent GitHub merge automation guard drifted",
+    );
     const finalSteps = steps.slice(-3);
     requireValue(
       same(
@@ -574,6 +597,170 @@ const controllerFailures = (
   return problems;
 };
 
+const sourceOccurrenceCount = (source: string, token: string): number =>
+  source.split(token).length - 1;
+
+const mergeAutomationPolicyFailures = (
+  runnerSource: string,
+  coreSource: string,
+): string[] => {
+  const problems: string[] = [];
+  const requireValue = (condition: boolean, message: string): void => {
+    if (!condition) problems.push(message);
+  };
+  for (const token of [
+    "autoMergeRequest{enabledAt mergeMethod}",
+    "isInMergeQueue",
+    "isMergeQueueEnabled",
+    "mergeQueue{id}",
+    "mergeQueueEntry{id state}",
+    "mergeStateStatus",
+  ]) {
+    requireValue(
+      runnerSource.includes(token),
+      `exact-PR GraphQL readback omits ${token}`,
+    );
+  }
+  requireValue(
+    runnerSource.includes(
+      "parseTrustedPullRequestMergeAutomationGraphql(",
+    ) &&
+      coreSource.includes(
+        "repository.nameWithOwner !== expectedRepository",
+      ) &&
+      coreSource.includes("pull.number !== expectedPullRequestNumber") &&
+      coreSource.includes('!("autoMergeRequest" in pull)') &&
+      coreSource.includes('!("mergeQueue" in pull)') &&
+      coreSource.includes('!("mergeQueueEntry" in pull)'),
+    "exact-PR GraphQL identity or nullable-field presence checks drifted",
+  );
+  requireValue(
+    runnerSource.includes("parseTrustedRepositoryAllowsAutoMerge(") &&
+      coreSource.includes("value.full_name !== expectedRepository") &&
+      coreSource.includes('value.default_branch !== "main"') &&
+      coreSource.includes(
+        'typeof value.allow_auto_merge !== "boolean"',
+      ) &&
+      coreSource.includes("return value.allow_auto_merge"),
+    "live repository allow_auto_merge readback drifted",
+  );
+  requireValue(
+    runnerSource.includes("parseTrustedRestAutoMergeRequestPresent(value)") &&
+      coreSource.includes('!("auto_merge" in value)') &&
+      coreSource.includes("return value.auto_merge !== null"),
+    "REST pull-request auto_merge presence/readback drifted",
+  );
+  requireValue(
+    runnerSource.includes(
+      "/rules/branches/main?per_page=100&page=${page}",
+    ) &&
+      runnerSource.includes("firstRulePages") &&
+      runnerSource.includes("secondRulePages") &&
+      runnerSource.includes(
+        "stableJson(firstRulePages) !== stableJson(secondRulePages)",
+      ) &&
+      runnerSource.includes(
+        "activeMergeQueueRuleCountFromGithubPages(secondRulePages)",
+      ),
+    "stable paginated active branch-rule readback drifted",
+  );
+  for (const token of [
+    "restAutoMergeRequestPresent",
+    "graphAutoMergeRequestPresent",
+    "repositoryAllowsAutoMerge",
+    "isInMergeQueue",
+    "isMergeQueueEnabled",
+    "mergeQueuePresent",
+    "mergeQueueEntryPresent",
+    "mergeStateStatus",
+    "activeMergeQueueRuleCount",
+  ]) {
+    requireValue(
+      coreSource.includes(token),
+      `trusted PR snapshot/guard omits ${token}`,
+    );
+  }
+  requireValue(
+    coreSource.includes(
+      "export function activeMergeQueueRuleCountFromGithubPages",
+    ) &&
+      coreSource.includes('rule.type === "merge_queue"') &&
+      coreSource.includes(
+        "export function assertTrustedIndependentMergeAutomationDisabled",
+      ) &&
+      sourceOccurrenceCount(
+        coreSource,
+        "assertTrustedIndependentMergeAutomationDisabled(",
+      ) >= 4 &&
+      coreSource.includes(
+        "assertTrustedIndependentMergeAutomationDisabled(snapshot.pullRequest)",
+      ),
+    "merge-automation guard is not applied to initialization, premerge, and append admission",
+  );
+  const postmergeStart = coreSource.indexOf(
+    "const assertPostmergePullRequest = (",
+  );
+  const postmergeEnd = coreSource.indexOf(
+    "const semanticEvent =",
+    postmergeStart,
+  );
+  requireValue(
+    postmergeStart > 0 &&
+      postmergeEnd > postmergeStart &&
+      !coreSource
+        .slice(postmergeStart, postmergeEnd)
+        .includes("assertTrustedIndependentMergeAutomationDisabled"),
+    "post-CAS recovery can be wedged by later merge-automation drift",
+  );
+  requireValue(
+    !runnerSource.includes("assertTrustedIndependentMergeAutomationDisabled") &&
+      runnerSource.indexOf("await repairExactControllerLedgerLocks();") <
+        runnerSource.indexOf(
+          'if (process.env.VEROXA_CONTROLLER_MODE === "repair_locks")',
+        ),
+    "generic snapshot loading can block exact repair_locks recovery",
+  );
+  requireValue(
+    !runnerSource.includes('mergeStateStatus === "QUEUED"') &&
+      !coreSource.includes('mergeStateStatus === "QUEUED"'),
+    "merge-queue rejection depends on a nonexistent QUEUED enum value",
+  );
+  const forceWithLease = runnerSource.indexOf(
+    "--force-with-lease=refs/heads/main:",
+  );
+  const finalPreCasSnapshot = runnerSource.lastIndexOf(
+    "snapshot = await loadSnapshot();",
+    forceWithLease,
+  );
+  const finalPreCasValidation = runnerSource.lastIndexOf(
+    "validateTrustedMergeRequest(",
+    forceWithLease,
+  );
+  const postCasSnapshot = runnerSource.indexOf(
+    "snapshot = await loadSnapshot();",
+    forceWithLease,
+  );
+  const postCasValidation = runnerSource.indexOf(
+    "validateTrustedMergeRecovery(",
+    postCasSnapshot,
+  );
+  const mergeEventAppend = runnerSource.indexOf(
+    "validateTrustedMergeEventAppend(",
+    postCasSnapshot,
+  );
+  requireValue(
+    forceWithLease > 0 &&
+      finalPreCasSnapshot > 0 &&
+      finalPreCasValidation > finalPreCasSnapshot &&
+      finalPreCasValidation < forceWithLease &&
+      postCasSnapshot > forceWithLease &&
+      postCasValidation > postCasSnapshot &&
+      mergeEventAppend > postCasValidation,
+    "merge automation is not reread/revalidated immediately pre-CAS or exact recovery is not reread post-CAS before its ledger event",
+  );
+  return problems;
+};
+
 const repositoryAuthorityFailures = (
   workflows: Record<string, Record<string, unknown>>,
 ): string[] => {
@@ -760,6 +947,12 @@ must(
     ),
   "hosted successor verification does not require a terminal non-skipped genesis-origin run.",
 );
+for (const problem of mergeAutomationPolicyFailures(
+  trustedControllerRunnerSource,
+  trustedControllerCoreSource,
+)) {
+  failures.push(`trusted merge-automation policy: ${problem}.`);
+}
 for (const [path] of Object.entries(requiredWorkflows) as [
   keyof typeof requiredWorkflows,
   unknown,
@@ -828,6 +1021,55 @@ const expectReject = (
   const fixture = structuredClone(parsed);
   must(action(fixture), `workflow policy accepted ${name}.`);
 };
+const expectMergeAutomationSourceReject = (
+  name: string,
+  runnerSource: string,
+  coreSource: string,
+): void => {
+  must(
+    mergeAutomationPolicyFailures(runnerSource, coreSource).length > 0,
+    `workflow policy accepted ${name}.`,
+  );
+};
+expectMergeAutomationSourceReject(
+  "a missing repository allow_auto_merge proof",
+  trustedControllerRunnerSource,
+  trustedControllerCoreSource.replaceAll(
+    "allow_auto_merge",
+    "allow_independent_merge",
+  ),
+);
+expectMergeAutomationSourceReject(
+  "a missing exact-PR merge-queue field",
+  trustedControllerRunnerSource.replaceAll(
+    "isMergeQueueEnabled",
+    "mergeQueueFeatureUnknown",
+  ),
+  trustedControllerCoreSource,
+);
+expectMergeAutomationSourceReject(
+  "a missing REST pull-request auto_merge proof",
+  trustedControllerRunnerSource,
+  trustedControllerCoreSource.replaceAll("auto_merge", "automatic_merge"),
+);
+expectMergeAutomationSourceReject(
+  "a weakened active merge-queue rule classifier",
+  trustedControllerRunnerSource,
+  trustedControllerCoreSource.replaceAll('"merge_queue"', '"merge_train"'),
+);
+expectMergeAutomationSourceReject(
+  "a missing initialization automation admission",
+  trustedControllerRunnerSource,
+  trustedControllerCoreSource.replace(
+    "assertTrustedIndependentMergeAutomationDisabled(pull);",
+    "void pull;",
+  ),
+);
+expectMergeAutomationSourceReject(
+  "an automation guard in generic snapshot loading that wedges repair",
+  `${trustedControllerRunnerSource}\nassertTrustedIndependentMergeAutomationDisabled(snapshot.pullRequest);`,
+  trustedControllerCoreSource,
+);
 expectReject("a second workflow writer", (fixture) => {
   objectAt(fixture[".github/workflows/sites-verify.yml"]!.permissions).issues =
     "write";
@@ -861,6 +1103,13 @@ expectReject("mutable hosted action tag", (fixture) => {
 expectReject("an extra verification trigger", (fixture) => {
   const path = ".github/workflows/sites-verify.yml";
   objectAt(fixture[path]!.on).schedule = [{ cron: "0 0 * * *" }];
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("a merge_group workflow trigger", (fixture) => {
+  const path = ".github/workflows/ci.yml";
+  objectAt(fixture[path]!.on).merge_group = {
+    types: ["checks_requested"],
+  };
   return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
 });
 expectReject("an extra verification job", (fixture) => {
@@ -897,18 +1146,64 @@ expectReject("a clean but wrong hosted HEAD guard", (fixture) => {
 expectReject("reordered CI final checkpoint steps", (fixture) => {
   const path = ".github/workflows/ci.yml";
   const steps = stepsFor(fixture[path]!, "checks");
-  [steps[10], steps[11]] = [steps[11]!, steps[10]!];
+  const validateIndex = steps.findIndex(
+    (step) => step.name === "Validate final live structured release ledger",
+  );
+  const generateIndex = steps.findIndex(
+    (step) => step.name === "Generate gate-bound release checkpoint",
+  );
+  [steps[validateIndex], steps[generateIndex]] = [
+    steps[generateIndex]!,
+    steps[validateIndex]!,
+  ];
   objectAt(objectAt(fixture[path]!.jobs).checks).steps = steps;
   return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
 });
 expectReject("an intervening writer before CI upload", (fixture) => {
   const path = ".github/workflows/ci.yml";
   const steps = stepsFor(fixture[path]!, "checks");
-  steps.splice(12, 0, {
+  steps.splice(-1, 0, {
     name: "Intervening writer",
     run: "printf drift >> artifacts/veroxa/docs/release/CURRENT_RELEASE.json",
   });
   objectAt(objectAt(fixture[path]!.jobs).checks).steps = steps;
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("missing auto-merge activity trigger", (fixture) => {
+  const path = ".github/workflows/ci.yml";
+  const pullRequest = objectAt(objectAt(fixture[path]!.on).pull_request);
+  pullRequest.types = arrayAt(pullRequest.types).filter(
+    (type) => type !== "auto_merge_enabled",
+  );
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("missing merge-queue enqueued trigger", (fixture) => {
+  const path = ".github/workflows/ci.yml";
+  const pullRequest = objectAt(objectAt(fixture[path]!.on).pull_request);
+  pullRequest.types = arrayAt(pullRequest.types).filter(
+    (type) => type !== "enqueued",
+  );
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("neutered independent merge-automation guard", (fixture) => {
+  const path = ".github/workflows/ci.yml";
+  const step = stepsFor(fixture[path]!, "checks").find(
+    (value) => value.name === "Reject independent GitHub merge automation",
+  );
+  if (step) step.run = "true";
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("neutered merge-queue enqueued guard", (fixture) => {
+  const path = ".github/workflows/ci.yml";
+  const step = stepsFor(fixture[path]!, "checks").find(
+    (value) => value.name === "Reject independent GitHub merge automation",
+  );
+  if (step) {
+    step.run = independentMergeAutomationCommand.replace(
+      ' && test "$VEROXA_PULL_REQUEST_ACTION" != "enqueued"',
+      "",
+    );
+  }
   return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
 });
 expectReject("an intervening hosted writer", (fixture) => {

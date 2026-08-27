@@ -90,6 +90,7 @@ Rules:
   compare-and-swap. A rerun must reconcile a posted comment, completed ref
   update, merge event, or terminal issue close idempotently; it must never
   duplicate or skip the durable ledger event. Retries may relock only an exact number/URL/author/body-bound ledger; merge retries use exact-base workflow code and immediately reread the post-CAS integration, parents, tree, and checkpoint.
+- Independent GitHub merge automation stays disabled (`allow_auto_merge=false`, no `main` `merge_queue`, PR auto/queue state, or malformed REST/GraphQL/rules proof); initialization, pre-CAS merge, and appends fail closed while exact relock and post-CAS reconciliation remain operable.
 - The controller-install release is trust-on-first-use; no later release may use its bootstrap exception.
 - Never store credentials, bypass tokens, customer media, or private payloads in the ledger.
 The active v1 ledger is `https://github.com/farazmunirgohar-vxa/Veroxa/issues/222`; all successor routing reads `CURRENT_RELEASE.json`, never a literal issue number.

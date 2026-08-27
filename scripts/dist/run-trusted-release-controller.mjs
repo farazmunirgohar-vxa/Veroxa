@@ -3425,6 +3425,102 @@ function parseTrustedControllerRequest(value) {
   }
   return parsed;
 }
+var safeMergeStateStatuses = /* @__PURE__ */ new Set([
+  "BEHIND",
+  "BLOCKED",
+  "CLEAN",
+  "DIRTY",
+  "DRAFT",
+  "HAS_HOOKS",
+  "UNKNOWN",
+  "UNSTABLE"
+]);
+function parseTrustedRepositoryAllowsAutoMerge(value, expectedRepository) {
+  if (!isObject13(value) || value.full_name !== expectedRepository || value.default_branch !== "main" || typeof value.allow_auto_merge !== "boolean") {
+    throw new Error(
+      "trusted repository auto-merge policy readback is missing or malformed."
+    );
+  }
+  return value.allow_auto_merge;
+}
+function parseTrustedRestAutoMergeRequestPresent(value) {
+  if (!isObject13(value) || !("auto_merge" in value) || value.auto_merge !== null && !isObject13(value.auto_merge)) {
+    throw new Error(
+      "trusted REST pull-request auto_merge readback is missing or malformed."
+    );
+  }
+  return value.auto_merge !== null;
+}
+function parseTrustedPullRequestMergeAutomationGraphql(value, expectedRepository, expectedPullRequestNumber) {
+  if (!isObject13(value) || "errors" in value) {
+    throw new Error("trusted pull-request merge-automation query failed.");
+  }
+  const data = isObject13(value.data) ? value.data : {};
+  const repository2 = isObject13(data.repository) ? data.repository : {};
+  const pull = isObject13(repository2.pullRequest) ? repository2.pullRequest : {};
+  if (repository2.nameWithOwner !== expectedRepository || pull.number !== expectedPullRequestNumber || !("autoMergeRequest" in pull) || pull.autoMergeRequest !== null && !isObject13(pull.autoMergeRequest) || typeof pull.isInMergeQueue !== "boolean" || typeof pull.isMergeQueueEnabled !== "boolean" || !("mergeQueue" in pull) || pull.mergeQueue !== null && !isObject13(pull.mergeQueue) || !("mergeQueueEntry" in pull) || pull.mergeQueueEntry !== null && !isObject13(pull.mergeQueueEntry) || typeof pull.mergeStateStatus !== "string") {
+    throw new Error(
+      "trusted pull-request merge-automation readback is missing or malformed."
+    );
+  }
+  return {
+    graphHeadSha: commitAt6(pull.headRefOid, "pull.headRefOid"),
+    graphBaseSha: commitAt6(pull.baseRefOid, "pull.baseRefOid"),
+    graphAutoMergeRequestPresent: pull.autoMergeRequest !== null,
+    isInMergeQueue: pull.isInMergeQueue,
+    isMergeQueueEnabled: pull.isMergeQueueEnabled,
+    mergeQueuePresent: pull.mergeQueue !== null,
+    mergeQueueEntryPresent: pull.mergeQueueEntry !== null,
+    mergeStateStatus: pull.mergeStateStatus
+  };
+}
+function assertTrustedPullRequestRevisionReadback(restHeadSha, restBaseSha, graphHeadSha, graphBaseSha) {
+  const restHead = commitAt6(restHeadSha, "REST pull.head.sha");
+  const restBase = commitAt6(restBaseSha, "REST pull.base.sha");
+  const graphHead = commitAt6(graphHeadSha, "GraphQL pull.headRefOid");
+  const graphBase = commitAt6(graphBaseSha, "GraphQL pull.baseRefOid");
+  if (restHead !== graphHead || restBase !== graphBase) {
+    throw new Error(
+      "REST and GraphQL pull-request revisions changed during merge-automation readback."
+    );
+  }
+}
+function activeMergeQueueRuleCountFromGithubPages(pages) {
+  if (pages.length === 0) {
+    throw new Error("active branch-rule readback has no pages.");
+  }
+  let count = 0;
+  for (const [pageIndex, page] of pages.entries()) {
+    if (!Array.isArray(page) || page.length > 100) {
+      throw new Error(`active branch-rule page ${pageIndex + 1} is malformed.`);
+    }
+    for (const [ruleIndex, rule] of page.entries()) {
+      if (!isObject13(rule) || typeof rule.type !== "string") {
+        throw new Error(
+          `active branch rule ${pageIndex + 1}:${ruleIndex + 1} is malformed.`
+        );
+      }
+      if (rule.type === "merge_queue") count += 1;
+    }
+  }
+  return count;
+}
+function assertTrustedIndependentMergeAutomationDisabled(pull) {
+  const booleanFields = [
+    pull.restAutoMergeRequestPresent,
+    pull.graphAutoMergeRequestPresent,
+    pull.repositoryAllowsAutoMerge,
+    pull.isInMergeQueue,
+    pull.isMergeQueueEnabled,
+    pull.mergeQueuePresent,
+    pull.mergeQueueEntryPresent
+  ];
+  if (booleanFields.some((value) => typeof value !== "boolean") || typeof pull.mergeStateStatus !== "string" || !safeMergeStateStatuses.has(pull.mergeStateStatus) || !Number.isInteger(pull.activeMergeQueueRuleCount) || pull.activeMergeQueueRuleCount < 0 || pull.restAutoMergeRequestPresent || pull.graphAutoMergeRequestPresent || pull.repositoryAllowsAutoMerge || pull.isInMergeQueue || pull.isMergeQueueEnabled || pull.mergeQueuePresent || pull.mergeQueueEntryPresent || pull.activeMergeQueueRuleCount !== 0) {
+    throw new Error(
+      "trusted controller requires repository auto-merge disabled and no PR auto-merge, merge queue, merge group, or active merge-queue rule."
+    );
+  }
+}
 function deriveTrustedReleaseInitializationIdentity(request2, predecessorContract, candidateContract) {
   if (request2.predecessorLedgerTail.releaseId !== predecessorContract.releaseId || request2.predecessorLedgerTail.issueNumber !== predecessorContract.mutableStateAuthority.issueNumber || !isVirginReleaseSeed(candidateContract) || candidateContract.releaseId !== request2.releaseId || candidateContract.releaseId === predecessorContract.releaseId || candidateContract.mutableStateAuthority.repository !== predecessorContract.mutableStateAuthority.repository || candidateContract.connectedSystems.github.pullRequestNumber !== request2.pullRequestNumber || candidateContract.connectedSystems.github.repository !== candidateContract.mutableStateAuthority.repository) {
     throw new Error(
@@ -3553,6 +3649,7 @@ function validateTrustedReleaseInitializationRequest(request2, snapshot2) {
   }
   const candidate = snapshot2.candidateContract;
   const pull = snapshot2.candidatePullRequest;
+  assertTrustedIndependentMergeAutomationDisabled(pull);
   if (pull.number !== request2.pullRequestNumber || pull.state !== "open" || pull.draft !== true || pull.merged || pull.mergedAt !== null || pull.mergeCommitSha !== null || pull.headSha !== request2.expectedCandidateHead || pull.baseSha !== request2.expectedBaseHead || pull.headRef !== candidate.connectedSystems.github.sourceBranch || pull.baseRef !== candidate.connectedSystems.github.branch || pull.headRepository !== candidate.mutableStateAuthority.repository || pull.baseRepository !== candidate.mutableStateAuthority.repository) {
     throw new Error(
       "initialize_release requires the exact open draft PR, canonical source/base, and virgin v2 seed."
@@ -3620,6 +3717,7 @@ var validateSnapshotIdentity = (request2, snapshot2) => {
 };
 var assertPremergePullRequest = (request2, snapshot2) => {
   const pull = snapshot2.pullRequest;
+  assertTrustedIndependentMergeAutomationDisabled(pull);
   if (pull.state !== "open" || pull.merged || pull.baseSha !== request2.expectedBaseHead || pull.mergeCommitSha !== null || pull.mergedAt !== null) {
     throw new Error(
       "trusted premerge operation requires the exact open, unmerged PR and base."
@@ -3679,6 +3777,7 @@ function trustedAppendAppliedState(request2, snapshot2) {
 }
 function validateTrustedAppendRequest(request2, snapshot2, event = request2.event, commentCreatedAt = event.occurredAt) {
   const state = validateSnapshotIdentity(request2, snapshot2);
+  assertTrustedIndependentMergeAutomationDisabled(snapshot2.pullRequest);
   if (isSeedPendingRelease(snapshot2.contract)) {
     if (!isMaterializedReleaseSeed(snapshot2.contract) || state.currentGate !== "planned" || state.status !== "WORKING" || event.sequence !== 1 || event.from !== "planned" || event.to !== "built" || event.status !== "WORKING" || event.candidateHead !== request2.expectedCandidateHead) {
       throw new Error(
@@ -4198,15 +4297,69 @@ var loadGitCommit = async (commit) => {
   }
   return normalized;
 };
-var normalizePullRequest = async (value) => {
+var loadActiveMainBranchRulePagesOnce = async () => {
+  const pages = [];
+  for (let page = 1; page <= 100; page += 1) {
+    const value = await jsonFor(
+      `${repositoryApi}/rules/branches/main?per_page=100&page=${page}`
+    );
+    if (!Array.isArray(value) || value.length > 100) {
+      throw new Error(`active main branch-rule page ${page} is malformed.`);
+    }
+    pages.push(value);
+    if (value.length < 100) return pages;
+  }
+  throw new Error("active main branch-rule pagination exceeded its bound.");
+};
+var loadPullRequestMergeAutomation = async (pullRequestNumber) => {
+  const repositoryValue = await jsonFor(repositoryApi);
+  const repositoryAllowsAutoMerge = parseTrustedRepositoryAllowsAutoMerge(
+    repositoryValue,
+    repository
+  );
+  const [owner, name] = repository.split("/");
+  const graphValue = await jsonFor(`${apiRoot}/graphql`, {
+    method: "POST",
+    body: JSON.stringify({
+      query: "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){nameWithOwner pullRequest(number:$number){number headRefOid baseRefOid autoMergeRequest{enabledAt mergeMethod} isInMergeQueue isMergeQueueEnabled mergeQueue{id} mergeQueueEntry{id state} mergeStateStatus}}}",
+      variables: { owner, name, number: pullRequestNumber }
+    }),
+    headers: { "Content-Type": "application/json" }
+  });
+  const graphPull = parseTrustedPullRequestMergeAutomationGraphql(
+    graphValue,
+    repository,
+    pullRequestNumber
+  );
+  const firstRulePages = await loadActiveMainBranchRulePagesOnce();
+  const secondRulePages = await loadActiveMainBranchRulePagesOnce();
+  if (stableJson2(firstRulePages) !== stableJson2(secondRulePages)) {
+    throw new Error("active main branch rules changed during readback.");
+  }
+  return {
+    ...graphPull,
+    repositoryAllowsAutoMerge,
+    activeMergeQueueRuleCount: activeMergeQueueRuleCountFromGithubPages(secondRulePages)
+  };
+};
+var normalizePullRequest = async (value, mergeAutomation) => {
   if (!isObject14(value)) throw new Error("GitHub pull request is malformed.");
   const head = isObject14(value.head) ? value.head : {};
   const base = isObject14(value.base) ? value.base : {};
   const headRepo = isObject14(head.repo) ? head.repo : {};
   const baseRepo = isObject14(base.repo) ? base.repo : {};
+  const restAutoMergeRequestPresent = parseTrustedRestAutoMergeRequestPresent(value);
   if (value.state !== "open" && value.state !== "closed" || typeof value.draft !== "boolean" || value.mergeable !== null && typeof value.mergeable !== "boolean" || typeof value.merged !== "boolean") {
     throw new Error("GitHub pull request state is malformed.");
   }
+  const headSha = stringAt8(head.sha, "pull.head.sha");
+  const baseSha = stringAt8(base.sha, "pull.base.sha");
+  assertTrustedPullRequestRevisionReadback(
+    headSha,
+    baseSha,
+    mergeAutomation.graphHeadSha,
+    mergeAutomation.graphBaseSha
+  );
   let mergeCommitSha = null;
   let mergeCommitParents = null;
   let mergeCommitTree = null;
@@ -4243,6 +4396,8 @@ var normalizePullRequest = async (value) => {
     state: value.state,
     draft: value.draft,
     mergeable: value.mergeable,
+    restAutoMergeRequestPresent,
+    ...mergeAutomation,
     merged: value.merged,
     mergedAt,
     mergeCommitSha,
@@ -4250,14 +4405,18 @@ var normalizePullRequest = async (value) => {
     mergeCommitTree,
     mainHead,
     mergeCommitOnBase,
-    headSha: stringAt8(head.sha, "pull.head.sha"),
+    headSha,
     headRef: stringAt8(head.ref, "pull.head.ref"),
     headRepository: stringAt8(headRepo.full_name, "pull.head.repo.full_name"),
-    baseSha: stringAt8(base.sha, "pull.base.sha"),
+    baseSha,
     baseRef: stringAt8(base.ref, "pull.base.ref"),
     baseRepository: stringAt8(baseRepo.full_name, "pull.base.repo.full_name")
   };
 };
+var loadTrustedPullRequestSnapshot = async (pullRequestNumber) => normalizePullRequest(
+  await jsonFor(`${repositoryApi}/pulls/${pullRequestNumber}`),
+  await loadPullRequestMergeAutomation(pullRequestNumber)
+);
 var loadedCandidateContractSha256 = null;
 var releaseContractAtCommit = async (commit, subject) => parseReleaseContract(
   JSON.parse(
@@ -4354,8 +4513,8 @@ var validateRuntimeSuccessorLineage = async (contract, operationBaseHead) => {
   await validateRuntimeInitializationIntent(contract, predecessorTail);
 };
 var loadSnapshot = async () => {
-  const pullRequest = await normalizePullRequest(
-    await jsonFor(`${repositoryApi}/pulls/${request.pullRequestNumber}`)
+  const pullRequest = await loadTrustedPullRequestSnapshot(
+    request.pullRequestNumber
   );
   const contractBytes = await regularGitBlobAtCommit(
     request.expectedCandidateHead,
@@ -4392,10 +4551,8 @@ var loadInitializationSnapshot = async (initializeRequest) => {
       "initialize_release requires the exact current main base and matching trusted workflow commit."
     );
   }
-  const pullRequest = await normalizePullRequest(
-    await jsonFor(
-      `${repositoryApi}/pulls/${initializeRequest.pullRequestNumber}`
-    )
+  const pullRequest = await loadTrustedPullRequestSnapshot(
+    initializeRequest.pullRequestNumber
   );
   const candidateContract = parseReleaseContract(
     JSON.parse(
@@ -5971,6 +6128,19 @@ if (!appliedMergeEvent) {
       snapshot.pullRequest.state
     );
     if (refAction === "write_cas") {
+      validateTrustedMergeRequest(
+        mergeRequest,
+        snapshot,
+        evidence.checkpointValue,
+        evidence.checks,
+        evidence.reviewThreads
+      );
+      snapshot = {
+        ...snapshot,
+        pullRequest: await loadTrustedPullRequestSnapshot(
+          mergeRequest.pullRequestNumber
+        )
+      };
       validateTrustedMergeRequest(
         mergeRequest,
         snapshot,

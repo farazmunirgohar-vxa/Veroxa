@@ -404,6 +404,15 @@ export interface TrustedPullRequestSnapshot {
   state: "open" | "closed";
   draft: boolean;
   mergeable: boolean | null;
+  restAutoMergeRequestPresent: boolean;
+  graphAutoMergeRequestPresent: boolean;
+  repositoryAllowsAutoMerge: boolean;
+  isInMergeQueue: boolean;
+  isMergeQueueEnabled: boolean;
+  mergeQueuePresent: boolean;
+  mergeQueueEntryPresent: boolean;
+  mergeStateStatus: string;
+  activeMergeQueueRuleCount: number;
   merged: boolean;
   mergedAt: string | null;
   mergeCommitSha: string | null;
@@ -417,6 +426,175 @@ export interface TrustedPullRequestSnapshot {
   baseSha: string;
   baseRef: string;
   baseRepository: string;
+}
+
+const safeMergeStateStatuses = new Set([
+  "BEHIND",
+  "BLOCKED",
+  "CLEAN",
+  "DIRTY",
+  "DRAFT",
+  "HAS_HOOKS",
+  "UNKNOWN",
+  "UNSTABLE",
+]);
+
+export function parseTrustedRepositoryAllowsAutoMerge(
+  value: unknown,
+  expectedRepository: string,
+): boolean {
+  if (
+    !isObject(value) ||
+    value.full_name !== expectedRepository ||
+    value.default_branch !== "main" ||
+    typeof value.allow_auto_merge !== "boolean"
+  ) {
+    throw new Error(
+      "trusted repository auto-merge policy readback is missing or malformed.",
+    );
+  }
+  return value.allow_auto_merge;
+}
+
+export function parseTrustedRestAutoMergeRequestPresent(
+  value: unknown,
+): boolean {
+  if (
+    !isObject(value) ||
+    !("auto_merge" in value) ||
+    (value.auto_merge !== null && !isObject(value.auto_merge))
+  ) {
+    throw new Error(
+      "trusted REST pull-request auto_merge readback is missing or malformed.",
+    );
+  }
+  return value.auto_merge !== null;
+}
+
+export interface TrustedPullRequestMergeAutomationGraphqlReadback {
+  graphHeadSha: string;
+  graphBaseSha: string;
+  graphAutoMergeRequestPresent: boolean;
+  isInMergeQueue: boolean;
+  isMergeQueueEnabled: boolean;
+  mergeQueuePresent: boolean;
+  mergeQueueEntryPresent: boolean;
+  mergeStateStatus: string;
+}
+
+export function parseTrustedPullRequestMergeAutomationGraphql(
+  value: unknown,
+  expectedRepository: string,
+  expectedPullRequestNumber: number,
+): TrustedPullRequestMergeAutomationGraphqlReadback {
+  if (!isObject(value) || "errors" in value) {
+    throw new Error("trusted pull-request merge-automation query failed.");
+  }
+  const data = isObject(value.data) ? value.data : {};
+  const repository = isObject(data.repository) ? data.repository : {};
+  const pull = isObject(repository.pullRequest)
+    ? repository.pullRequest
+    : {};
+  if (
+    repository.nameWithOwner !== expectedRepository ||
+    pull.number !== expectedPullRequestNumber ||
+    !("autoMergeRequest" in pull) ||
+    (pull.autoMergeRequest !== null && !isObject(pull.autoMergeRequest)) ||
+    typeof pull.isInMergeQueue !== "boolean" ||
+    typeof pull.isMergeQueueEnabled !== "boolean" ||
+    !("mergeQueue" in pull) ||
+    (pull.mergeQueue !== null && !isObject(pull.mergeQueue)) ||
+    !("mergeQueueEntry" in pull) ||
+    (pull.mergeQueueEntry !== null && !isObject(pull.mergeQueueEntry)) ||
+    typeof pull.mergeStateStatus !== "string"
+  ) {
+    throw new Error(
+      "trusted pull-request merge-automation readback is missing or malformed.",
+    );
+  }
+  return {
+    graphHeadSha: commitAt(pull.headRefOid, "pull.headRefOid"),
+    graphBaseSha: commitAt(pull.baseRefOid, "pull.baseRefOid"),
+    graphAutoMergeRequestPresent: pull.autoMergeRequest !== null,
+    isInMergeQueue: pull.isInMergeQueue,
+    isMergeQueueEnabled: pull.isMergeQueueEnabled,
+    mergeQueuePresent: pull.mergeQueue !== null,
+    mergeQueueEntryPresent: pull.mergeQueueEntry !== null,
+    mergeStateStatus: pull.mergeStateStatus,
+  };
+}
+
+export function assertTrustedPullRequestRevisionReadback(
+  restHeadSha: unknown,
+  restBaseSha: unknown,
+  graphHeadSha: unknown,
+  graphBaseSha: unknown,
+): void {
+  const restHead = commitAt(restHeadSha, "REST pull.head.sha");
+  const restBase = commitAt(restBaseSha, "REST pull.base.sha");
+  const graphHead = commitAt(graphHeadSha, "GraphQL pull.headRefOid");
+  const graphBase = commitAt(graphBaseSha, "GraphQL pull.baseRefOid");
+  if (restHead !== graphHead || restBase !== graphBase) {
+    throw new Error(
+      "REST and GraphQL pull-request revisions changed during merge-automation readback.",
+    );
+  }
+}
+
+export function activeMergeQueueRuleCountFromGithubPages(
+  pages: readonly unknown[],
+): number {
+  if (pages.length === 0) {
+    throw new Error("active branch-rule readback has no pages.");
+  }
+  let count = 0;
+  for (const [pageIndex, page] of pages.entries()) {
+    if (!Array.isArray(page) || page.length > 100) {
+      throw new Error(`active branch-rule page ${pageIndex + 1} is malformed.`);
+    }
+    for (const [ruleIndex, rule] of page.entries()) {
+      if (!isObject(rule) || typeof rule.type !== "string") {
+        throw new Error(
+          `active branch rule ${pageIndex + 1}:${ruleIndex + 1} is malformed.`,
+        );
+      }
+      if (rule.type === "merge_queue") count += 1;
+    }
+  }
+  return count;
+}
+
+export function assertTrustedIndependentMergeAutomationDisabled(
+  pull: TrustedPullRequestSnapshot,
+): void {
+  const booleanFields = [
+    pull.restAutoMergeRequestPresent,
+    pull.graphAutoMergeRequestPresent,
+    pull.repositoryAllowsAutoMerge,
+    pull.isInMergeQueue,
+    pull.isMergeQueueEnabled,
+    pull.mergeQueuePresent,
+    pull.mergeQueueEntryPresent,
+  ];
+  if (
+    booleanFields.some((value) => typeof value !== "boolean") ||
+    typeof pull.mergeStateStatus !== "string" ||
+    !safeMergeStateStatuses.has(pull.mergeStateStatus) ||
+    !Number.isInteger(pull.activeMergeQueueRuleCount) ||
+    pull.activeMergeQueueRuleCount < 0 ||
+    pull.restAutoMergeRequestPresent ||
+    pull.graphAutoMergeRequestPresent ||
+    pull.repositoryAllowsAutoMerge ||
+    pull.isInMergeQueue ||
+    pull.isMergeQueueEnabled ||
+    pull.mergeQueuePresent ||
+    pull.mergeQueueEntryPresent ||
+    pull.activeMergeQueueRuleCount !== 0
+  ) {
+    throw new Error(
+      "trusted controller requires repository auto-merge disabled and no PR auto-merge, merge queue, merge group, or active merge-queue rule.",
+    );
+  }
 }
 
 export interface TrustedCheckRunSnapshot {
@@ -720,6 +898,7 @@ export function validateTrustedReleaseInitializationRequest(
   }
   const candidate = snapshot.candidateContract;
   const pull = snapshot.candidatePullRequest;
+  assertTrustedIndependentMergeAutomationDisabled(pull);
   if (
     pull.number !== request.pullRequestNumber ||
     pull.state !== "open" ||
@@ -865,6 +1044,7 @@ const assertPremergePullRequest = (
   snapshot: TrustedControllerSnapshot,
 ): void => {
   const pull = snapshot.pullRequest;
+  assertTrustedIndependentMergeAutomationDisabled(pull);
   if (
     pull.state !== "open" ||
     pull.merged ||
@@ -987,6 +1167,7 @@ export function validateTrustedAppendRequest(
   commentCreatedAt: string = event.occurredAt,
 ): string {
   const state = validateSnapshotIdentity(request, snapshot);
+  assertTrustedIndependentMergeAutomationDisabled(snapshot.pullRequest);
   if (isSeedPendingRelease(snapshot.contract)) {
     if (
       !isMaterializedReleaseSeed(snapshot.contract) ||

@@ -54,12 +54,18 @@ import {
   type ReleaseTransitionEvent,
 } from "./release-ledger";
 import {
+  activeMergeQueueRuleCountFromGithubPages,
   assertExactSuccessorOperationBase,
+  assertTrustedIndependentMergeAutomationDisabled,
   assertTrustedBoundaryFileUnchanged,
   assertTrustedMergeWorkflowOrigin,
+  assertTrustedPullRequestRevisionReadback,
   classifyTrustedMergeRefState,
   materializeTrustedAppendEvent,
   mergeEventFor,
+  parseTrustedPullRequestMergeAutomationGraphql,
+  parseTrustedRepositoryAllowsAutoMerge,
+  parseTrustedRestAutoMergeRequestPresent,
   parseTrustedControllerRequest,
   trustedAppendAppliedState,
   trustedControllerOperationId,
@@ -78,10 +84,15 @@ import {
   type TrustedControllerSnapshot,
   type TrustedMergeRequest,
   type TrustedInitializeReleaseRequest,
+  type TrustedPullRequestSnapshot,
   type TrustedReviewThreadSnapshot,
 } from "./trusted-release-controller-core";
 
 const root = resolve(import.meta.dirname, "../..");
+const trustedControllerRunnerSource = readFileSync(
+  resolve(root, "scripts/src/run-trusted-release-controller.ts"),
+  "utf8",
+);
 const currentContract = parseReleaseContract(
   JSON.parse(
     readFileSync(
@@ -228,6 +239,15 @@ const premergePull = {
   state: "open" as const,
   draft: false,
   mergeable: true,
+  restAutoMergeRequestPresent: false,
+  graphAutoMergeRequestPresent: false,
+  repositoryAllowsAutoMerge: false,
+  isInMergeQueue: false,
+  isMergeQueueEnabled: false,
+  mergeQueuePresent: false,
+  mergeQueueEntryPresent: false,
+  mergeStateStatus: "CLEAN",
+  activeMergeQueueRuleCount: 0,
   merged: false,
   mergedAt: null,
   mergeCommitSha: null,
@@ -530,6 +550,272 @@ function expectAccept(name: string, action: () => unknown): void {
     });
   }
 }
+
+const fullNonQueueRulePage = Array.from({ length: 100 }, () => ({
+  type: "required_status_checks",
+}));
+if (
+  activeMergeQueueRuleCountFromGithubPages([
+    fullNonQueueRulePage,
+    [{ type: "merge_queue" }],
+  ]) !== 1
+) {
+  throw new Error("a later-page active merge-queue rule was not detected.");
+}
+expectReject("malformed active branch rule", () =>
+  activeMergeQueueRuleCountFromGithubPages([[{ id: 1 }]]),
+);
+expectReject("missing active branch-rule page", () =>
+  activeMergeQueueRuleCountFromGithubPages([]),
+);
+expectReject("oversized active branch-rule page", () =>
+  activeMergeQueueRuleCountFromGithubPages([
+    Array.from({ length: 101 }, () => ({ type: "required_status_checks" })),
+  ]),
+);
+
+if (
+  parseTrustedRepositoryAllowsAutoMerge(
+    {
+      full_name: contract.mutableStateAuthority.repository,
+      default_branch: "main",
+      allow_auto_merge: false,
+    },
+    contract.mutableStateAuthority.repository,
+  ) !== false ||
+  parseTrustedRestAutoMergeRequestPresent({ auto_merge: null }) !== false
+) {
+  throw new Error("safe repository/REST auto-merge readback drifted.");
+}
+expectReject("missing REST auto_merge readback", () =>
+  parseTrustedRestAutoMergeRequestPresent({}),
+);
+expectReject("malformed REST auto_merge readback", () =>
+  parseTrustedRestAutoMergeRequestPresent({ auto_merge: true }),
+);
+expectReject("missing repository allow_auto_merge readback", () =>
+  parseTrustedRepositoryAllowsAutoMerge(
+    {
+      full_name: contract.mutableStateAuthority.repository,
+      default_branch: "main",
+    },
+    contract.mutableStateAuthority.repository,
+  ),
+);
+
+const safeGraphAutomationReadback = {
+  data: {
+    repository: {
+      nameWithOwner: contract.mutableStateAuthority.repository,
+      pullRequest: {
+        number: premergePull.number,
+        headRefOid: candidate,
+        baseRefOid: base,
+        autoMergeRequest: null,
+        isInMergeQueue: false,
+        isMergeQueueEnabled: false,
+        mergeQueue: null,
+        mergeQueueEntry: null,
+        mergeStateStatus: "CLEAN",
+      },
+    },
+  },
+};
+parseTrustedPullRequestMergeAutomationGraphql(
+  safeGraphAutomationReadback,
+  contract.mutableStateAuthority.repository,
+  premergePull.number,
+);
+expectReject("GraphQL merge-automation errors", () =>
+  parseTrustedPullRequestMergeAutomationGraphql(
+    { ...safeGraphAutomationReadback, errors: [{ message: "denied" }] },
+    contract.mutableStateAuthority.repository,
+    premergePull.number,
+  ),
+);
+expectReject("GraphQL null pull request", () =>
+  parseTrustedPullRequestMergeAutomationGraphql(
+    {
+      data: {
+        repository: {
+          nameWithOwner: contract.mutableStateAuthority.repository,
+          pullRequest: null,
+        },
+      },
+    },
+    contract.mutableStateAuthority.repository,
+    premergePull.number,
+  ),
+);
+for (const missingField of [
+  "headRefOid",
+  "baseRefOid",
+  "autoMergeRequest",
+  "isInMergeQueue",
+  "isMergeQueueEnabled",
+  "mergeQueue",
+  "mergeQueueEntry",
+  "mergeStateStatus",
+] as const) {
+  expectReject(`GraphQL missing ${missingField}`, () => {
+    const fixture = structuredClone(safeGraphAutomationReadback);
+    delete fixture.data.repository.pullRequest[missingField];
+    return parseTrustedPullRequestMergeAutomationGraphql(
+      fixture,
+      contract.mutableStateAuthority.repository,
+      premergePull.number,
+    );
+  });
+}
+assertTrustedPullRequestRevisionReadback(candidate, base, candidate, base);
+expectReject("REST/GraphQL head OID mismatch", () =>
+  assertTrustedPullRequestRevisionReadback(candidate, base, replacement, base),
+);
+expectReject("malformed GraphQL base OID", () =>
+  assertTrustedPullRequestRevisionReadback(candidate, base, candidate, "bad"),
+);
+
+const unsafeAutomationPulls: ReadonlyArray<
+  readonly [string, TrustedPullRequestSnapshot]
+> = [
+  [
+    "REST auto-merge request",
+    { ...premergePull, restAutoMergeRequestPresent: true },
+  ],
+  [
+    "GraphQL auto-merge request",
+    { ...premergePull, graphAutoMergeRequestPresent: true },
+  ],
+  [
+    "repository auto-merge policy",
+    { ...premergePull, repositoryAllowsAutoMerge: true },
+  ],
+  ["merge-queue membership", { ...premergePull, isInMergeQueue: true }],
+  ["merge-queue enablement", { ...premergePull, isMergeQueueEnabled: true }],
+  ["merge queue object", { ...premergePull, mergeQueuePresent: true }],
+  [
+    "merge queue entry",
+    { ...premergePull, mergeQueueEntryPresent: true },
+  ],
+  [
+    "unknown merge state",
+    { ...premergePull, mergeStateStatus: "FUTURE_QUEUE_STATE" },
+  ],
+  [
+    "active merge-queue branch rule",
+    { ...premergePull, activeMergeQueueRuleCount: 1 },
+  ],
+];
+for (const [name, pullRequest] of unsafeAutomationPulls) {
+  expectReject(name, () =>
+    assertTrustedIndependentMergeAutomationDisabled(pullRequest),
+  );
+  expectReject(`${name} before merge CAS`, () =>
+    validateTrustedMergeRequest(
+      request,
+      { ...snapshot, pullRequest },
+      checkpoint,
+      checks,
+      noThreads,
+    ),
+  );
+}
+expectAccept("clean first read then unsafe final pre-CAS read", () => {
+  validateTrustedMergeRequest(
+    request,
+    snapshot,
+    checkpoint,
+    checks,
+    noThreads,
+  );
+  let pushReached = false;
+  try {
+    validateTrustedMergeRequest(
+      request,
+      {
+        ...snapshot,
+        pullRequest: { ...premergePull, isInMergeQueue: true },
+      },
+      checkpoint,
+      checks,
+      noThreads,
+    );
+    pushReached = true;
+  } catch {
+    // Expected: the controller validates the final read before invoking git.
+  }
+  if (pushReached) {
+    throw new Error("unsafe final merge-queue read reached the ref CAS.");
+  }
+});
+for (const field of [
+  "restAutoMergeRequestPresent",
+  "graphAutoMergeRequestPresent",
+  "repositoryAllowsAutoMerge",
+  "isInMergeQueue",
+  "isMergeQueueEnabled",
+  "mergeQueuePresent",
+  "mergeQueueEntryPresent",
+] as const) {
+  expectReject(`missing ${field}`, () =>
+    assertTrustedIndependentMergeAutomationDisabled({
+      ...premergePull,
+      [field]: undefined,
+    } as unknown as TrustedPullRequestSnapshot),
+  );
+}
+expectReject("malformed active merge-queue count", () =>
+  assertTrustedIndependentMergeAutomationDisabled({
+    ...premergePull,
+    activeMergeQueueRuleCount: -1,
+  }),
+);
+expectReject("noninteger active merge-queue count", () =>
+  assertTrustedIndependentMergeAutomationDisabled({
+    ...premergePull,
+    activeMergeQueueRuleCount: 0.5,
+  }),
+);
+
+expectAccept(
+  "unsafe automation cannot bypass exact repair_locks relock",
+  () => {
+    assertExactReleaseLedgerIssueIdentity(contract, {
+      ...issue,
+      locked: false,
+    });
+    const repairCall = trustedControllerRunnerSource.lastIndexOf(
+      "await repairExactControllerLedgerLocks();",
+    );
+    const repairModeExit = trustedControllerRunnerSource.indexOf(
+      'if (process.env.VEROXA_CONTROLLER_MODE === "repair_locks")',
+      repairCall,
+    );
+    const firstAdmission = trustedControllerRunnerSource.indexOf(
+      'if (request.operation === "initialize_release")',
+      repairModeExit,
+    );
+    const releaseCas = trustedControllerRunnerSource.indexOf(
+      "--force-with-lease=refs/heads/main:",
+      repairModeExit,
+    );
+    const releaseEvent = trustedControllerRunnerSource.indexOf(
+      "await postAuthoritativeLedgerComment(",
+      releaseCas,
+    );
+    if (
+      repairCall < 0 ||
+      repairModeExit <= repairCall ||
+      firstAdmission <= repairModeExit ||
+      releaseCas <= firstAdmission ||
+      releaseEvent <= releaseCas
+    ) {
+      throw new Error(
+        "repair_locks no longer exits after relock and before release admission, CAS, and event append.",
+      );
+    }
+  },
+);
 
 if (
   !isCompletedNonSkippedWorkflowRun({
@@ -1340,6 +1626,31 @@ validateTrustedAppendRequest(
   materializedBlocker,
   blockerBase.occurredAt,
 );
+expectReject("append while PR auto-merge is armed", () =>
+  validateTrustedAppendRequest(
+    appendRequest,
+    {
+      ...snapshot,
+      pullRequest: {
+        ...premergePull,
+        graphAutoMergeRequestPresent: true,
+      },
+    },
+    materializedBlocker,
+    blockerBase.occurredAt,
+  ),
+);
+expectReject("append while merge queue is enabled", () =>
+  validateTrustedAppendRequest(
+    appendRequest,
+    {
+      ...snapshot,
+      pullRequest: { ...premergePull, isMergeQueueEnabled: true },
+    },
+    materializedBlocker,
+    blockerBase.occurredAt,
+  ),
+);
 expectReject("append with stale predecessor", () =>
   validateTrustedAppendRequest(
     appendRequest,
@@ -1579,6 +1890,30 @@ validateTrustedMergeRecovery(
   checks,
   noThreads,
 );
+expectAccept("post-CAS recovery persists despite later auto-merge drift", () =>
+  validateTrustedMergeRecovery(
+    request,
+    {
+      ...recoverySnapshot,
+      pullRequest: { ...mergedPull, repositoryAllowsAutoMerge: true },
+    },
+    checkpoint,
+    checks,
+    noThreads,
+  ),
+);
+expectAccept("post-CAS recovery persists despite later queue drift", () =>
+  validateTrustedMergeRecovery(
+    request,
+    {
+      ...recoverySnapshot,
+      pullRequest: { ...mergedPull, mergeQueueEntryPresent: true },
+    },
+    checkpoint,
+    checks,
+    noThreads,
+  ),
+);
 expectReject("closed unmerged recovery", () =>
   validateTrustedMergeRecovery(
     request,
@@ -1611,6 +1946,17 @@ validateTrustedMergeEventAppend(
   recoverySnapshot,
   mergeEvent,
   mergeEvent.occurredAt,
+);
+expectAccept("exact merge event persists despite later queue drift", () =>
+  validateTrustedMergeEventAppend(
+    request,
+    {
+      ...recoverySnapshot,
+      pullRequest: { ...mergedPull, mergeQueueEntryPresent: true },
+    },
+    mergeEvent,
+    mergeEvent.occurredAt,
+  ),
 );
 expectReject("merge event on stale tail", () =>
   validateTrustedMergeEventAppend(
@@ -1652,6 +1998,18 @@ const databaseRequest = finalizeRequest({
 }) as TrustedAppendRequest;
 expectAccept("postmerge controller append", () =>
   validateTrustedAppendRequest(databaseRequest, mergedSnapshot),
+);
+expectReject("postmerge progression waits for auto-merge remediation", () =>
+  validateTrustedAppendRequest(databaseRequest, {
+    ...mergedSnapshot,
+    pullRequest: { ...mergedPull, repositoryAllowsAutoMerge: true },
+  }),
+);
+expectReject("postmerge progression waits for merge-queue remediation", () =>
+  validateTrustedAppendRequest(databaseRequest, {
+    ...mergedSnapshot,
+    pullRequest: { ...mergedPull, mergeQueueEntryPresent: true },
+  }),
 );
 expectAccept("named v1 controller-install repair may close its bootstrap ledger", () =>
   validateTrustedAppendRequest(databaseRequest, {
@@ -2201,6 +2559,36 @@ expectAccept("v2 successor initialization against a closed predecessor", () => {
     throw new Error("successor initialization did not bind its exact draft.");
   }
 });
+expectReject("successor initialization while PR auto-merge is armed", () =>
+  validateTrustedReleaseInitializationRequest(initializeRequest, {
+    predecessorContract: contract,
+    predecessorIssue: closedIssue,
+    predecessorComments: closedComments,
+    candidateContract: successorSeed,
+    candidatePullRequest: {
+      ...premergePull,
+      number: 224,
+      draft: true,
+      headRef: successorSeed.connectedSystems.github.sourceBranch,
+      restAutoMergeRequestPresent: true,
+    },
+  }),
+);
+expectReject("successor initialization while merge queue is enabled", () =>
+  validateTrustedReleaseInitializationRequest(initializeRequest, {
+    predecessorContract: contract,
+    predecessorIssue: closedIssue,
+    predecessorComments: closedComments,
+    candidateContract: successorSeed,
+    candidatePullRequest: {
+      ...premergePull,
+      number: 224,
+      draft: true,
+      headRef: successorSeed.connectedSystems.github.sourceBranch,
+      isMergeQueueEnabled: true,
+    },
+  }),
+);
 const initializationPlan = validateTrustedReleaseInitializationRequest(
   initializeRequest,
   {

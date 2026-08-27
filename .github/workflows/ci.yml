@@ -18,6 +18,10 @@ on:
       - reopened
       - converted_to_draft
       - ready_for_review
+      - auto_merge_enabled
+      - auto_merge_disabled
+      - enqueued
+      - dequeued
     branches:
       - main
   push:
@@ -48,6 +52,12 @@ jobs:
 
       - name: Verify pristine exact checkout
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA" && test -z "$(git status --porcelain --untracked-files=all)"
+
+      - name: Reject independent GitHub merge automation
+        env:
+          VEROXA_PULL_REQUEST_ACTION: ${{ github.event.action }}
+          VEROXA_PULL_REQUEST_AUTO_MERGE_DISABLED: ${{ github.event_name != 'pull_request' || github.event.pull_request.auto_merge == null }}
+        run: test "$VEROXA_PULL_REQUEST_ACTION" != "auto_merge_enabled" && test "$VEROXA_PULL_REQUEST_ACTION" != "enqueued" && test "$VEROXA_PULL_REQUEST_AUTO_MERGE_DISABLED" = "true"
 
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
