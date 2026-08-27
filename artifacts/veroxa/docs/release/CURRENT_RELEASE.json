@@ -1,38 +1,26 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "recordKind": "veroxa_release_contract",
-  "releaseId": "release-controller-v1-20260826",
-  "createdAt": "2026-08-26T01:58:47Z",
+  "releaseId": "momo-upload-ready-reliability-20260827",
+  "createdAt": "2026-08-27T21:34:29Z",
   "mutableStateAuthority": {
     "kind": "github_issue",
     "repository": "farazmunirgohar-vxa/Veroxa",
-    "issueNumber": 222,
-    "url": "https://github.com/farazmunirgohar-vxa/Veroxa/issues/222",
+    "issueNumber": 0,
+    "url": "https://github.com/farazmunirgohar-vxa/Veroxa/issues/0",
     "eventMarker": "veroxa-release-transition:v1",
-    "issueBodySha256": "b3ac94a50c8e9d251aad62f05beabf96449e96aab4301a432aaab5dea6281ae5",
-    "genesisCommentId": 5419765883,
-    "genesisEventSha256": "e315a47e06d322663112825898f6579901aa0643c0edf0a3a7257d53fdce736a",
+    "issueBodySha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "genesisCommentId": 0,
+    "genesisEventSha256": "0000000000000000000000000000000000000000000000000000000000000000",
     "durablePrefixAnchor": {
-      "eventCount": 12,
-      "finalCommentId": 5420576281,
-      "finalEventSha256": "4c4b246b6752bfbfc6a625f83b3b034ec3368e79914f5d6e5f29ef567fc0ad66",
-      "checkpointContinuityStartedAt": "2026-08-26T03:18:14Z"
+      "eventCount": 0,
+      "finalCommentId": 0,
+      "finalEventSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "checkpointContinuityStartedAt": "2026-08-27T21:34:29Z"
     },
-    "durableCheckpointHighWater": {
-      "runId": 32930071911,
-      "runAttempt": 1,
-      "checkRunId": 98060481255,
-      "artifactId": 9592901228,
-      "artifactName": "veroxa-release-checkpoint-v1-release-controller-v1-20260826-8eae551a29df55f1e2caac1cee15c6d04115e8b1-32930071911-1",
-      "artifactDigest": "sha256:d6725ec8e07342df23505bd21e0cb5948ef166ff929a978c4ec07a61fa97705e",
-      "headSha": "8eae551a29df55f1e2caac1cee15c6d04115e8b1",
-      "contractSha256": "b91dd3c29f7d68145cbf1c65ba60b536c59bb5d16cfa39923a199883dec76642",
-      "eventCount": 12,
-      "finalCommentId": 5420576281,
-      "finalEventSha256": "4c4b246b6752bfbfc6a625f83b3b034ec3368e79914f5d6e5f29ef567fc0ad66"
-    }
+    "durableCheckpointHighWater": null
   },
-  "outcome": "Make each Veroxa production task advance through one durable, evidence-backed release ledger without refresh-driven reconstruction.",
+  "outcome": "Make Momo media uploads reach durable intake promptly and advance independently through recoverable processing to Veroxa Ready.",
   "requiredGates": [
     "planned",
     "built",
@@ -44,24 +32,28 @@
     "closed"
   ],
   "acceptanceCriteria": [
-    "One immutable release contract points to one mutable GitHub issue ledger.",
-    "Gate transitions are ordered, BLOCKED is sticky until typed recovery, and each completed gate has evidence.",
-    "Every successful canonical CI checkpoint extends the pinned durable ledger prefix and is revalidated before replacement.",
-    "A main-sourced owner-triggered serialized controller uploads immutable intent, revalidates exact live identity and attestations, advances main by expected-base ref compare-and-swap, and reconciles partial success idempotently.",
-    "CI, Sites Verify, Supabase Verify, and Veroxa Verify pass on the unchanged candidate head.",
-    "An independent exact-head reviewer reports no remaining critical, high, or actionable issue.",
-    "GitHub main, production Supabase, and the live Sites source are reconciled before closeout.",
-    "Client, Team, and Admin authority remain distinct and tested in their proper layers.",
-    "Momo's verified owner and all owner-confirmed restaurant truth remain intact.",
-    "Connected platforms do not gate media intake or private Veroxa preparation.",
-    "Provider writes, replies, website writes, scheduling, publishing, and other external actions remain locked."
+    "Upload acknowledgment requires both immutable private Storage and durable recoverable intake state.",
+    "A normal healthy upload receives prompt acknowledgment without waiting for downstream image or AI processing.",
+    "Processing continues after browser close, navigation, refresh, suspension, or post-acknowledgment network loss.",
+    "Stored objects missing registration are reconciled deterministically without asking Momo to repeat completed work.",
+    "Retries reconcile the same upload and do not duplicate media records, AI charges, derivatives, content packages, or Ready transitions.",
+    "Every processing stage is durable, idempotent, retryable with bounded policy, and terminally visible as Needs Attention when recovery is exhausted.",
+    "The immutable original remains private and preserved while RLS, membership isolation, rights, and service-role boundaries stay intact.",
+    "Connected platforms are not required for upload, preparation, verification, enhancement, content work, or Veroxa Ready.",
+    "Successful media completes verification, assessment, safe enhancement or repair, platform variants, SEO and copy preparation, and Ready validation.",
+    "Team receives exception-first diagnostics plus original, edited outputs, changes made, SEO work, and typed approve or reject controls.",
+    "Momo receives simple nontechnical Upload Complete, Checking, Preparing, Veroxa Ready, or Needs Attention states.",
+    "Rights revocation, discarded-byte policy, duplicate policy, and immutable-original guarantees remain correct under recovery and retry.",
+    "No external publishing, scheduling, messaging, review reply, website write, advertising action, or unrelated provider write occurs.",
+    "Required type, unit, integration, media lifecycle, RLS, browser, build, and Veroxa verification gates pass on the exact candidate head.",
+    "Production readback verifies the tested Upload-to-Ready behavior without invasive recovery or external publication."
   ],
   "connectedSystems": {
     "github": {
       "repository": "farazmunirgohar-vxa/Veroxa",
       "branch": "main",
-      "pullRequestNumber": 223,
-      "sourceBranch": "fix/release-controller-v1-20260826"
+      "pullRequestNumber": 228,
+      "sourceBranch": "fix/momo-upload-ready-reliability-20260827"
     },
     "supabase": {
       "projectId": "mwqkhsvdezeykdpqhqec",
@@ -90,7 +82,7 @@
     "requestMarker": "veroxa-controller-request:v1",
     "provenanceEvidenceKind": "controller_operation",
     "provenanceArtifactPrefix": "veroxa-controller-operation-v1",
-    "bootstrapOwnerEventsAllowedThroughMerge": true,
+    "bootstrapOwnerEventsAllowedThroughMerge": false,
     "controllerRequiredAfterMerge": true
   },
   "authorityContract": {
@@ -119,5 +111,10 @@
     "unchangedPlatformsRequireReadback": true,
     "secretsAndPrivatePayloadsForbidden": true,
     "ledgerTailBoundIntoAttestation": true
+  },
+  "initialization": {
+    "schemaVersion": 1,
+    "recordKind": "veroxa_release_initialization",
+    "state": "seed_pending"
   }
 }
