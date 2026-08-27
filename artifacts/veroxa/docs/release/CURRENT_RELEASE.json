@@ -13,12 +13,25 @@
     "genesisCommentId": 5445615106,
     "genesisEventSha256": "17b6227b98e6358240f896e7249f70c4005e2ab1d474b110a038c30e256ee5ad",
     "durablePrefixAnchor": {
-      "eventCount": 1,
-      "finalCommentId": 5445615106,
-      "finalEventSha256": "17b6227b98e6358240f896e7249f70c4005e2ab1d474b110a038c30e256ee5ad",
+      "eventCount": 2,
+      "finalCommentId": 5445934111,
+      "finalEventSha256": "dd180ee97a2eaa6cdd35415ebfd86b5e31b6b8a8ab5256c56252e25319a7e95e",
       "checkpointContinuityStartedAt": "2026-08-27T21:47:59.366Z"
     },
-    "durableCheckpointHighWater": null
+    "durableCheckpointHighWater": {
+      "runId": 33122167898,
+      "runAttempt": 3,
+      "checkRunId": 98693323379,
+      "artifactId": 9667106350,
+      "artifactName": "veroxa-release-checkpoint-v1-momo-upload-ready-reliability-20260827-7cd866ebe7b9fa3c739569b0ff5e7c624f4b28fd-33122167898-3",
+      "artifactDigest": "sha256:14c964f75d0c4a295e284cfd92e297bc4cd0d1d1de45085989fabbad43448ae0",
+      "workflowHeadSha": "7cd866ebe7b9fa3c739569b0ff5e7c624f4b28fd",
+      "releaseCandidateHeadSha": "7cd866ebe7b9fa3c739569b0ff5e7c624f4b28fd",
+      "contractSha256": "6a998f4c327a17170e78920f14d844d5a2669e3a92ee5385370ee7c12ae7c4f8",
+      "eventCount": 2,
+      "finalCommentId": 5445934111,
+      "finalEventSha256": "dd180ee97a2eaa6cdd35415ebfd86b5e31b6b8a8ab5256c56252e25319a7e95e"
+    }
   },
   "outcome": "Make Momo media uploads reach durable intake promptly and advance independently through recoverable processing to Veroxa Ready.",
   "requiredGates": [
@@ -115,7 +128,7 @@
   "initialization": {
     "schemaVersion": 1,
     "recordKind": "veroxa_release_initialization",
-    "state": "seed_pending",
+    "state": "initialized",
     "initializationKey": "f9aa2ef5559cb23527d14cb45b65142ee1680666146821ef72251ccf87e5c222",
     "operationId": "c015b8d206929e2a0d136072233aa3ce64a840471530ba112f83cb49955995cd",
     "requestSha256": "82bbebec35a7a36c2340242514e159685f2855023a0e36c9e94174ca74418a0e",

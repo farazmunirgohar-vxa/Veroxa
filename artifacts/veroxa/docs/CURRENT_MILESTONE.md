@@ -10,11 +10,12 @@ candidate, and blocker state. The repository retains compact immutable release
 identity and snapshot evidence, never a second mutable gate ledger.
 
 The controller-install predecessor (#222) is closed and has one exact successor
-reservation. The controller created and locked issue #229, then authored its one
-`planned/WORKING` genesis event at sequence 0. Draft PR #228 carries the
-materialized protocol-v2 `seed_pending` receipt. Its durable checkpoint
-high-water remains null until the exact `planned -> built` controller operation
-obtains and pins the first valid checkpoint.
+reservation. The controller created and locked issue #229, authored its
+`planned/WORKING` genesis, and advanced the exact candidate to `built/WORKING`.
+Draft PR #228 carries the materialized protocol-v2 `initialized` receipt and a
+non-null split-head high-water pinned to the first valid CI checkpoint. The
+ledger remains authoritative for the exact current sequence and candidate, and
+every replacement head must use the same-gate blocker/recovery path.
 
 No product code, Supabase migration, Sites deployment, customer media,
 publishing path, or provider action changed during successor initialization.

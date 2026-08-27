@@ -97,7 +97,7 @@ The active v2 ledger is `https://github.com/farazmunirgohar-vxa/Veroxa/issues/22
 
 ## Successor release initialization
 
-The controller-install predecessor (#222) is terminal, locked, and reserved by the active successor. The successor ledger (#229) has one controller-authored `planned/WORKING` genesis at sequence 0, and its source contract is a materialized protocol-v2 `seed_pending` receipt with null high-water.
+The controller-install predecessor (#222) is terminal, locked, and reserved by the active successor. The successor ledger (#229) is controller-authored and at `built/WORKING`; its source contract carries a materialized protocol-v2 `initialized` receipt with a non-null split-head checkpoint high-water. Read the ledger for the exact current sequence and candidate, and use the required same-gate blocker/recovery path for every replacement head.
 
 After `closed`, one same-repository draft PR carries a protocol-v2
 `seed_pending` contract with zero placeholders and null high-water; it cannot
