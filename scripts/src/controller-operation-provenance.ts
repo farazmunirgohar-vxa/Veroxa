@@ -9,7 +9,7 @@ export interface ControllerOperationIntent {
   operationId: string;
   requestSha256: string;
   releaseId: string;
-  operation: "append_event" | "merge";
+  operation: "append_event" | "merge" | "initialize_release";
   runId: number;
   runAttempt: number;
   workflowSha: string;
@@ -25,6 +25,12 @@ const commitPattern = /^[a-f0-9]{40}$/;
 const digestPattern = /^[a-f0-9]{64}$/;
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+export const isCompletedNonSkippedWorkflowRun = (value: unknown): boolean =>
+  isObject(value) &&
+  value.status === "completed" &&
+  typeof value.conclusion === "string" &&
+  value.conclusion !== "skipped";
 const exactKeys = (
   value: Record<string, unknown>,
   keys: readonly string[],
@@ -84,7 +90,9 @@ export function parseControllerOperationIntent(
   if (
     value.schemaVersion !== 1 ||
     value.recordKind !== "veroxa_controller_operation_intent" ||
-    (value.operation !== "append_event" && value.operation !== "merge") ||
+    (value.operation !== "append_event" &&
+      value.operation !== "merge" &&
+      value.operation !== "initialize_release") ||
     value.actorLogin !== "farazmunirgohar-vxa" ||
     value.actorId !== 287048686 ||
     value.triggeringActorLogin !== "farazmunirgohar-vxa" ||

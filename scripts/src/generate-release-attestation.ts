@@ -7,10 +7,14 @@ import {
   resolveAttestationGitIdentity,
   type AttestationGitReader,
 } from "./release-attestation-core";
-import { parseReleaseCheckpointEnvelope } from "./release-checkpoint-artifact";
+import {
+  assertReleaseCheckpointPostmergeIdentity,
+  parseReleaseCheckpointEnvelope,
+} from "./release-checkpoint-artifact";
 import { parseReleaseCheckpointAdmission } from "./release-checkpoint";
 import { parseReleaseContract } from "./release-controller";
 import { parseReleaseLedgerTailCommitment } from "./release-ledger";
+import { isOneTimeControllerInstallRelease } from "./one-time-controller-install";
 
 const root = resolve(import.meta.dirname, "../..");
 const runGit = (args: string[]): string =>
@@ -119,7 +123,7 @@ if (
   admission.releaseCandidateHead !== ledgerTail.candidateHead ||
   admission.eventName !== git.eventName ||
   admission.workflowHead !== git.candidateHead ||
-  admission.schemaVersion !== 2 ||
+  admission.schemaVersion !== 3 ||
   admission.baseCommit !== git.baseCommit
 ) {
   throw new Error(
@@ -136,12 +140,22 @@ if (
 }
 if (
   admission.admissionClass === "postmerge_evidence" &&
-  (ledgerTail.mergeCommit !== admission.integrationCommit ||
-    admission.integrationCommit !== git.checkoutCommit)
+  admission.postmergeBinding?.kind ===
+    "one_time_controller_install_descendant" &&
+  !isOneTimeControllerInstallRelease(contract)
 ) {
   throw new Error(
-    "Postmerge checkpoint does not bind live main to typed merge evidence.",
+    "Moved-main checkpoint generation is restricted to the exact named controller install.",
   );
+}
+if (admission.admissionClass === "postmerge_evidence") {
+  assertReleaseCheckpointPostmergeIdentity({
+    releaseId: contract.releaseId,
+    ledgerUrl: contract.mutableStateAuthority.url,
+    ledgerTail,
+    admission,
+    checkoutCommit: git.checkoutCommit,
+  });
 }
 const sitesFiles = trackedFilesAt(git.candidateHead, "artifacts/veroxa-sites");
 const rootMigrationFiles = trackedFilesAt(

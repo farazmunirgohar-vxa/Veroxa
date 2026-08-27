@@ -53,6 +53,55 @@ interface CheckpointSourceDigest {
   sha256: string;
 }
 
+export const assertReleaseCheckpointPostmergeIdentity = (input: {
+  releaseId: string;
+  ledgerUrl: string;
+  ledgerTail: ReleaseLedgerTailCommitment;
+  admission: ReleaseCheckpointAdmission;
+  checkoutCommit: string;
+}): void => {
+  const { releaseId, ledgerUrl, ledgerTail, admission, checkoutCommit } =
+    input;
+  const binding = admission.postmergeBinding;
+  if (
+    admission.admissionClass !== "postmerge_evidence" ||
+    binding === null
+  ) {
+    throw new Error("postmerge checkpoint lacks its typed merge binding.");
+  }
+  if (binding.kind === "exact_integration") {
+    if (
+      ledgerTail.mergeCommit !== admission.integrationCommit ||
+      admission.integrationCommit !== checkoutCommit
+    ) {
+      throw new Error("postmerge checkpoint gate identity is invalid.");
+    }
+    return;
+  }
+  if (
+    admission.schemaVersion !== 3 ||
+    releaseId !== "release-controller-v1-20260826" ||
+    ledgerUrl !==
+      "https://github.com/farazmunirgohar-vxa/Veroxa/issues/222" ||
+    ledgerTail.issueNumber !== 222 ||
+    admission.repository !== "farazmunirgohar-vxa/Veroxa" ||
+    admission.pullRequestNumber !== 223 ||
+    binding.releaseId !== releaseId ||
+    binding.issueNumber !== ledgerTail.issueNumber ||
+    binding.pullRequestNumber !== admission.pullRequestNumber ||
+    binding.historicalMergeCommit !== ledgerTail.mergeCommit ||
+    binding.descendantCommit !== admission.integrationCommit ||
+    binding.descendantCommit !== admission.workflowHead ||
+    binding.descendantCommit !== checkoutCommit ||
+    binding.historicalMergeCommit === binding.descendantCommit ||
+    binding.ancestorVerified !== true
+  ) {
+    throw new Error(
+      "one-time controller-install checkpoint binding is not exact.",
+    );
+  }
+};
+
 const sha256Pattern = /^[a-f0-9]{64}$/;
 const commitPattern = /^[a-f0-9]{40}$/;
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -259,14 +308,21 @@ export function parseReleaseCheckpointEnvelope(
         "reviewed candidate checkpoint gate identity is invalid.",
       );
     }
-  } else if (
-    releaseStages.indexOf(ledgerTail.currentGate) <
-      releaseStages.indexOf("merged") ||
-    ledgerTail.status === "BLOCKED" ||
-    ledgerTail.mergeCommit !== admission.integrationCommit ||
-    admission.integrationCommit !== git.checkoutCommit
-  ) {
-    throw new Error("postmerge checkpoint gate identity is invalid.");
+  } else {
+    if (
+      releaseStages.indexOf(ledgerTail.currentGate) <
+        releaseStages.indexOf("merged") ||
+      ledgerTail.status === "BLOCKED"
+    ) {
+      throw new Error("postmerge checkpoint gate identity is invalid.");
+    }
+    assertReleaseCheckpointPostmergeIdentity({
+      releaseId,
+      ledgerUrl,
+      ledgerTail,
+      admission,
+      checkoutCommit: git.checkoutCommit,
+    });
   }
   if (
     releaseId !== ledgerTail.releaseId ||
@@ -284,7 +340,7 @@ export function parseReleaseCheckpointEnvelope(
     (!git.integrationParentsVerified ||
       git.checkoutCommit === git.candidateHead ||
       git.baseCommit === null ||
-      (admission.schemaVersion === 2 &&
+      (admission.schemaVersion !== 1 &&
         admission.baseCommit !== git.baseCommit))
   ) {
     throw new Error(

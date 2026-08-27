@@ -1,8 +1,7 @@
 # Veroxa Operating Contract
 
-This file contains current instructions only. Dated narratives and retired
-release guards remain available in Git history and immutable closeouts; they do
-not override this contract.
+This file contains current instructions only; dated narratives and retired guards
+remain in history and immutable closeouts but do not override this contract.
 
 ## Authority order
 
@@ -62,10 +61,9 @@ Rules:
 - A `BLOCKED` gate is sticky. It can only receive another same-gate blocker,
   its schema-defined same-gate recovery, or the controlled
   `reviewed/BLOCKED -> built/WORKING` replacement reset; it cannot advance.
-- CI must prove the contract prefix and latest successful canonical CI
-  checkpoint are prefixes of the final live chain. The contract's
-  `durableCheckpointHighWater` must advance to the last accepted hosted
-  checkpoint before any replacement candidate; deletion of that recorded run,
+- CI must prove the contract prefix, static checkpoint floor, and latest
+  successful canonical CI checkpoint are prefixes of the final live chain. The
+  `durableCheckpointHighWater` pins the accepted floor before replacement; deletion of its run,
   check, or artifact is a blocker, never permission to fall back. Re-runs must
   extend the latest successful earlier attempt. CI uploads a new immutable
   checkpoint only after all tests, a final live/base reread, a pristine initial
@@ -82,12 +80,8 @@ Rules:
   pinned `github-actions[bot]` ID and binds the exact controller run and
   operation digest. Owner comments remain a one-release bootstrap exception
   only through `merged`; all later events require that bot provenance.
-- A controller request is either an owner `workflow_dispatch` input or an exact
-  owner comment containing only the `veroxa-controller-request:v1` envelope.
-  Because `GITHUB_TOKEN` events do not recursively start ordinary workflows,
-  the controller explicitly reruns all four candidate checks or dispatches
-  exact-main verification after a successful mutation. Do not rely on an
-  issue-comment or ref-write side effect to start verification.
+- A controller request is either owner `workflow_dispatch` or an exact owner `veroxa-controller-request:v1`
+  comment envelope on the dynamically resolved predecessor/candidate ledger; committed code rejects every other sender, issue, or envelope.
 - Immediately before merge, the controller independently verifies the PR head,
   expected live base, locked/open issue and immutable body, ledger tail,
   unexpired artifact digests, immutable hosted attestations, integration
@@ -95,16 +89,28 @@ Rules:
   the reviewed two-parent integration commit with an expected-base Git ref
   compare-and-swap. A rerun must reconcile a posted comment, completed ref
   update, merge event, or terminal issue close idempotently; it must never
-  duplicate or skip the durable ledger event.
-- The one release that installs the trusted controller is a trust-on-first-use
-  bootstrap: the independently approved controller tree must be merged with the
-  same exact final read set and expected-head API guard. No later release may
-  use that bootstrap exception.
-- Never store credentials, bypass tokens, customer media, or private payloads
-  in the ledger.
+  duplicate or skip the durable ledger event. Retries may relock only an exact number/URL/author/body-bound ledger; merge retries use exact-base workflow code and immediately reread the post-CAS integration, parents, tree, and checkpoint.
+- Independent GitHub merge automation stays disabled (`allow_auto_merge=false`, no `main` `merge_queue`, PR auto/queue state, or malformed REST/GraphQL/rules proof); initialization, pre-CAS merge, and appends fail closed while exact relock and post-CAS reconciliation remain operable.
+- The controller-install release is trust-on-first-use; no later release may use its bootstrap exception.
+- Never store credentials, bypass tokens, customer media, or private payloads in the ledger.
+The active v1 ledger is `https://github.com/farazmunirgohar-vxa/Veroxa/issues/222`; all successor routing reads `CURRENT_RELEASE.json`, never a literal issue number.
 
-The active ledger is GitHub issue #222 and the immutable local contract is
-`artifacts/veroxa/docs/release/CURRENT_RELEASE.json`.
+## Successor release initialization
+
+The current v1 ledger (#222) is `site_deployed/BLOCKED` at sequence 28; recover it at the same gate, then append `live_verified` and `closed`; initialization is forbidden before terminal readback.
+
+After `closed`, one same-repository draft PR carries a protocol-v2
+`seed_pending` contract with zero placeholders and null high-water; it cannot
+append, verify, deploy, or merge. Dispatch main-sourced `initialize_release`
+with exact draft PR head/base and terminal predecessor tail. The controller validates both plus the predecessor's pinned checkpoint floor and frozen latest exact extension, reserves the
+exact predecessor tail only after creating/readback-locking the canonical bot claim, blocks malformed bot claims and ambiguous create/reservation promotion, revalidates around every mutation, and posts/readbacks one bot genesis,
+then emits a receipt that separately pins the immutable genesis-origin intent and a successful same-request finalizer with its exact result artifact. An existing claim whose predecessor reservation is absent or disappeared is a blocker, never a repairable vacancy. Every later successor operation remains bound to the exact seed base; post-CAS recovery uses exact live-main integration parents/tree even after source-branch deletion. The only ancestry exception is the named v1 controller-install release (#222/PR #223), with a typed schema-3 checkpoint binding from historical merge to proven exact live-main descendant; it cannot apply to v2 successors. A different PR/head against that predecessor is rejected. A source commit may then materialize that
+receipt while retaining `seed_pending`; only its exact `planned -> built`
+controller event may run, which obtains the first CI checkpoint. Materialize
+that checkpoint and clear the seed in a later source commit; any replacement
+head follows the normal blocker/recovery path. Only a v2 seed may have null
+high-water; merge rejects it, and successors never regain owner bootstrap.
+Hosted current/predecessor comments and unfiltered predecessor CI history use bounded, duplicate-rejecting two-pass snapshots with run status classified locally, avoiding GitHub's filtered 1,000-result cap.
 
 ## Reconcile before changing
 
@@ -210,5 +216,4 @@ other external write. Internal approval is not permission to publish.
 - Sites: `appgprj_6a53d07c7c28819182801cf35dfd30de`
 - Live domain: `https://veroxasystems.com`
 
-These identifiers locate evidence; they do not by themselves authorize a
-mutation.
+These identifiers locate evidence; they do not by themselves authorize a mutation.
