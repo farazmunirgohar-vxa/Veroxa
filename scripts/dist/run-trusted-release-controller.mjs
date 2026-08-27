@@ -830,6 +830,14 @@ var stableJsonValue2 = (value) => {
 };
 var stableJson2 = (value) => JSON.stringify(stableJsonValue2(value));
 var releaseEventSha256 = (event) => createHash2("sha256").update(stableJson2(event)).digest("hex");
+function releaseEventCandidateMatchesExpectedHead(repository2, expectedCandidateHead, event, priorState) {
+  if (!commitPattern.test(expectedCandidateHead)) return false;
+  if (event.candidateHead === expectedCandidateHead) return true;
+  const failureRecords = event.evidence.filter(
+    (item) => item.kind === "failure_record"
+  );
+  return event.status === "BLOCKED" && event.blocker !== null && event.from === priorState.currentGate && event.to === priorState.currentGate && priorState.candidateHead !== null && event.candidateHead === priorState.candidateHead && failureRecords.length === 1 && failureRecords[0]?.url === `https://github.com/${repository2}/commit/${expectedCandidateHead}`;
+}
 function controllerOperationEvidence(contract, event) {
   const matching = event.evidence.filter(
     (item) => item.kind === contract.controllerAuthority.provenanceEvidenceKind
@@ -3816,8 +3824,13 @@ function validateTrustedAppendRequest(request2, snapshot2, event = request2.even
   } else {
     assertPostmergePullRequest(request2, snapshot2, state.mergeCommit);
   }
-  const retainsPinnedCandidateInBlocker = event.status === "BLOCKED" && event.from === state.currentGate && event.to === state.currentGate && state.candidateHead !== null && event.candidateHead === state.candidateHead;
-  if (event.releaseId !== request2.releaseId || event.sequence !== state.eventCount || event.from !== state.currentGate || event.previousEventSha256 !== state.lastEventSha256 || event.candidateHead !== null && event.candidateHead !== request2.expectedCandidateHead && !retainsPinnedCandidateInBlocker || Number.isNaN(Date.parse(commentCreatedAt)) || Math.abs(Date.parse(event.occurredAt) - Date.parse(commentCreatedAt)) > 6e4) {
+  const candidateMatchesExpectedHead = releaseEventCandidateMatchesExpectedHead(
+    snapshot2.contract.mutableStateAuthority.repository,
+    request2.expectedCandidateHead,
+    event,
+    state
+  );
+  if (event.releaseId !== request2.releaseId || event.sequence !== state.eventCount || event.from !== state.currentGate || event.previousEventSha256 !== state.lastEventSha256 || event.candidateHead !== null && !candidateMatchesExpectedHead || Number.isNaN(Date.parse(commentCreatedAt)) || Math.abs(Date.parse(event.occurredAt) - Date.parse(commentCreatedAt)) > 6e4) {
     throw new Error(
       "trusted append event does not extend the exact live ledger tail and phase identity."
     );

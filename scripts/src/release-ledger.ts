@@ -156,6 +156,33 @@ export const stableJson = (value: unknown): string =>
 export const releaseEventSha256 = (event: ReleaseTransitionEvent): string =>
   createHash("sha256").update(stableJson(event)).digest("hex");
 
+export function releaseEventCandidateMatchesExpectedHead(
+  repository: string,
+  expectedCandidateHead: string,
+  event: ReleaseTransitionEvent,
+  priorState: Pick<
+    ValidatedReleaseLedger,
+    "currentGate" | "candidateHead"
+  >,
+): boolean {
+  if (!commitPattern.test(expectedCandidateHead)) return false;
+  if (event.candidateHead === expectedCandidateHead) return true;
+  const failureRecords = event.evidence.filter(
+    (item) => item.kind === "failure_record",
+  );
+  return (
+    event.status === "BLOCKED" &&
+    event.blocker !== null &&
+    event.from === priorState.currentGate &&
+    event.to === priorState.currentGate &&
+    priorState.candidateHead !== null &&
+    event.candidateHead === priorState.candidateHead &&
+    failureRecords.length === 1 &&
+    failureRecords[0]?.url ===
+      `https://github.com/${repository}/commit/${expectedCandidateHead}`
+  );
+}
+
 export function controllerOperationEvidence(
   contract: ReleaseContract,
   event: ReleaseTransitionEvent,

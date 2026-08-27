@@ -18,6 +18,7 @@ import {
 import {
   createReleaseLedgerTailCommitment,
   formatReleaseEventComment,
+  releaseEventCandidateMatchesExpectedHead,
   releaseEventSha256,
   releaseLedgerMarker,
   validateHistoricalReleaseLedgerPrefix,
@@ -1215,6 +1216,87 @@ if (contract) {
       nextSafeAction: "Repair the fixture and bind the replacement evidence.",
     },
   };
+  const replacementHead = "d".repeat(40);
+  const pinnedCandidateReplacementBlocker: ReleaseTransitionEvent = {
+    ...builtBlocked,
+    evidence: [
+      {
+        kind: "failure_record",
+        url:
+          `https://github.com/${testContract.mutableStateAuthority.repository}/commit/` +
+          replacementHead,
+        description: "Exact replacement candidate fixture.",
+        digest: null,
+      },
+    ],
+  };
+  const builtPrefixState = {
+    currentGate: "built" as const,
+    candidateHead: candidate,
+  };
+  must(
+    releaseEventCandidateMatchesExpectedHead(
+      testContract.mutableStateAuthority.repository,
+      replacementHead,
+      pinnedCandidateReplacementBlocker,
+      builtPrefixState,
+    ),
+    "Pinned-candidate replacement blocker did not bind its exact intended head.",
+  );
+  must(
+    !releaseEventCandidateMatchesExpectedHead(
+      testContract.mutableStateAuthority.repository,
+      replacementHead,
+      {
+        ...pinnedCandidateReplacementBlocker,
+        evidence: [
+          evidence(
+            "failure_record",
+            "Unbound replacement candidate fixture.",
+          ),
+        ],
+      },
+      builtPrefixState,
+    ),
+    "Pinned-candidate replacement blocker accepted unbound failure evidence.",
+  );
+  must(
+    !releaseEventCandidateMatchesExpectedHead(
+      testContract.mutableStateAuthority.repository,
+      replacementHead,
+      {
+        ...pinnedCandidateReplacementBlocker,
+        status: "WORKING",
+        blocker: null,
+      },
+      builtPrefixState,
+    ),
+    "Working recovery retained the old candidate instead of the intended head.",
+  );
+  must(
+    !releaseEventCandidateMatchesExpectedHead(
+      testContract.mutableStateAuthority.repository,
+      replacementHead,
+      {
+        ...pinnedCandidateReplacementBlocker,
+        evidence: [
+          ...pinnedCandidateReplacementBlocker.evidence,
+          ...pinnedCandidateReplacementBlocker.evidence,
+        ],
+      },
+      builtPrefixState,
+    ),
+    "Pinned-candidate replacement blocker accepted duplicate failure records.",
+  );
+  must(
+    releaseEventCandidateMatchesExpectedHead(
+      testContract.mutableStateAuthority.repository,
+      candidate,
+      built,
+      { currentGate: "planned", candidateHead: null },
+    ),
+    "Normal release event did not bind its exact intended candidate.",
+  );
   const directReviewAfterBlocked: ReleaseTransitionEvent = {
     ...reviewed,
     sequence: 3,

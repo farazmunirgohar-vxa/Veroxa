@@ -32,6 +32,7 @@ import {
   createReleaseLedgerTailCommitment,
   parseReleaseEventComment,
   parseReleaseLedgerTailCommitment,
+  releaseEventCandidateMatchesExpectedHead,
   stableJson,
   validateHistoricalReleaseLedgerPrefix,
   validateReleaseLedger,
@@ -741,13 +742,19 @@ const validateControllerOperationIntent = async (
     comments.slice(0, eventIndex),
   );
   const prefixTail = createReleaseLedgerTailCommitment(contract, prefixState);
+  const candidateMatchesIntent = releaseEventCandidateMatchesExpectedHead(
+    contract.mutableStateAuthority.repository,
+    intent.expectedCandidateHead,
+    event,
+    prefixState,
+  );
   if (
     intent.operationId !== operation.digest ||
     intent.releaseId !== contract.releaseId ||
     intent.runId !== runId ||
     intent.runAttempt !== runAttempt ||
     intent.workflowSha !== runResponse.data.head_sha ||
-    intent.expectedCandidateHead !== event.candidateHead ||
+    !candidateMatchesIntent ||
     intent.expectedLedgerTailSha256 !== sha256(stableJson(prefixTail)) ||
     (isSeedPendingRelease(contract) && intent.operation !== "append_event") ||
     intent.operation !==

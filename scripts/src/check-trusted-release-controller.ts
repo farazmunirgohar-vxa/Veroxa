@@ -3502,7 +3502,9 @@ const replacementBlockerDraft: ReleaseTransitionEvent = {
   evidence: [
     {
       kind: "failure_record",
-      url: materializedSuccessorIssue.url,
+      url:
+        `https://github.com/${successorSeed.mutableStateAuthority.repository}/commit/` +
+        checkpointMaterializationHead,
       description:
         "Checkpoint materialization replaced the accepted candidate head.",
       digest: null,
@@ -3542,6 +3544,41 @@ expectAccept(
       replacementBlockerDraft.occurredAt,
     );
   },
+);
+const unboundReplacementBlockerDraft: ReleaseTransitionEvent = {
+  ...replacementBlockerDraft,
+  evidence: [
+    {
+      ...replacementBlockerDraft.evidence[0]!,
+      url: materializedSuccessorIssue.url,
+    },
+  ],
+};
+const unboundReplacementBlockerRequest = finalizeRequest({
+  schemaVersion: 1,
+  recordKind: "veroxa_trusted_release_request",
+  operation: "append_event",
+  releaseId: initializedSuccessor.releaseId,
+  pullRequestNumber: 224,
+  expectedCandidateHead: checkpointMaterializationHead,
+  expectedBaseHead: base,
+  expectedLedgerTail: initialBuiltTail,
+  checkpoint: null,
+  event: unboundReplacementBlockerDraft,
+}) as TrustedAppendRequest;
+expectReject(
+  "replacement blocker must bind the exact intended head",
+  () =>
+    validateTrustedAppendRequest(
+      unboundReplacementBlockerRequest,
+      initializedSuccessorSnapshot,
+      materializeTrustedAppendEvent(
+        unboundReplacementBlockerRequest,
+        controllerUrl,
+        unboundReplacementBlockerDraft.occurredAt,
+      ),
+      unboundReplacementBlockerDraft.occurredAt,
+    ),
 );
 expectReject(
   "replacement blocker cannot bind an arbitrary stale candidate",
