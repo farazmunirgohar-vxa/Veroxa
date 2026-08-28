@@ -526,6 +526,169 @@ No real Momo upload, historical-upload recovery, Supabase or Storage mutation,
 Sites change, provider action, deployment, merge, publishing, or scheduling is
 performed by this contract lock.
 
+## Task 12 locked complete verification matrix
+
+This section defines the minimum evidence needed to prove the Task 8–11
+contracts and the later Upload-to-Ready implementation. It is a verification
+contract, not evidence that implementation or production already passes. A row
+is mandatory whenever its scoped surface exists; unavailable, skipped, muted,
+flaky, quarantined, expected-failure, or manually forced results are not PASS.
+
+### Evidence identity and result rules
+
+Every result binds the repository, exact candidate commit and tree, base commit,
+release-ledger tail, schema and migration head, deployed runtime versions,
+workflow graph and policy versions, rollout-control version, fixture-set
+digest, test command or workflow identity, attempt, server time, and artifact
+digest. Browser and production evidence also binds environment, authenticated
+role class, tenant fixture, viewport where relevant, and the exact deployment.
+
+PASS requires the asserted state and every prohibited side effect to be checked.
+A timeout, missing assertion, ambiguous outcome, stale deployment, unmatched
+fixture, unavailable telemetry, or changed candidate is BLOCKED or FAIL, never
+inferred success. Functional or safety failures require root cause and a fresh
+run on a repaired exact head. Infrastructure retries may be retained as
+evidence, but their successful rerun cannot erase the failed attempt.
+
+Tests use deterministic synthetic tenants, identities, objects, media, rights,
+and provider doubles until a later task holds separate production authority.
+No historical or fresh Momo media, private customer identifiers, object paths,
+signed URLs, credentials, raw logs, or payload bytes enter ordinary test
+artifacts. Destructive cases use disposable isolated fixtures. Every suite
+confirms that external publishing, scheduling, messaging, review replies,
+website writes, advertising, and unrelated provider writes remain zero.
+
+### Required matrix
+
+| Area | Positive proof | Negative, race, and recovery proof | Required evidence layer |
+| --- | --- | --- | --- |
+| Contract and schema | Task 8–11 vocabulary, state enums, identifiers, keys, flag dependencies, receipts, audit fields, and version fields match one generated contract. | Unknown state, missing version, nullable authority field, malformed key, backward transition, or flag dependency drift is rejected. Migration mirrors are byte-identical and applied in order. | Static contract test, generated-schema test, migration lint and parity, database integration. |
+| Tenant, membership, and rights | Authorized Client and service paths operate only on their tenant and current rights binding; Team reads only its allowed scope. | Cross-tenant IDs, guessed opaque IDs, stale or revoked membership, stale rights, role confusion, object-path substitution, and direct table or Storage access fail closed without existence disclosure. | Unit authorization, database RLS, Storage policy, RPC integration, authenticated Client and Team tests. |
+| Upload identity and idempotency | One deliberate upload creates one intent, session, original, intake, rights record, processing job, lineage, package, and Ready transition with stable receipts. | Concurrent first use, replay, timeout, refresh, lost acknowledgment, reordered delivery, and same-key mismatch converge or conflict exactly as Task 9 requires; duplicate records, work, artifacts, charges, and Ready transitions remain zero. | Property and concurrency tests, transaction integration, durable receipt and audit readback. |
+| Session lifecycle | Healthy reserved to transferring to stored_pending_intake to accepted flow produces Upload Complete only at accepted. | Every forbidden transition, stale compare-and-set, expired capability, cancellation race, browser disappearance, clock skew, and accepted-session expiry attempt fails or reconciles without returning to saving. | State-machine model test, server-clock integration, concurrent transition stress. |
+| Storage and registration boundary | Exact private immutable bytes and matching generation are observed before atomic recoverable intake commits. | Storage success before registration, registration retry after lost response, object absent, wrong generation, wrong digest, partial transfer, overwrite attempt, observation uncertainty, and transaction rollback never fabricate completion or discard possible bytes. | Storage emulator or isolated project integration, transaction fault injection, immutable-object readback. |
+| Expiry and stored-byte recovery | Proven empty sessions become expired_empty or cancelled_empty; stored bytes reconcile to stored_pending_intake or accepted. | Completion at the expiry boundary, active-claim expiry, changing Storage observation, duplicate reconcilers, worker crash, and cleanup overlap have one safe winner. Silence never proves absence and cleanup never deletes uncertain data. | Deterministic clock, race injection, lease/restart test, storage and receipt reconciliation. |
+| Durable processing graph | Accepted intake wakes the exact graph and each stage records durable claim, input, output, attempt, and terminal result independent of the browser. | Worker crash before and after side effect, lease expiry, duplicate wake, out-of-order event, stale stage version, retry exhaustion, dead letter, and coordinator restart converge without lost or repeated semantic work. | Queue/outbox integration, restart and fault-injection suite, event-ledger assertions. |
+| Provider spend and side effects | Authorized provider work uses the semantic stage key and records one redacted receipt within its versioned cost ceiling. | Retry, timeout, duplicate worker, provider ambiguity, budget exhaustion, disabled AI calls, or changed inputs never multiply chargeable work or reuse a result across tenants. | Provider double plus bounded authorized sandbox test, idempotency ledger and cost-accounting assertions. |
+| Decode and media security | Allowed files are byte-sniffed, size-bounded, safely decoded, normalized, and retain the private immutable original. | Extension or MIME spoofing, truncated bytes, polyglot content, decompression bomb, hostile metadata, malformed dimensions, unsupported codec, parser timeout, and resource exhaustion fail safely without code execution, public exposure, or tenant leakage. | Corpus unit tests, sandbox integration, memory and timeout limits, security scanner. |
+| Verification and assessment | Valid media receives deterministic technical verification, quality evidence, private assessment, and an auditable uncertainty outcome. | Missing evidence, low confidence, provider disagreement, unsafe content, or unavailable model abstains or routes to Needs Attention; it never invents restaurant truth or silently passes. | Golden corpus, metamorphic tests, model/provider contract tests, private evidence readback. |
+| Enhancement and repair | Safe enhancement preserves content identity, creates deterministic versioned derivatives, and records exact changes. | Over-edit, unsupported repair, unsafe crop, quality regression, hallucinated content, changed digest, or failed comparison retains the original and rejects or escalates the derivative. | Golden-image metrics, visual regression with reviewed tolerance, artifact identity and lineage tests. |
+| Destination variants and SEO/copy | Required variants, alt text, captions, tags, hashtags, filenames, and SEO fields bind the exact artifact set and restaurant-truth snapshot. | Missing destination, stale truth, forbidden claim, duplicated copy, invalid dimensions, package mutation, or connected-platform absence blocks the affected package but never upload or private preparation. | Schema and content-policy tests, deterministic snapshots, package-hash integration. |
+| Ready proof | Ready is written once only when every required stage and artifact in one exact package passes the policy version. | Missing, stale, conflicting, revoked, unverified, or cross-version evidence; retry; concurrent validator; or post-validation mutation prevents Ready. Ready never implies Team approval or external action. | Ready validator unit and transaction tests, concurrent integration, immutable package receipt. |
+| Client experience | Client shows Uploading until transfer, Upload Complete promptly at accepted, then simple Checking, Preparing, Veroxa Ready, or Needs Attention; it supports another upload and survives refresh, navigation, suspension, and browser close. | No private/internal terminology, object detail, foreign asset, Team control, false success, stuck busy state, or connected-platform prerequisite appears. Lost network and stale subscription recover by authoritative read. | Authenticated browser E2E, refresh/offline tests, mobile and desktop accessibility. |
+| Team experience | Team sees exception-first diagnostics, correct tenant, original and edited outputs, changes and SEO work, exact Ready package, and typed approve or reject controls. | Team cannot confirm restaurant truth, alter original or lineage, approve a stale package, omit a rejection reason, cross tenant, or turn approval into publication. | Authenticated Team browser E2E, role and stale-state tests, accessibility and responsive checks. |
+| Connected-platform independence | Upload, intake, processing, package creation, and Ready pass with no publishing accounts connected. | Missing, expired, or misconfigured publishing connections cannot block pre-Ready work and cannot trigger connection, token, provider, or public writes. | Integration and browser tests with all external connectors absent and write counters at zero. |
+| Rollout and rollback | Each Task 11 stage reads the exact flag policy, cohort, dependencies, evidence, and promotion record; most-restrictive scope wins. | Missing or stale config, scope conflict, unauthorized tenant, stage skip, metric breach, telemetry loss, kill switch, and rollback during every lifecycle state halt exactly the intended writes while preserving safe recovery. | Flag evaluator property tests, configuration readback, staged synthetic canary, rollback and in-flight accounting suite. |
+| Observability, privacy, and audit | Safe correlation traces one logical upload across receipts, stages, retries, rollout decisions, Team decision, and Ready proof with server timestamps and recovery owner. | Logs, metrics, traces, errors, tracker evidence, and artifacts contain no media bytes, private object paths, signed URLs, tokens, credentials, emails, or raw provider payloads; missing or contradictory telemetry blocks promotion. | Structured-event schema tests, secret and privacy scans, trace completeness and retention checks. |
+| Performance and bounded work | Healthy intake acknowledgment, processing, queue depth, leases, retries, scans, and per-upload cost remain within the budgets below under expected and burst load. | Slow Storage, slow database, queue burst, stuck worker, provider latency, retry storm, oversized asset, and recovery backlog shed or defer work safely without false acknowledgment, duplicate spend, starvation, or unbounded scan. | Deterministic load and soak tests, query plans, worker metrics, cost and resource assertions. |
+| Release and production parity | Required CI, Sites Verify, Supabase Verify, and Veroxa Verify pass on one unchanged head; independent review, governed merge, migrations, deployment, canary, role readback, and locks bind that same lineage. | Branch drift, stale review, missing artifact, changed base, migration drift, wrong deployment, partial rollout, unresolved finding, or failed live readback blocks advancement and invokes Task 11 controls. | Immutable hosted attestations, release ledger, deployment receipts, production read-only and authorized synthetic canary evidence. |
+
+### Deterministic fixture and fault set
+
+The minimum fixture set contains:
+
+- two synthetic tenants with Client and Team roles plus unauthorized, revoked,
+  expired, and service-role actors;
+- valid small and large images across every supported codec and orientation;
+- exact duplicate bytes, visually similar but different bytes, same filename with
+  different bytes, and different filename with same bytes;
+- truncated, empty, oversized, malformed, spoofed, polyglot, metadata-hostile,
+  unsupported, decompression-risk, and decode-timeout inputs;
+- current, stale, revoked, absent, and conflicting rights and restaurant-truth
+  versions;
+- every Task 10 session state and every allowed and forbidden transition;
+- crash points before and after Storage observation, intake commit, outbox write,
+  provider submission and acknowledgment, artifact write, package commit, and
+  Ready transition;
+- zero, one, and many concurrent callers, workers, reconcilers, subscriptions,
+  and rollout evaluators; and
+- external connectors absent, invalid, and read-only, with all write sinks
+  replaced by counters that must remain zero.
+
+Seed, fake clock, fault schedule, expected identities, and expected audit events
+are versioned and reproducible. Mutation, property, fuzz, and fault-injection
+runs publish the seed and minimal sanitized counterexample. A random run without
+a replayable seed cannot close a gate.
+
+### Initial quantitative budgets
+
+These are conservative promotion gates for the first eligible release. They are
+measured per tenant and in aggregate; the stricter result governs.
+
+- From authoritative Storage-complete observation to durable accepted receipt:
+  p95 no more than 3 seconds, p99 no more than 10 seconds, and no healthy
+  attempt above 15 seconds.
+- Receipt divergence, duplicate originals, duplicate intake or rights records,
+  duplicate semantic provider work or charges, duplicate packages, incorrect
+  Ready transitions, cross-tenant access, original mutation or disclosure, and
+  prohibited external writes: exactly zero.
+- Valid synthetic attempts that end in an unexplained or ownerless state:
+  exactly zero. Every injected unrecoverable case reaches a named
+  needs_attention record with one recovery owner.
+- Reconciliation claim acquisition: p95 no more than 30 seconds after the
+  configured wake; an eligible stored-without-intake synthetic case reaches a
+  definitive state within 5 minutes; no recovery item remains unobserved beyond
+  two scan intervals.
+- For a healthy supported asset with available authorized dependencies,
+  accepted-to-Ready is p95 no more than 20 minutes and p99 no more than
+  45 minutes. Provider time outside Veroxa control is reported separately and
+  cannot hide internal queue or retry delay.
+- A worker or reconciler may hold a bounded lease for at most 2 minutes and must
+  renew only with authoritative progress. Retry policy permits at most 5
+  attempts per stage with exponential backoff, jitter, and a 30-minute total
+  ordinary-recovery horizon before durable Needs Attention.
+- Recovery and periodic scans process bounded pages of at most 100 records,
+  retain a hard concurrency ceiling from versioned configuration, and prove
+  stable memory and query cost during a 4x expected burst.
+- Provider cost per semantic stage is at most one chargeable execution for the
+  same binding and must stay within the separately approved per-stage monetary
+  ceiling. If that ceiling is absent, provider execution is disabled.
+
+Any later budget change is a reviewed versioned contract change, never an
+operator override. Security, privacy, authority, rights, data integrity, and
+external-action invariants have zero tolerance regardless of performance.
+
+### Promotion sample and observation gates
+
+- **Isolated synthetic:** every matrix row passes; at least 100 deterministic
+  lifecycle cases include all fixture and crash classes, plus a 1-hour 4x burst
+  soak with zero invariant breach.
+- **Production-parity synthetic:** at least 25 complete supported assets pass on
+  the exact deployed versions over at least 24 hours; every fault class that is
+  safe for that environment is exercised, all budgets pass, and all external
+  write counters remain zero.
+- **Restricted pilot:** a separately authorized exact tenant cohort begins with
+  one concurrent upload and one-at-a-time admission. Each of the first five
+  authorized uploads must be observed through its terminal pre-Team state, with
+  a minimum 24-hour observation after the fifth before any expansion. A safety
+  or integrity failure immediately rolls back; a performance budget breach
+  pauses promotion.
+- **Measured expansion:** a cohort may at most double after 7 consecutive days
+  and at least 20 eligible uploads on the unchanged release and policy, only
+  when every budget and matrix obligation remains green. No automatic
+  percentage or tenant expansion exists.
+
+If authorized pilot volume does not reach a sample minimum, the system stays at
+that stage; low volume is not failure and not permission to infer safety.
+Production-parity synthetic evidence cannot authorize a real tenant, and the
+tracker cannot supply production authority.
+
+### Gate ownership and task boundary
+
+Tasks 13 and 14 obtain independent design and security review of Tasks 8–12 and
+resolve findings. Tasks 15–111 implement and repeatedly execute the applicable
+matrix rows. Tasks 112–140 retain their separate merge, deployment, production,
+recovery, browser, rollback, cleanup, and closeout authorities and evidence.
+
+A later task may strengthen this matrix or add implementation-specific rows but
+cannot delete, skip, mute, weaken, aggregate away, or relabel a required
+negative assertion. No production claim is valid until the exact applicable
+rows pass at their required evidence layer.
+
+Task 12 performs no generic code review, production test, rollout promotion,
+flag mutation, database or Storage write, Sites change, provider call, customer
+media access, Momo mutation, merge, deployment, publication, or scheduling.
+
 AI prepares. Automation orchestrates. Humans review and approve. Veroxa records
 every action.
 
