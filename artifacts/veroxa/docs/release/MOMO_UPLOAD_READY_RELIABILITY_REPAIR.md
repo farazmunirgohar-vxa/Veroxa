@@ -840,6 +840,185 @@ media access, Momo mutation, merge, deployment, publication, or scheduling.
 AI prepares. Automation orchestrates. Humans review and approve. Veroxa records
 every action.
 
+## Task 20 locked minimal synchronous validation contract
+
+This section fixes the smallest server-owned validation path that may cross the
+Task 8 durable completion boundary. It is a source design contract, not a claim
+that the current route, schema, policies, or Client already implement it.
+
+### Outcome and acknowledgment rule
+
+The synchronous intake request has one job: convert an already transferred
+private original into one durable, recoverable, tenant-scoped accepted intake,
+or return a truthful non-accepted state for the same attempt.
+
+**Upload Complete** is authorized only when the server returns the exact durable
+receipt for a session whose canonical Task 10 state is `accepted`. HTTP success,
+a Storage upload response, object metadata, browser state, a reservation, a
+queued request, or a downstream result cannot substitute for that receipt.
+
+The request must not keep the restaurant browser open for verification,
+assessment, processing, or Ready work. Once the accepted receipt exists,
+everything after intake is independent of that request and browser.
+
+### Ordered synchronous validation
+
+The route performs only the following bounded work, in this order:
+
+1. **Parse and authenticate.** Reject an unknown contract version, malformed
+   identifier or idempotency binding, missing authenticated actor, anonymous
+   actor, unsupported role, or oversized request before any tenant or Storage
+   lookup.
+2. **Authorize without disclosure.** Lock the exact tenant-scoped upload intent
+   and session, recheck current active Client membership and actor binding, and
+   compare the canonical Task 9 request hash. A foreign, guessed, stale,
+   cancelled, expired-empty, mismatched, or unauthorized attempt fails without
+   revealing whether another tenant's session or object exists.
+3. **Resolve exact replay.** If the same authorized binding is already
+   `accepted`, return the same immutable receipt and identities. A replay never
+   creates or rewrites media, rights, instructions, processing work, audit
+   roots, artifacts, charges, or Ready state. A same-key content mismatch is a
+   conflict and cannot be repaired by choosing either request.
+4. **Observe the completed original.** For a live non-accepted session, obtain
+   one authoritative private Storage-complete observation for the reserved
+   object. Client claims, filenames, signed-transfer responses, cached metadata,
+   browser progress, list eventual consistency, and silence are not evidence of
+   completion. Task 21 fixes the immutable object binding and Task 22 fixes the
+   observation algorithm; this task does not weaken or preempt either.
+5. **Commit durable intake.** If authorization, request binding, and Storage
+   observation agree, execute the one atomic registration transaction defined
+   by Tasks 23–28. The transaction either commits the accepted session,
+   immutable original lineage, rights, restaurant association instruction,
+   ingestion receipt, processing outbox work, and audit correlation together,
+   or commits none of them.
+6. **Return the committed result.** Read back the exact accepted receipt from
+   the authoritative database transaction and return only opaque Client-safe
+   identities, public status, server time, and the status-read handle. Private
+   object paths, signed URLs, raw metadata, account data, internal evidence,
+   service credentials, and media bytes are never returned or logged.
+
+Authorization is checked before any existence-sensitive lookup and again inside
+the security-definer transaction. RLS, table privileges, Storage policies, and
+function grants remain independent layers; possession of an opaque identifier
+or authenticated role alone is never authorization.
+
+### Minimal declared-envelope checks
+
+Before Storage observation, the synchronous path may validate only cheap,
+deterministic admission facts already bound to the session:
+
+- contract and policy version;
+- tenant, actor, upload-intent, session, and idempotency identities;
+- active server-time session eligibility;
+- the canonical request hash and exact replay/mismatch result;
+- the declared image MIME envelope and the 1-byte through 20-MiB service
+  ceiling;
+- the server-issued private upload namespace and immutable-object intent; and
+- the exact owner-rights attestation envelope required for durable
+  registration.
+
+These checks are admission and binding checks, not media truth. Declared MIME,
+extension, filename, dimensions, browser-reported size, menu context, or
+restaurant context cannot prove the bytes' format, safety, quality, content,
+dish identity, current offering, or readiness.
+
+Tasks 21–26 define the exact object, Storage, transaction, rights, association,
+and receipt fields. Task 33 defines the final authorization and isolation
+matrix. Until those contracts pass, an implementation cannot infer omitted
+fields or broaden this list.
+
+### Work explicitly deferred after acknowledgment
+
+The synchronous request must not perform or wait for:
+
+- full-object download or full-byte SHA-256 computation;
+- byte sniffing, decompression, trusted decode, dimension extraction, hostile
+  metadata handling, malware or polyglot analysis, or media-safety corpus work;
+- exact-byte or near-duplicate classification;
+- quality or private AI assessment;
+- menu, offering, truth, or semantic association resolution beyond preserving
+  the restaurant's immutable instruction;
+- enhancement, repair, crop, derivative, or destination-variant generation;
+- caption, alt text, filename, hashtag, SEO, or copy preparation;
+- provider submission, model inference, or any chargeable work;
+- package construction, Ready validation, Team review, or Client approval; or
+- connection, scheduling, publishing, messaging, review reply, advertising,
+  website, listing, menu, or other external action.
+
+Those operations require the durable outbox and browser-independent stage graph.
+Moving any of them back into the acknowledgment request is a contract
+regression, even if a fast fixture makes the request appear responsive.
+
+### Result classes and lost acknowledgment
+
+Every synchronous invocation resolves to one of these semantic results:
+
+- **accepted** — the atomic transaction committed and the exact receipt is
+  returned. This is the only Upload Complete result.
+- **accepted_replay** — the same authorized request returns the same accepted
+  receipt and is equivalent to `accepted` without new side effects.
+- **stored_pending_intake** — the matching original is authoritatively observed
+  but the atomic intake has not committed. This is not Upload Complete; Veroxa
+  owns retry and reconciliation for the same session.
+- **reconciling** — Storage or transaction outcome is uncertain or another
+  bounded server owner is resolving it. The Client uses the same status handle
+  and does not create a new upload intent automatically.
+- **conflict** — the key, request, tenant, actor, session, object, generation, or
+  immutable binding disagrees. The route fails closed and preserves evidence;
+  it never guesses which value is authoritative.
+- **expired_empty** or **cancelled_empty** — the existing Task 10 terminal
+  receipt is returned only after its required absence proof. A new deliberate
+  upload requires a new intent.
+- **needs_attention** — ordinary bounded recovery cannot safely accept or reject
+  the attempt. It remains a durable owned exception and never becomes success
+  by timeout.
+
+Transport status maps to these semantic results but does not define them. A
+timeout, disconnected client, malformed gateway response, or lost response is
+an unknown observation by the caller. It triggers an authoritative status read
+and same-binding reconciliation; it never authorizes a new key, duplicate
+registration, deletion, or a success claim.
+
+### Bounded latency, resource, and side-effect budget
+
+From the Task 22 authoritative Storage-complete observation to the committed
+accepted receipt, the Task 12 budget remains p95 at most 3 seconds, p99 at most
+10 seconds, and no healthy attempt above 15 seconds. A slow database, lock wait,
+or uncertain Storage observation must return or persist a non-accepted
+reconcilable state rather than extend the request with downstream work or claim
+success.
+
+The synchronous path has:
+
+- no full-object egress or decode;
+- no model, provider, publishing, or other external call;
+- no chargeable semantic work;
+- bounded tenant-scoped reads and one atomic registration transaction;
+- one winner under concurrent first use, with every loser returning or reading
+  that same result; and
+- exactly zero duplicate originals, intake or rights records, instructions,
+  outbox jobs, audit roots, charges, packages, or Ready transitions.
+
+Load shedding may stop new admission before Storage transfer, but it cannot
+discard or falsely fail a session whose bytes exist or may exist. After possible
+Storage completion, backpressure becomes `stored_pending_intake`,
+`reconciling`, or `needs_attention` with a durable recovery owner.
+
+### Privacy, observability, and task boundary
+
+Safe telemetry records contract and policy version, opaque correlation
+identity, semantic result, server timestamps, bounded phase durations, replay
+or conflict class, and recovery ownership. It excludes media bytes, private
+paths, signed URLs, tokens, credentials, emails, raw object metadata, raw
+request bodies, rights notes, and provider payloads.
+
+Task 20 changes only this source contract. It does not choose Task 21–33 field
+schemas or algorithms, author a migration or API, change Storage or RLS,
+process media, mutate Momo or production data, run a provider, create spend,
+merge, deploy, publish, or schedule. Any implementation may strengthen
+fail-closed validation but cannot add synchronous media processing or move
+Upload Complete before the accepted receipt.
+
 ## Execution control
 
 Work proceeds through the approved strict linear task sequence. A task may start
