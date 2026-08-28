@@ -157,9 +157,11 @@ one canonical binding; the same key cannot be reused for a different binding.
 - The **derivative key** binds tenant, parent artifact identity and digest,
   transform kind, transform version, and normalized parameters.
 - The **content-package key** binds tenant, media lineage, exact artifact set,
-  exact restaurant-truth snapshot, and package schema version.
-- The **Ready-transition key** binds tenant, content package, validation policy
-  version, and resulting Ready version.
+  exact restaurant-truth snapshot, exact current rights-instruction identity and
+  version, and package schema version.
+- The **Ready-transition key** binds tenant, content package, exact current
+  rights-instruction identity and version, validation policy version, and
+  resulting Ready version.
 
 Random retry tokens, request timestamps, worker attempt numbers, browser
 instances, and provider request IDs cannot replace these semantic keys.
@@ -183,6 +185,30 @@ Concurrent first use of one key has one winner and one durable outcome. Other
 callers reconcile that outcome. A timeout or lost acknowledgment is resolved by
 reading the same scoped operation, never by inventing a replacement identity.
 Retries preserve the original lineage and recorded rights history.
+
+### Rights-version invalidation and stale-decision exclusion
+
+Every package and Ready receipt records the exact rights-instruction identity
+and version that authorized its artifacts. The authoritative current rights
+version is re-read before package commit, Ready validation, every Team decision,
+and every later use. A stale, revoked, restricted, superseded, missing, or
+conflicting rights version fails closed.
+
+If rights change after a package or Ready version exists, one append-only,
+tenant-scoped invalidation event supersedes the affected package and Ready
+receipt. It records server time, prior and new rights versions, sanitized reason
+code, affected lineage, and recovery owner. The invalidated version immediately
+becomes non-actionable and cannot be approved, rejected as if current, exported,
+or used by downstream work. Processing and Ready writes for the affected
+lineage halt until a new authorized package is built and validated.
+
+Team approve or reject is an atomic compare-and-set over the current rights,
+restaurant-truth, artifact-set, package, and Ready versions. A concurrent rights
+change wins by making the stale decision fail closed. A later grant never
+reactivates an old package or Ready receipt; it requires a new version with new
+evidence. Invalidation preserves the private original, immutable history, and
+sanitized audit lineage and never grants deletion, provider, publishing,
+scheduling, or other external-action authority.
 
 ### Privacy, observability, and retention
 
@@ -345,12 +371,40 @@ policy decides their authorized disposition. Session expiry by itself never
 deletes Storage, rights evidence, intake, media lineage, audit history, or
 downstream work.
 
-Numeric time budgets, capability refresh limits, cleanup batching, retention,
-discarded-byte handling, and stored-without-registration recovery mechanics are
-defined and verified by Tasks 20–33, including Task 31 and Task 32. Schema, RPC,
-worker, and Client wording implementation remains in later tasks. Task 11 owns
-rollout and rollback controls, and Task 12 owns the complete verification
-matrix.
+Numeric time budgets, capability refresh limits, cleanup batching, and
+stored-without-registration recovery mechanics are refined by Tasks 20–33,
+including Task 31 and Task 32. Schema, RPC, worker, and Client wording
+implementation remains in later tasks. Task 11 owns rollout and rollback
+controls, and Task 12 owns the complete verification matrix.
+
+### Conservative retention, discard, and deletion disposition
+
+Until a separately reviewed retention and deletion policy is implemented and
+its exact later authority is present, automatic or operator-triggered byte
+deletion is disabled. Cancelled, revoked, discarded, duplicate, uncertain, and
+unregistered data is placed in private tenant-scoped quarantine; access and
+downstream use are disabled, but the immutable original, receipts, rights
+history, and sanitized audit lineage are preserved. Session expiry, browser
+loss, duplicate classification, rights revocation, Team rejection, rollback,
+cost pressure, or elapsed time alone never authorizes deletion.
+
+Any later disposition instruction must be server-issued, versioned,
+tenant-scoped, idempotent, and bind the exact original generation, derived
+lineage, current rights and retention policy, disposition reason, legal and
+operational hold result, authorizing actor or controller receipt, and server UTC
+eligibility time. The original and every derivative are classified separately.
+A hold, uncertainty, stale version, mismatched generation, missing authority, or
+cross-tenant reference blocks disposition.
+
+Authorized deletion uses a two-phase durable state:
+`quarantined -> disposition_pending -> disposed`. Before each byte mutation it
+rechecks the exact generation and holds; afterward it verifies Storage absence,
+invalidates capabilities and caches, writes a non-reusable tombstone, and
+retains sanitized immutable evidence without private paths or media bytes.
+Crash, retry, duplicate worker, Storage/database disagreement, and reconciler
+overlap converge on the same outcome. Partial or ambiguous deletion becomes
+Needs Attention and cannot be reported as disposed. A new upload never reuses
+the deleted identity or inherits its rights.
 
 No runtime, database, Storage, Sites, provider, customer-media, or Momo state is
 changed by this contract lock.
@@ -384,7 +438,11 @@ The logical controls are distinct:
 - **intake reconciliation** — permits bounded recovery of already admitted
   sessions, including stored-without-intake cases;
 - **processing wake** — permits accepted intake to enqueue or wake the durable
-  Upload-to-Ready graph;
+  Upload-to-Ready graph, but never by itself permits disclosure to, submission
+  to, or spend with an external inference provider;
+- **provider execution** — separately permits one named inference stage to send
+  an allowed data class to one approved provider under an exact current
+  authority and cost receipt;
 - **Ready write** — permits one validated content package to enter Veroxa Ready;
 - **Client and Team projection** — permits the corresponding read model to be
   shown after its source records and authorization rules are proven.
@@ -395,6 +453,35 @@ processing cannot imply Ready; Ready cannot imply Team approval or any external
 action. Publishing, scheduling, messaging, review replies, website writes,
 advertising, and provider-account writes are outside this flag family and
 remain independently disabled.
+
+### Provider-execution authority and ambiguous submissions
+
+A processing wake authorizes internal orchestration only. External inference is
+disabled unless the provider-execution capability and an unexpired,
+least-privileged authority receipt both pass. The receipt binds tenant, media
+lineage, stage and implementation version, provider and model class, purpose,
+allowed input and output data classes, semantic stage key, monetary ceiling and
+currency, credential scope, release and rollout-policy versions, issuer,
+issued-at and expiry times, and the applicable privacy, rights, and
+external-action locks. Missing, stale, mismatched, broader, or unreadable
+evidence disables execution.
+
+Each provider attempt has one durable state machine:
+`reserved -> submitted -> acknowledged -> succeeded | failed`, with
+`submitted -> ambiguous -> acknowledged | needs_attention`. A durable
+pre-submission receipt is committed before any request; acknowledgment, redacted
+provider receipt, charge disposition, and output digest are recorded afterward.
+The same semantic stage key is used as the provider idempotency key where the
+provider supports it.
+
+An ambiguous idempotent request is reconciled by status read or safe replay of
+the same provider key. An ambiguous non-idempotent request is never
+automatically resubmitted: it is polled or reconciled within the bounded policy,
+then routed to owned Needs Attention if uniqueness cannot be proven. Timeout,
+worker crash, retry, lease loss, or operator action cannot invent a new semantic
+key or exceed one chargeable execution for one binding. Provider inference
+authority never authorizes provider-account changes, public writes, publishing,
+scheduling, messaging, or disclosure outside the receipt.
 
 Every admitted session records the exact release, workflow graph, policy, and
 rollout-control versions used at admission. Cohort assignment is deterministic
@@ -563,18 +650,19 @@ website writes, advertising, and unrelated provider writes remain zero.
 | Area | Positive proof | Negative, race, and recovery proof | Required evidence layer |
 | --- | --- | --- | --- |
 | Contract and schema | Task 8–11 vocabulary, state enums, identifiers, keys, flag dependencies, receipts, audit fields, and version fields match one generated contract. | Unknown state, missing version, nullable authority field, malformed key, backward transition, or flag dependency drift is rejected. Migration mirrors are byte-identical and applied in order. | Static contract test, generated-schema test, migration lint and parity, database integration. |
-| Tenant, membership, and rights | Authorized Client and service paths operate only on their tenant and current rights binding; Team reads only its allowed scope. | Cross-tenant IDs, guessed opaque IDs, stale or revoked membership, stale rights, role confusion, object-path substitution, and direct table or Storage access fail closed without existence disclosure. | Unit authorization, database RLS, Storage policy, RPC integration, authenticated Client and Team tests. |
+| Tenant, membership, and rights | Authorized Client and service paths operate only on their tenant and exact current rights version; package, Ready, and Team decisions bind that version. | Cross-tenant IDs, guessed opaque IDs, stale or revoked membership, stale rights, role confusion, object-path substitution, and direct table or Storage access fail closed without existence disclosure. Rights change before, during, or after Ready atomically invalidates stale packages and Team decisions without reviving them on a later grant. | Unit authorization, database RLS, Storage policy, RPC integration, rights-race transaction tests, authenticated Client and Team tests. |
 | Upload identity and idempotency | One deliberate upload creates one intent, session, original, intake, rights record, processing job, lineage, package, and Ready transition with stable receipts. | Concurrent first use, replay, timeout, refresh, lost acknowledgment, reordered delivery, and same-key mismatch converge or conflict exactly as Task 9 requires; duplicate records, work, artifacts, charges, and Ready transitions remain zero. | Property and concurrency tests, transaction integration, durable receipt and audit readback. |
 | Session lifecycle | Healthy reserved to transferring to stored_pending_intake to accepted flow produces Upload Complete only at accepted. | Every forbidden transition, stale compare-and-set, expired capability, cancellation race, browser disappearance, clock skew, and accepted-session expiry attempt fails or reconciles without returning to saving. | State-machine model test, server-clock integration, concurrent transition stress. |
 | Storage and registration boundary | Exact private immutable bytes and matching generation are observed before atomic recoverable intake commits. | Storage success before registration, registration retry after lost response, object absent, wrong generation, wrong digest, partial transfer, overwrite attempt, observation uncertainty, and transaction rollback never fabricate completion or discard possible bytes. | Storage emulator or isolated project integration, transaction fault injection, immutable-object readback. |
 | Expiry and stored-byte recovery | Proven empty sessions become expired_empty or cancelled_empty; stored bytes reconcile to stored_pending_intake or accepted. | Completion at the expiry boundary, active-claim expiry, changing Storage observation, duplicate reconcilers, worker crash, and cleanup overlap have one safe winner. Silence never proves absence and cleanup never deletes uncertain data. | Deterministic clock, race injection, lease/restart test, storage and receipt reconciliation. |
 | Durable processing graph | Accepted intake wakes the exact graph and each stage records durable claim, input, output, attempt, and terminal result independent of the browser. | Worker crash before and after side effect, lease expiry, duplicate wake, out-of-order event, stale stage version, retry exhaustion, dead letter, and coordinator restart converge without lost or repeated semantic work. | Queue/outbox integration, restart and fault-injection suite, event-ledger assertions. |
-| Provider spend and side effects | Authorized provider work uses the semantic stage key and records one redacted receipt within its versioned cost ceiling. | Retry, timeout, duplicate worker, provider ambiguity, budget exhaustion, disabled AI calls, or changed inputs never multiply chargeable work or reuse a result across tenants. | Provider double plus bounded authorized sandbox test, idempotency ledger and cost-accounting assertions. |
+| Provider spend and side effects | Authorized inference work requires the distinct provider-execution capability plus an exact current authority and budget receipt; it uses the semantic stage key and records durable pre-submission, acknowledgment, result, and redacted charge evidence. | Missing, expired, mismatched, or overbroad authority; retry; timeout; duplicate worker; provider ambiguity; budget exhaustion; disabled calls; or changed inputs never disclose data, multiply chargeable work, or reuse a result across tenants. Ambiguous non-idempotent work is never automatically resubmitted and reaches owned Needs Attention when uniqueness cannot be proven. | Provider double plus bounded authorized sandbox test, authority-receipt and data-class tests, ambiguity/restart fault injection, idempotency ledger and cost-accounting assertions. |
 | Decode and media security | Allowed files are byte-sniffed, size-bounded, safely decoded, normalized, and retain the private immutable original. | Extension or MIME spoofing, truncated bytes, polyglot content, decompression bomb, hostile metadata, malformed dimensions, unsupported codec, parser timeout, and resource exhaustion fail safely without code execution, public exposure, or tenant leakage. | Corpus unit tests, sandbox integration, memory and timeout limits, security scanner. |
 | Verification and assessment | Valid media receives deterministic technical verification, quality evidence, private assessment, and an auditable uncertainty outcome. | Missing evidence, low confidence, provider disagreement, unsafe content, or unavailable model abstains or routes to Needs Attention; it never invents restaurant truth or silently passes. | Golden corpus, metamorphic tests, model/provider contract tests, private evidence readback. |
 | Enhancement and repair | Safe enhancement preserves content identity, creates deterministic versioned derivatives, and records exact changes. | Over-edit, unsupported repair, unsafe crop, quality regression, hallucinated content, changed digest, or failed comparison retains the original and rejects or escalates the derivative. | Golden-image metrics, visual regression with reviewed tolerance, artifact identity and lineage tests. |
 | Destination variants and SEO/copy | Required variants, alt text, captions, tags, hashtags, filenames, and SEO fields bind the exact artifact set and restaurant-truth snapshot. | Missing destination, stale truth, forbidden claim, duplicated copy, invalid dimensions, package mutation, or connected-platform absence blocks the affected package but never upload or private preparation. | Schema and content-policy tests, deterministic snapshots, package-hash integration. |
-| Ready proof | Ready is written once only when every required stage and artifact in one exact package passes the policy version. | Missing, stale, conflicting, revoked, unverified, or cross-version evidence; retry; concurrent validator; or post-validation mutation prevents Ready. Ready never implies Team approval or external action. | Ready validator unit and transaction tests, concurrent integration, immutable package receipt. |
+| Ready proof | Ready is written once only when every required stage and artifact in one exact package passes the policy version and exact current rights version. | Missing, stale, conflicting, revoked, unverified, or cross-version evidence; retry; concurrent validator; rights change before or after Ready; stale Team decision; or post-validation mutation prevents or append-invalidates Ready. Ready never implies Team approval or external action. | Ready validator unit and transaction tests, rights-revocation and Team-decision race integration, immutable package and invalidation receipts. |
+| Retention, quarantine, and disposition | Cancelled, revoked, discarded, duplicate, uncertain, or unregistered data enters private tenant-scoped quarantine with use disabled and originals, receipts, rights history, and sanitized audit lineage preserved. | Expiry, browser loss, Team rejection, revocation, rollback, stale policy, missing authority, hold, wrong generation, cross-tenant reference, duplicate deleter, crash, and Storage/database disagreement cannot delete or falsely report disposition. Until the separately reviewed policy and authority exist, every byte-deletion attempt fails closed. | Retention-policy unit tests, Storage and database integration, capability/cache invalidation, two-phase disposition and reconciliation fault injection, privacy scan. |
 | Client experience | Client shows Uploading until transfer, Upload Complete promptly at accepted, then simple Checking, Preparing, Veroxa Ready, or Needs Attention; it supports another upload and survives refresh, navigation, suspension, and browser close. | No private/internal terminology, object detail, foreign asset, Team control, false success, stuck busy state, or connected-platform prerequisite appears. Lost network and stale subscription recover by authoritative read. | Authenticated browser E2E, refresh/offline tests, mobile and desktop accessibility. |
 | Team experience | Team sees exception-first diagnostics, correct tenant, original and edited outputs, changes and SEO work, exact Ready package, and typed approve or reject controls. | Team cannot confirm restaurant truth, alter original or lineage, approve a stale package, omit a rejection reason, cross tenant, or turn approval into publication. | Authenticated Team browser E2E, role and stale-state tests, accessibility and responsive checks. |
 | Connected-platform independence | Upload, intake, processing, package creation, and Ready pass with no publishing accounts connected. | Missing, expired, or misconfigured publishing connections cannot block pre-Ready work and cannot trigger connection, token, provider, or public writes. | Integration and browser tests with all external connectors absent and write counters at zero. |
@@ -595,7 +683,15 @@ The minimum fixture set contains:
 - truncated, empty, oversized, malformed, spoofed, polyglot, metadata-hostile,
   unsupported, decompression-risk, and decode-timeout inputs;
 - current, stale, revoked, absent, and conflicting rights and restaurant-truth
-  versions;
+  versions, including revocation before, during, and after Ready and a concurrent
+  Team decision;
+- absent, expired, mismatched, and least-privileged provider authority receipts;
+  provider doubles with idempotent and non-idempotent ambiguous submission,
+  delayed acknowledgment, duplicate charge, and bounded status-reconciliation
+  behavior;
+- quarantined original and derivative lineages with holds, stale disposition
+  policy, wrong generation, duplicate deletion, partial Storage/database
+  outcomes, cache and capability invalidation, and deletion disabled;
 - every Task 10 session state and every allowed and forbidden transition;
 - crash points before and after Storage observation, intake commit, outbox write,
   provider submission and acknowledgment, artifact write, package commit, and
@@ -637,12 +733,42 @@ measured per tenant and in aggregate; the stricter result governs.
   renew only with authoritative progress. Retry policy permits at most 5
   attempts per stage with exponential backoff, jitter, and a 30-minute total
   ordinary-recovery horizon before durable Needs Attention.
-- Recovery and periodic scans process bounded pages of at most 100 records,
-  retain a hard concurrency ceiling from versioned configuration, and prove
-  stable memory and query cost during a 4x expected burst.
+- Recovery and periodic scans process bounded pages of at most 100 records and
+  prove stable memory and query cost during a 4x expected burst. The initial
+  hard ceilings are 2 concurrent processing stages and 2 reconciliation claims
+  per tenant, 8 of each across the release, plus 1 provider execution per tenant
+  and 4 provider executions across the release. Missing or higher configuration
+  fails closed; later increases require reviewed versioned budgets.
+- Eligible healthy processing work is claimed at p95 within 30 seconds and p99
+  within 2 minutes; no oldest eligible item may exceed 5 minutes. Per-tenant
+  queue depth may not exceed 2 times its active concurrency ceiling and release
+  queue depth may not exceed 4 times its active ceiling. Exceeding either depth
+  or age disables new admission and pauses promotion while safe recovery
+  continues.
 - Provider cost per semantic stage is at most one chargeable execution for the
   same binding and must stay within the separately approved per-stage monetary
   ceiling. If that ceiling is absent, provider execution is disabled.
+- Rollout configuration and authority readback must be no older than 5 minutes;
+  the newest health, queue, retry, cost, and lock telemetry must be no older than
+  2 minutes, with no observation gap above 2 minutes. Durable audit-event
+  ingestion must complete within 60 seconds. A stale or missing sample freezes
+  the affected capability and cannot be excluded from a promotion window.
+- Among eligible healthy, non-fault-injected attempts, unexplained terminal
+  processing failure and unexpected Needs Attention are exactly zero. The
+  retrying-attempt rate must be at most 5 percent per stage and end-to-end over
+  each promotion window; two attempts with the same unexplained failure reason
+  in any rolling hour pause admission and promotion even when the percentage
+  remains below 5 percent. Expected fault-injection outcomes are reported in a
+  separate denominator and must reach their exact recovery or Needs Attention
+  result; they cannot dilute or improve the healthy rate.
+
+For every rate, the evidence records the named metric, exact numerator,
+denominator, exclusions, tenant and aggregate scope, server-time window, minimum
+sample, and release, workflow, policy, configuration, and deployment versions.
+The denominator contains every eligible attempt in the window; missing or
+ambiguous attempts count as failures. Safety, rights, privacy, integrity,
+authority, duplicate-spend, and external-action rates permit no exclusions and
+remain exactly zero.
 
 Any later budget change is a reviewed versioned contract change, never an
 operator override. Security, privacy, authority, rights, data integrity, and
@@ -679,6 +805,28 @@ Tasks 13 and 14 obtain independent design and security review of Tasks 8–12 an
 resolve findings. Tasks 15–111 implement and repeatedly execute the applicable
 matrix rows. Tasks 112–140 retain their separate merge, deployment, production,
 recovery, browser, rollback, cleanup, and closeout authorities and evidence.
+
+### Task 14 finding-resolution map
+
+- **F13-H01** is resolved by exact rights-version bindings, append-only
+  invalidation, stale Ready and Team-decision exclusion, and mandatory rights
+  race tests.
+- **F13-H02** is resolved by the distinct provider-execution capability, exact
+  least-privileged authority and budget receipt, durable ambiguity state
+  machine, and the prohibition on automatic replay of ambiguous
+  non-idempotent work.
+- **F13-H03** is resolved by private quarantine and deletion-disabled defaults,
+  exact later disposition authority, two-phase idempotent disposition,
+  generation and hold checks, tombstones, capability/cache invalidation, and
+  Storage/database crash-race tests.
+- **F13-M01** is resolved by numeric control and telemetry freshness, queue age
+  and depth, concurrency, retry, failure, Needs Attention, sample, window, and
+  denominator rules. Unset or stale values remain fail-closed.
+
+These corrections are source design only. They do not claim implementation,
+review, rollout, deployment, production, provider, deletion, or Momo readiness.
+Any material correction to this exact contract requires fresh independent
+exact-head review before Task 14 can pass.
 
 A later task may strengthen this matrix or add implementation-specific rows but
 cannot delete, skip, mute, weaken, aggregate away, or relabel a required
