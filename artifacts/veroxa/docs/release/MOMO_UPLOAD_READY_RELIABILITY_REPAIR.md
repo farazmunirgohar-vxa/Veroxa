@@ -210,6 +210,151 @@ runtime tasks must materialize this contract without weakening it.
 No runtime, database, Storage, Sites, provider, customer-media, or Momo state is
 changed by this contract lock.
 
+## Task 10 locked upload-session state and expiry contract
+
+This section fixes the server-authoritative upload-session lifecycle that
+surrounds the Task 8 completion boundary and uses the Task 9 identities. It is a
+source contract, not a claim that the current runtime already implements these
+states or deadlines.
+
+### Canonical internal states
+
+Every session has exactly one current state plus an append-auditable transition
+history. State belongs to one tenant, upload intent, and immutable session
+identity; browser memory, UI text, a signed URL, or a provider response cannot
+change it.
+
+- **reserved** — the server issued a bounded tenant-scoped transfer reservation,
+  but has not observed an active transfer or stored original.
+- **transferring** — server-confirmed transfer activity exists, but exact private
+  Storage completion has not been established.
+- **stored_pending_intake** — the exact immutable original is durably observed,
+  but the recoverable intake transaction has not committed.
+- **reconciling** — Storage, transfer, or registration outcome is uncertain, or a
+  server recovery owner is proving the same session's durable outcome.
+- **accepted** — the exact original and committed recoverable intake record meet
+  the Task 8 boundary. This is the only session state that authorizes **Upload
+  Complete**.
+- **expired_empty** — the transfer window ended and an authoritative, race-safe
+  read proved that no stored original and no valid active transfer claim exist.
+- **cancelled_empty** — an authorized pre-storage cancellation proved that no
+  stored original exists.
+- **needs_attention** — bounded ordinary reconciliation cannot safely determine
+  or complete the outcome. This is a durable exception, not upload completion
+  and not permission to discard bytes.
+
+A generic `failed` state is forbidden because it loses whether bytes may exist,
+whether intake committed, and who owns recovery. Public status wording is a
+later Client contract; these internal names must not expose private object
+details.
+
+### Allowed transition semantics
+
+The healthy path is:
+
+`reserved -> transferring -> stored_pending_intake -> accepted`
+
+The server may skip `transferring` when authoritative Storage observation first
+sees the complete object, and may move any unresolved pre-acceptance state to
+`reconciling`. Reconciliation returns only to an evidence-supported state:
+`stored_pending_intake`, `accepted`, `expired_empty`, or
+`needs_attention`.
+
+`reserved` or `transferring` may become `expired_empty` or
+`cancelled_empty` only after the race-safe absence proof defined below.
+`stored_pending_intake` and `reconciling` cannot become an empty terminal
+state merely because time passed, a browser disappeared, or a capability
+expired. Once bytes may exist, Veroxa owns reconciliation.
+
+`accepted` is terminal for the upload session: it never expires, rolls back,
+or returns to a saving state. Retry returns the same durable receipt and
+downstream processing continues under its own durable identities.
+`needs_attention` may move only through an explicitly claimed recovery back to
+`reconciling`; recovery preserves the same upload intent, object binding,
+rights history, and audit lineage.
+
+Every transition is an atomic compare-and-set over the expected prior state and
+records server time, actor class, reason code, safe correlation identity, and
+contract version. Stale, backward, cross-tenant, or conflicting transitions fail
+closed. Concurrent transition attempts have one winner and all other callers
+re-read that result.
+
+### Server-authoritative clocks
+
+A session is issued with immutable, server-stamped UTC timestamps and the policy
+version that produced them:
+
+- `created_at`;
+- `transfer_expires_at`, the absolute last instant at which new transfer work
+  may be admitted;
+- optional `transfer_inactivity_expires_at`, advanced only by authoritative
+  server-observed transfer progress and never beyond the absolute deadline; and
+- `client_retry_handle_expires_at`, a separate limit on Client recovery-handle
+  use that cannot stop server-owned reconciliation.
+
+All comparisons use server time with `now >= expires_at` meaning expired.
+Client clocks, browser heartbeats, page visibility, local retry counters, signed
+URL timestamps, and provider-local status are not authoritative. A signed URL
+or upload capability may expire earlier for security, but its lifetime neither
+proves session expiry nor changes durable state.
+
+Policy may issue a replacement capability for the same still-valid session
+after current authorization and binding checks. It cannot silently extend the
+absolute transfer deadline or create a second upload intent. Any approved
+policy-version change applies prospectively and is auditable; existing deadlines
+do not drift because configuration changed.
+
+### Race-safe expiry decision
+
+Expiry is an evidence-producing transition, never a clock-only cleanup. At or
+after the applicable deadline, one server owner atomically claims evaluation
+and re-reads:
+
+1. the tenant-scoped session and expected state;
+2. any unexpired server-confirmed transfer claim;
+3. authoritative private Storage evidence for the bound object generation; and
+4. any committed intake receipt for the same idempotency binding.
+
+The result is deterministic:
+
+- a matching intake receipt yields `accepted`;
+- a matching stored original without intake yields
+  `stored_pending_intake` and server-owned reconciliation;
+- an uncertain or changing observation yields `reconciling`;
+- a valid active transfer claim defers expiry until the claim settles or its
+  bounded lease ends; and
+- only proven absence of intake, stored original, and valid active transfer
+  yields `expired_empty`.
+
+Expiry evaluation is idempotent and safe under concurrent upload completion,
+registration, retry, and cleanup. It never overwrites an accepted receipt,
+deletes or replaces a possible original, changes tenant association, or treats
+silence as absence.
+
+### Retry, cancellation, and cleanup boundary
+
+Retry within a live session uses the same Task 9 upload-intent and session
+bindings. A lost acknowledgment, refresh, navigation, or browser close never
+creates a replacement session automatically. Reusing a key after
+`expired_empty` or `cancelled_empty` returns that same terminal receipt; a new
+deliberate upload requires a new upload-intent key.
+
+Cancellation is only an empty-session outcome. If bytes exist or may exist,
+cancellation becomes reconciliation and later retention, rights, or deletion
+policy decides their authorized disposition. Session expiry by itself never
+deletes Storage, rights evidence, intake, media lineage, audit history, or
+downstream work.
+
+Numeric time budgets, capability refresh limits, cleanup batching, retention,
+discarded-byte handling, and stored-without-registration recovery mechanics are
+defined and verified by Tasks 20–33, including Task 31 and Task 32. Schema, RPC,
+worker, and Client wording implementation remains in later tasks. Task 11 owns
+rollout and rollback controls, and Task 12 owns the complete verification
+matrix.
+
+No runtime, database, Storage, Sites, provider, customer-media, or Momo state is
+changed by this contract lock.
+
 AI prepares. Automation orchestrates. Humans review and approve. Veroxa records
 every action.
 
