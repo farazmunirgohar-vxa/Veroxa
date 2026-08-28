@@ -355,6 +355,177 @@ matrix.
 No runtime, database, Storage, Sites, provider, customer-media, or Momo state is
 changed by this contract lock.
 
+## Task 11 locked rollout flags and rollback contract
+
+This section fixes how the Task 8–10 design may be introduced, halted, and
+recovered. It is a source contract only: it does not enable a flag, change
+runtime configuration, deploy code, migrate data, admit customer uploads, or
+claim that any rollout stage is active.
+
+### Fail-closed control plane
+
+Every rollout control is server-owned, versioned, auditable, and defaults to
+disabled when missing, malformed, stale, unreachable, or inconsistent. Client
+storage, query parameters, browser code, tenant-supplied metadata, build-time
+defaults, provider responses, and UI state cannot enable a capability.
+
+The control plane evaluates all applicable scopes before each consequential
+write: global emergency stop, environment, release candidate, tenant cohort,
+tenant, workflow version, and capability. The most restrictive result wins.
+No flag grants tenant membership, rights, RLS, service-role, release,
+deployment, Ready, Team-decision, or external-action authority.
+
+The logical controls are distinct:
+
+- **new-intake admission** — permits creation of a new v2 upload intent and
+  session only for an explicitly eligible cohort;
+- **durable-intake commit** — permits the Task 8 acceptance transaction only
+  after exact Storage, identity, rights, and authorization evidence passes;
+- **intake reconciliation** — permits bounded recovery of already admitted
+  sessions, including stored-without-intake cases;
+- **processing wake** — permits accepted intake to enqueue or wake the durable
+  Upload-to-Ready graph;
+- **Ready write** — permits one validated content package to enter Veroxa Ready;
+- **Client and Team projection** — permits the corresponding read model to be
+  shown after its source records and authorization rules are proven.
+
+A capability may enable only when all of its declared dependencies are enabled
+and healthy. Admission cannot imply commit; commit cannot imply processing;
+processing cannot imply Ready; Ready cannot imply Team approval or any external
+action. Publishing, scheduling, messaging, review replies, website writes,
+advertising, and provider-account writes are outside this flag family and
+remain independently disabled.
+
+Every admitted session records the exact release, workflow graph, policy, and
+rollout-control versions used at admission. Cohort assignment is deterministic
+and sticky for that upload intent. A refresh, retry, worker attempt, or flag
+change cannot silently move in-flight work to another cohort or reinterpret its
+stored evidence. A compatible forward recovery may change execution version
+only through an auditable migration rule that preserves the same identities,
+rights, original, receipts, and idempotency bindings.
+
+### Ordered rollout stages
+
+Rollout proceeds only forward through these evidence gates; no stage is inferred
+from code presence or a green build:
+
+0. **Dormant** — all v2 write controls are disabled. Read-only comparison and
+   deterministic fixture evaluation may run without changing canonical state.
+1. **Isolated synthetic** — exact-version synthetic tenants exercise intake,
+   reconciliation, processing, Ready validation, negative authorization, and
+   rollback in disposable non-customer scope.
+2. **Production-parity synthetic** — the exact reviewed release, migrations,
+   configuration shape, worker topology, and observability are exercised with
+   synthetic data while every external-action lock remains closed.
+3. **Restricted pilot admission** — only a separately authorized exact tenant
+   cohort may create new sessions. This stage is unavailable before the
+   governed merge and deployment gates, the complete Task 12 matrix, exact-head
+   independent review, production isolation readback, and any later
+   task-specific production receipt. The tracker alone cannot authorize it.
+4. **Measured expansion** — additional cohorts may be admitted only after the
+   prior cohort's complete observation window is evaluated against the same
+   versioned promotion policy and no stop condition is active.
+
+Each stage has an immutable promotion record binding the release and deployment,
+flag-policy version, exact cohort, observation interval, evidence set, approver
+or controller authority, and rollback owner. Promotion fails closed when
+evidence is missing, expired, sampled from a different version, aggregated
+across tenants in a way that hides failures, or unable to prove external-action
+locks. Stage skips, percentage drift, and ad hoc tenant inclusion are forbidden.
+
+Concrete cohort sizes, observation durations, latency and error budgets, and
+backlog limits are versioned acceptance inputs owned by Task 12 and the later
+performance and production gates. Until those values are reviewed and bound,
+they are unset and promotion is prohibited; an operator cannot substitute an
+informal threshold.
+
+### Automatic halt and rollback triggers
+
+The system immediately selects the safest applicable response when any of these
+conditions is observed:
+
+- **emergency disable all v2 writes** for cross-tenant access, authorization or
+  rights bypass, private-original disclosure or mutation, credential exposure,
+  an external-action lock breach, or inability to determine whether one
+  occurred;
+- **disable new admission and Ready writes, preserve reconciliation** for
+  receipt divergence, duplicate canonical records, conflicting object
+  generations, lost lineage, duplicate provider spend, non-idempotent stage
+  output, an incorrect Ready transition, or evidence that retry changed the
+  logical upload;
+- **pause promotion and expansion** when the versioned Task 12 error, latency,
+  retry, reconciliation-age, Needs Attention, backlog, or cost budget is
+  exceeded;
+- **fail closed or freeze the affected capability** when required telemetry,
+  audit events, configuration readback, release identity, worker lease
+  evidence, Storage observation, or tenant-scoped health is absent, stale,
+  malformed, or internally inconsistent.
+
+Security, privacy, authorization, rights, integrity, external-action, and
+observability triggers have zero tolerance and do not wait for a sample
+threshold. Performance triggers use the exact versioned budget and window; a
+healthy aggregate cannot mask one tenant's safety or integrity failure. Manual
+pause may be more restrictive than automation, but no manual action may suppress
+a trigger, forge health, broaden a cohort, or bypass a failed gate.
+
+A halt decision records sanitized reason code, affected control and scope,
+observed release and configuration versions, server time, safe correlation
+identity, evidence reference, and recovery owner. Public evidence never includes
+private object paths, customer media, account data, raw logs, signed URLs,
+tokens, or credentials.
+
+### Deterministic rollback behavior
+
+Rollback is a controlled mode, not deletion and not a backward schema migration.
+The order is:
+
+1. atomically disable new-intake admission for the affected scope and verify
+   readback;
+2. disable the smallest unsafe downstream write capability, including Ready
+   writes when correctness is uncertain;
+3. keep safe read-only status and bounded reconciliation available for already
+   admitted sessions when doing so cannot worsen the incident;
+4. classify every in-flight session using its pinned rollout version and the
+   Task 10 evidence rules; and
+5. route uncertainty to reconciling or needs_attention with an explicit owner.
+
+Rollback never marks an uncertain upload empty, revokes an accepted receipt,
+deletes or overwrites a possible original, recycles an identity, changes tenant
+association or rights, fabricates completion, repeats paid work, or performs an
+external action. If reconciliation itself may be unsafe, it is also disabled
+and the affected work is durably quarantined without exposing private details.
+
+Database and Storage changes are forward-only. If a deployed schema or runtime
+defect requires repair, the response is a compatible forward fix or a
+controller-governed application rollback that retains all durable evidence; it
+is never destructive migration reversal. Old code may resume only when it is
+proven compatible with the current schema, receipts, policy versions, and
+in-flight records.
+
+Rollback is verified only when the authoritative control plane reads disabled
+for new affected work, no post-halt admissions or prohibited writes occurred,
+all in-flight sessions are accounted for, originals and receipts remain
+intact, tenant and rights boundaries pass, duplicate side effects and charges
+are absent or quarantined, and every external-action lock remains closed.
+Restoration requires root-cause evidence, a reviewed fix, fresh exact-head
+checks, the complete relevant Task 12 matrix, a new authorized release record,
+and a new staged promotion. A prior healthy flag state is never restored merely
+because time passed.
+
+### Task and authority boundary
+
+Task 12 owns the complete positive, negative, concurrency, failure, recovery,
+rollback, and observability verification matrix plus the concrete promotion
+budgets. Later schema, API, worker, UI, security, review, merge, deployment, and
+production tasks implement and prove this contract.
+
+No Task 11 text authorizes a production flag mutation. Production enablement or
+rollback execution requires the independently applicable release-controller,
+deployment, and exact-target operator authority at the later named gate.
+No real Momo upload, historical-upload recovery, Supabase or Storage mutation,
+Sites change, provider action, deployment, merge, publishing, or scheduling is
+performed by this contract lock.
+
 AI prepares. Automation orchestrates. Humans review and approve. Veroxa records
 every action.
 
