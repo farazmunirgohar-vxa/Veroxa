@@ -3446,3 +3446,309 @@ without weakening it.
 Task 31 changes only this source contract. It performs no database, Storage,
 production, Momo, model, provider, deletion, merge, deployment, publication,
 scheduling, credential, external-account, or spending action.
+
+## Task 32 stored-without-registration recovery contract
+
+This section defines how Veroxa discovers and safely recovers a private original
+that completed Storage transfer but has no accepted ingestion receipt. It uses
+the Task 21 immutable object binding, Task 22 authoritative Storage observation,
+Task 23 atomic registration boundary, Task 30 reconciliation operation, and Task
+31 expiry winner. It never guesses a tenant, restaurant, rights record,
+association, filename meaning, or menu identity from stored bytes.
+
+### Root cause and protected invariant
+
+The current design says stored_pending_intake is recoverable, but it does not yet
+define an authoritative discovery index, candidate identity, eligibility
+snapshot, fenced recovery ownership, exact outcome set, or safe treatment for
+unbound and ambiguous objects. A broad Storage listing or heuristic orphan scan
+could cross tenant boundaries, claim unrelated bytes, disclose object
+existence, duplicate registration, bypass current rights, or delete evidence.
+
+Recovery therefore protects this invariant:
+
+> A stored original may be registered only through its exact pre-authorized
+> tenant-scoped upload binding and current authority; otherwise it remains
+> private, immutable, quarantined, and explicitly unresolved.
+
+Discovery creates no product authority. It does not itself register, delete,
+move, rename, disclose, decode, assess, enhance, associate, mark Ready, contact a
+provider, publish, or schedule anything.
+
+### Authoritative discovery sources
+
+The primary discovery surface is a durable tenant-scoped expected-object index
+created with the upload reservation. Each row binds the upload intent, session,
+object identity, expected generation constraints, reservation version,
+capability issuance, server times, and current reconciliation handle. Storage
+completion observations and registration receipts update this index
+transactionally or through append-only causal events.
+
+Event-driven discovery consumes authenticated private Storage completion
+evidence only after validating its repository-defined signature, bucket,
+object-binding namespace, generation, and event identity. Event delivery is a
+wake hint, not truth; a fresh Task 22 observation is always required.
+
+A bounded periodic scan reconciles the expected-object index against:
+
+- upload sessions in transferring, stored_pending_intake, reconciling, or a
+  cleanup-conflict state;
+- authoritative Storage observations that show a bound generation exists;
+- registration attempts with no accepted receipt;
+- Task 31 late-completion conflicts; and
+- candidates whose earlier observation or registration result was uncertain.
+
+The scan never enumerates a caller-selected tenant, arbitrary prefix, filename,
+digest, or bucket. It never treats every unreferenced Storage object as
+recoverable media. A separately bounded internal integrity scan may detect an
+unbound private object, but it can only create a non-disclosing quarantine
+exception; it cannot infer tenant or upload intent from path shape, metadata,
+bytes, filename, timing, digest, or similarity.
+
+### Immutable recovery candidate
+
+One recovery candidate is identified by the exact:
+
+- trusted tenant namespace and upload intent;
+- upload session and immutable object binding;
+- private bucket, object identity, observed generation or version, and trusted
+  byte-length and content-digest evidence;
+- authoritative Storage observation identity and version;
+- registration idempotency binding and Task 30 reconciliation identity;
+- current rights and restaurant-association instruction versions;
+- expected receipt and processing-graph versions;
+- discovery rule, recovery algorithm, and policy versions; and
+- canonical semantic candidate hash.
+
+The identity contains no private coordinate or media evidence in a Client,
+Team, metric, log, tracker, or alert projection. Repeated events, scans,
+timeouts, restarts, and authorized retries converge on the same candidate. A new
+object generation, changed binding, or deliberate new upload creates a distinct
+candidate and cannot overwrite or inherit the old candidate's evidence.
+
+Candidate creation and its first causal Task 28 audit event are atomic. A
+candidate is append-only: observations, attempts, version transitions,
+quarantine, invalidation, and terminal outcomes are new records, never edits.
+
+### Eligibility snapshot
+
+Before recovery work, one transaction claims the candidate and captures expected
+versions. The worker then obtains a fresh tenant-scoped snapshot proving:
+
+1. the exact upload session and object binding still exist and agree;
+2. the authoritative Storage observation is stable for the same generation,
+   byte length, trusted digest, and completion evidence;
+3. no accepted ingestion receipt already exists;
+4. no other current Task 30 reconciliation owner or terminal outcome conflicts;
+5. current authorization permits internal registration recovery;
+6. current rights evidence permits durable intake and has not been revoked,
+   expired, superseded, or placed on hold;
+7. the restaurant-association instruction is current, explicitly unassociated,
+   or safely deferrable without guessing;
+8. quarantine, retention, disposition, security, and integrity state permit
+   recovery; and
+9. the required schema, transaction, outbox, audit, and policy versions are
+   supported.
+
+A browser assertion, path convention, original filename, user metadata, cached
+HEAD, list response, upload event alone, previous scan, or object similarity is
+not sufficient. Unavailable, stale, changing, mismatched, or contradictory
+evidence is uncertainty and cannot be converted into registration success.
+
+### Deterministic outcomes
+
+The snapshot produces exactly one safe outcome:
+
+- **already_accepted** — the canonical receipt exists; return it and close the
+  candidate without new registration or work.
+- **recover_registration** — the exact binding, stable original, current
+  authority, rights, and supported versions pass; invoke the existing Task 30
+  reconciliation operation and Task 23 atomic registration transaction.
+- **wait_for_transfer** — a valid transfer claim remains live or the object is
+  not yet stably complete; defer with bounded server-time eligibility.
+- **wait_for_authority** — identity is proven but current rights,
+  authorization, or association instruction does not permit registration; keep
+  the original private and immutable without fabricating association.
+- **quarantine_conflict** — generation, digest, binding, tenant, collision,
+  security, retention, or version evidence conflicts; disable use and preserve
+  all evidence.
+- **needs_attention** — observation remains uncertain, a permanent but
+  operator-resolvable condition exists, or the bounded recovery budget is
+  exhausted.
+- **proven_absent** — authoritative generation-safe evidence proves the
+  candidate's bound object does not exist and no accepted receipt exists;
+  append a safe absent result without creating or deleting anything.
+
+Only recover_registration may invoke atomic intake, and it delegates to the one
+existing reconciliation identity. Discovery never creates a parallel
+registration path, backfills a partial receipt, or directly inserts intake,
+rights, association, job, event, artifact, or Ready rows.
+
+### Fenced single-owner recovery
+
+Each candidate uses a monotonically increasing claim fence with owner,
+claimed_at, heartbeat_at, lease_expires_at, expected candidate version,
+expected observation version, attempt, and retry eligibility. Claim, heartbeat,
+outcome, and terminal commit use compare-and-set. A stale, expired, or
+superseded worker cannot observe new evidence and commit under an old fence.
+
+Takeover occurs only after server time proves lease expiry and no newer fence
+exists. The new owner re-reads every eligibility fact. Crash before claim writes
+nothing. Crash after claim is recoverable. Crash before registration commit
+leaves no partial intake because Task 23 is atomic. Crash after registration
+commit or response loss resolves through Task 30 and returns the existing
+receipt. A late worker is rejected before state mutation.
+
+Candidate success commits only after exact receipt readback proves the receipt,
+original binding, rights version, association version, outbox job, audit event,
+and canonical hashes agree. Success cannot be inferred from an HTTP code,
+Storage presence, a worker message, or a partial row set.
+
+### Concurrency and winner rules
+
+The canonical registration transaction is the winner boundary:
+
+- a Client retry or another worker that commits first returns already_accepted;
+- concurrent event and scan discovery collapse to one candidate;
+- a newer Storage generation invalidates the older candidate and prevents
+  attachment of changed bytes;
+- a Task 31 empty-expiry result followed by late bytes creates a recovery
+  conflict, never deletion or silent reuse of the closed reservation;
+- rights revocation, expiry, supersession, association change, authorization
+  loss, quarantine, or hold before commit prevents stale-authority success;
+- a change immediately after commit preserves immutable receipt history and
+  creates the applicable append-only invalidation or downstream eligibility
+  change;
+- exact duplicate bytes under another intake or tenant remain separate logical
+  candidates and reuse at most the Task 29 neutral pixel-observation cache after
+  independent acceptance; and
+- cancellation cannot remove or hide stored bytes and cannot override an
+  accepted receipt.
+
+One object generation can produce at most one accepted intake receipt and one
+initial processing job for the canonical operation. One intake can bind at most
+one immutable original generation. Conflicts fail closed rather than choosing
+the first convenient row.
+
+### Bounded discovery, retries, and load
+
+Periodic scans use indexed due state and a stable opaque cursor. Work is
+partitioned into bounded tenant-safe ranges and claimed with skip-locked or an
+equivalent non-overlapping primitive. Policy fixes maximum candidates per batch,
+Storage observations per candidate, transaction duration, concurrent workers,
+retry attempts, wall-clock age, and total recovery time.
+
+Typed transient database, observation, or transport failures use durable
+exponential backoff with jitter. Rate limiting, circuit breaking, queue delay,
+browser activity, or worker restart cannot reset the candidate age or attempt
+budget. Proven conflict, unsupported version, authorization failure, revoked
+rights, or collision does not spin. Exhaustion creates one Needs Attention
+outcome with a safe owner.
+
+A hot tenant cannot starve others, and an empty scan cannot prove system-wide
+absence. Event-driven wake and periodic scan are complementary: loss or
+duplication of either mechanism must converge without lost stored originals or
+duplicate registration.
+
+### Isolation, privacy, and restaurant-general boundaries
+
+RLS and narrowly named security-definer functions derive tenant and worker scope
+from trusted context. Callers cannot supply a foreign tenant, path, digest,
+generation, receipt, association, rights record, or candidate identity. Service
+workers receive only the claimed opaque candidate and the minimum evidence
+needed for recovery.
+
+Client projection exposes a stable safe handle and one of Checking, Upload
+Complete, or Needs Attention with a safe next action. It never reveals Storage
+coordinates, digests, rights internals, other candidates, worker ownership,
+quarantine reason, or foreign existence. Team sees only authorized restaurant
+exceptions and sanitized causal evidence.
+
+Object pixels, filenames, path segments, metadata, duplicate matches, or
+restaurant history never establish restaurant association, menu item,
+ingredient, price, availability, current offering, or public copy. Recovery
+preserves an explicitly unassociated state. Neutral pixel observations may be
+computed only by later authorized processing after durable intake and never
+supply truth or authority during recovery.
+
+### Retention and deletion boundary
+
+Stored-without-registration is a recoverable or quarantined private original,
+not garbage. Discovery age, abandoned browser, expired reservation, duplicate
+bytes, revoked rights, failed registration, cost pressure, or Needs Attention
+does not authorize byte deletion, overwrite, relocation, public exposure, or
+cross-tenant coalescing.
+
+Any later disposition requires the separate exact generation, tenant, rights,
+retention, hold, and controller or actor authority already defined by the
+conservative retention contract. Until that authority is independently present,
+all possible originals and their evidence remain private, immutable, and
+recoverable.
+
+### Audit and observability
+
+Every discovery, claim, observation, deferral, registration invocation,
+conflict, takeover, success, quarantine, absence, and Needs Attention outcome
+uses the Task 28 correlation envelope. Metrics use bounded-cardinality classes
+for candidate age, discovery source, outcome, claim contention, retry,
+observation uncertainty, rights or authorization block, registration replay,
+quarantine, and recovery latency.
+
+Alerts distinguish discovery lag, growing uncertain inventory, repeated stale
+owners, registration ambiguity, and policy-version drift. No metric, log, trace,
+alert, tracker comment, or user projection contains tenant name, account,
+object path, signed URL, digest, raw metadata, media bytes, token, credential,
+provider payload, or private incident identifier.
+
+### Required deterministic proofs
+
+Verification covers:
+
+- Storage completion before database registration, response loss, transaction
+  rollback, event loss, duplicate event, out-of-order event, scan-only
+  discovery, and event-plus-scan discovery;
+- exact accepted replay, concurrent first registration, concurrent Client and
+  worker recovery, worker crash before and after commit, stale claim, heartbeat
+  loss, lease takeover, and terminal-response loss;
+- object absent, stable complete, partial, changing, wrong generation, wrong
+  digest, collision, observation timeout, unavailable Storage, and eventual
+  consistency simulation;
+- rights and authorization valid, revoked, expired, superseded, changed during
+  recovery, and restored later under a new append-only version;
+- associated, explicitly unassociated, stale association, and unsupported
+  inferred association with zero guessing;
+- expiry racing transfer, late bytes after expired_empty, cancellation,
+  quarantine, legal hold, retention conflict, and zero unsafe deletion;
+- identical bytes in different sessions and tenants with independent receipts,
+  rights, association, audit, retention, and zero existence or timing
+  disclosure;
+- bounded batching, stable cursor, fairness, backoff, circuit breaker, retry
+  exhaustion, and one Needs Attention owner;
+- one immutable original, one receipt, one outbox job, one causal audit path,
+  and zero partial backfill under every replay and concurrency case; and
+- zero decode, assessment, enhancement, Ready, provider, publication,
+  scheduling, credential, external-account, or other consequential action.
+
+### Acceptance and task boundary
+
+Task 32 is satisfied only when the source contract fixes all three invariants:
+
+1. event and scan discovery converge on one immutable tenant-scoped candidate
+   only from the expected-object index and fresh authoritative generation-safe
+   Storage evidence, with unbound or ambiguous objects quarantined rather than
+   guessed;
+2. one fenced owner delegates eligible recovery to the canonical Task 30 and
+   Task 23 path, so replay, concurrency, crashes, expiry, version changes, and
+   response loss yield one complete receipt and job or a safe explicit
+   non-success outcome; and
+3. authorization, rights, unassociated state, tenant isolation, privacy,
+   observability, bounded load, retention, no-deletion, and no-external-action
+   locks remain intact.
+
+Task 33 defines the complete durable-intake authorization and isolation proof.
+Later schema, RPC, worker, route, Client, and test tasks must materialize this
+contract without weakening it.
+
+Task 32 changes only this source contract. It performs no database, Storage,
+production, Momo, model, provider, deletion, merge, deployment, publication,
+scheduling, credential, external-account, or spending action.
