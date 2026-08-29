@@ -1160,6 +1160,181 @@ migration, upload URL, provider operation, production read or write, Momo
 recovery, deletion, merge, deployment, publication, or schedule. No tracker,
 Storage response, or object binding grants any such authority.
 
+## Task 22 locked storage-complete observation contract
+
+This section fixes how trusted server code proves that the exact Task 21 private
+original has completed Storage transfer. It is a source design contract, not a
+claim that the current route, schema, policies, catalog rows, or objects already
+implement it.
+
+### Authoritative observation boundary
+
+A signed upload response, browser progress or success event, closed request,
+resumable-upload offset, object-list result, downloadable URL, CDN response,
+filename, or client-returned metadata is not authoritative Storage completion.
+Those signals may trigger reconciliation, but they cannot satisfy the Task 20
+accepted-receipt boundary.
+
+Only an authenticated trusted server or reconciler may observe completion. It
+must first authorize the exact tenant, intent, session, and Task 21
+object-binding identity, then perform an existence-sensitive point observation
+for the reserved private bucket and exact normalized object key. Prefix listing,
+eventually consistent enumeration, client-selected coordinates, or selection of
+the newest row at a path is forbidden.
+
+The observer must reconcile both the provider object and the authoritative
+Storage catalog row used by Veroxa. An accepted observation is one immutable,
+versioned record that binds:
+
+- the contract and observation-policy versions;
+- the authorized tenant, intent, session, object-binding, and stored-original
+  identities;
+- the exact private bucket identity and normalized server-issued object key;
+- the stable provider object or catalog-row identity, when exposed;
+- the observed byte length and normalized observed content type;
+- every available provider generation, version, checksum, entity-tag, or
+  equivalent opaque observation token;
+- the provider/catalog creation and update tokens needed to detect change,
+  treated as evidence rather than trusted client time;
+- the server-authoritative UTC observation time and observation deadline; and
+- the method and result class used to establish the observation.
+
+Entity tags and provider checksum fields are opaque comparison tokens. They are
+never assumed to be a full-object MD5, SHA, or other byte digest unless a later
+verification task independently proves the provider's exact algorithm and
+scope. A signed URL, upload URL, object key, or catalog row alone is not byte
+identity.
+
+Supabase Storage does not provide S3 object versioning. Therefore the Task 21
+logical generation is proved only by the never-recycled unique key,
+non-upsert/non-overwrite enforcement, and the first complete accepted
+observation pinned to that binding. Veroxa must not invent, infer, or default a
+generation value. If the no-overwrite invariant cannot be proved, the result is
+a conflict.
+
+### Observation state and acceptance
+
+The server-owned observation state is monotonic:
+
+'unobserved -> observing -> observed'
+
+An uncertain or inconsistent attempt moves to 'reconciling'; a proven
+invariant violation moves to 'conflict'; absence after the server-owned
+deadline moves to 'missing_after_deadline'. None of those non-accepted states
+may be presented as Upload Complete. A later authorized reconciliation may move
+'reconciling' or 'missing_after_deadline' to 'observed' only after all original
+acceptance predicates are freshly proved. 'conflict' requires explicit later
+repair authority and is never auto-selected away.
+
+'observed' requires one point-in-time read in which all of the following agree:
+
+1. the reservation is active and the tenant, intent, session, object-binding,
+   bucket, key, and logical generation match the locked Task 21 envelope;
+2. the exact catalog/provider identity is present and stable across the
+   observation;
+3. observed byte length is positive, within the admitted limit, and exactly
+   equals the server-locked declared byte length when that length is part of
+   the reservation;
+4. the normalized observed content type remains inside the server-locked
+   allowed declared MIME envelope;
+5. all provider-supported observation tokens required by the current policy
+   are present and internally consistent; and
+6. the complete immutable observation record commits durably before an
+   accepted intake receipt can be returned.
+
+The observation is deliberately lightweight. It does not download the full
+object, compute the canonical content digest, decode media, scan payloads,
+extract metadata, classify duplicates, assess quality, transform artifacts,
+invoke AI, create Ready packages, or perform any external action. Those
+operations remain browser-independent asynchronous work after durable intake.
+
+### Replay, concurrency, and lost acknowledgment
+
+Observation is idempotent on the Task 21 object-binding identity and canonical
+request hash. An exact authorized replay returns the same committed observation
+or current non-accepted state. It never creates a second accepted observation,
+changes the pinned tokens, or opens a replacement upload.
+
+Concurrent observers use one atomic compare-and-set boundary. At most one
+complete observation becomes the accepted immutable record; every other caller
+re-reads and converges on that record or on the same durable conflict. A timeout
+or lost response leaves the server-owned state intact, and the client or worker
+resumes the same session/status handle rather than generating a new key,
+binding, or upload.
+
+If a catalog row exists without provable object completion, possible bytes
+exist without a matching row, required metadata is incomplete, tokens change
+during observation, the row identity changes, size or type mismatches, an
+existing object predates the reservation, or two candidate identities appear,
+the observer records 'reconciling' or 'conflict'. It must not overwrite,
+upsert, rename, copy, delete, relocate, expose, redownload for acceptance, or
+choose the most recent candidate.
+
+### Missing and ambiguous results
+
+Authorization is evaluated before any Storage lookup so foreign and nonexistent
+bindings remain indistinguishable to the client. Provider responses whose
+permission and existence meanings overlap are mapped to one sanitized
+non-accepted status; raw status codes and existence detail remain internal.
+
+The server controls a bounded observation deadline, retry count, exponential
+backoff, and jitter. Retries repeat the exact point observation for the same
+binding. They do not use prefix listing as a fallback and do not extend the
+deadline from client clocks. Before the deadline, a missing or transient result
+remains 'reconciling'. After the deadline it becomes
+'missing_after_deadline', preserving the reservation and all uncertainty
+evidence for Task 31–32 recovery. Possible bytes are never deleted merely
+because the observation deadline elapsed.
+
+A later observation after timeout must reauthorize the tenant and binding,
+re-read every required token, and atomically reconcile the existing record.
+It cannot convert a genuine mismatch into acceptance or rewind a more
+authoritative state.
+
+### Privacy, audit, and downstream handoff
+
+Client responses contain only an opaque intake/status handle and a simple
+semantic result. They never reveal private bucket names or keys, provider object
+or row identities, generation/version values, entity tags, checksums, raw
+metadata, signed URLs, tokens, account data, or cross-tenant existence.
+
+Sanitized audit evidence may record opaque correlation and binding identities,
+policy version, semantic transition, bounded timing, retry class, and
+server-authoritative timestamps. Sensitive Storage coordinates and raw provider
+payloads remain out of routine logs and tracker evidence.
+
+Task 23 may consume only the complete committed Task 22 observation bound to the
+same authorized reservation. It must compare the entire immutable snapshot
+inside the atomic registration transaction; it may not re-derive identity from
+a path, trust a client copy, or silently accept changed tokens. Downstream
+records reference the resulting stored-original identity rather than copying
+Storage coordinates into another source of truth.
+
+### Acceptance and task boundary
+
+Task 22 is satisfied only when the source contract fixes all three invariants:
+
+1. Storage completion is established by one authorized exact-key point
+   observation whose complete versioned tokens match the immutable Task 21
+   binding and commit before acknowledgment;
+2. replay, concurrency, timeout, lost acknowledgment, absence, incomplete
+   metadata, and mismatch converge deterministically and fail closed without
+   overwriting, rebinding, deleting, or exposing possible bytes; and
+3. observation remains lightweight and private: full-byte verification,
+   digesting, decoding, duplicate policy, processing, Ready work, and every
+   provider or external action stay outside the synchronous boundary.
+
+Task 23 defines the atomic durable registration transaction. Tasks 29 and 31–33
+define duplicate policy, cleanup, recovery, authorization, and isolation.
+Later implementation tasks must prove the exact point lookup, no-overwrite
+guard, atomic observation persistence, privacy behavior, and bounded
+reconciliation under authenticated production-parity tests.
+
+Task 22 changes only this source contract. It creates no object, schema, policy,
+migration, upload URL, provider operation, production read or write, Momo
+recovery, deletion, merge, deployment, publication, or schedule. No observation
+record or tracker state grants any such authority.
+
 ## Execution control
 
 Work proceeds through the approved strict linear task sequence. A task may start
