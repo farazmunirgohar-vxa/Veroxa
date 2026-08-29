@@ -1771,6 +1771,256 @@ production read or write, Momo recovery, deletion, merge, deployment,
 publication, or schedule. No rights instruction, tracker state, or Ready package
 grants any such authority.
 
+
+## Task 25 locked restaurant association instruction contract
+
+This section fixes the durable restaurant-association instruction that Task 23
+must commit with each accepted intake. It is a source design contract, not a
+claim that the current route, schema, RPC, grants, policies, restaurant profile,
+menu, or production database already implement it. The instruction records what
+the restaurant authorized Veroxa to associate with one exact media lineage; it
+does not prove a dish, ingredient, offering, campaign, caption, business fact,
+or external destination by itself.
+
+### Separate identity and immutable binding
+
+Each accepted intake receives exactly one initial restaurant-association
+instruction with a server-issued identity distinct from the upload intent,
+session, object binding, stored original, intake, media asset, rights
+instruction, receipt, outbox work, and any later assessment or content package.
+The immutable association key binds:
+
+- the exact tenant and restaurant;
+- the accepted intake and immutable stored-original identity and logical
+  generation;
+- the complete Task 22 Storage observation identity;
+- the exact Task 24 rights-instruction identity and version current at commit;
+- the authenticated submitting actor and current restaurant authority class;
+- the association mode, normalized target envelope, schema and policy versions;
+- the referenced restaurant-truth snapshot and target version when a target is
+  supplied; and
+- the instruction version and canonical content hash.
+
+The initial instruction is committed inside the Task 23 transaction. The
+accepted session, intake, original lineage, rights, receipt, outbox work, and
+audit root cannot commit if the required association envelope is missing,
+malformed, unauthorized, internally contradictory, or bound to another tenant,
+restaurant, intake, original generation, actor, rights version, or truth
+snapshot.
+
+Association identity never comes from a bucket or object key, filename,
+extension, folder, caption, browser field label, EXIF data, image pixels,
+similarity score, byte duplicate, prior upload, prior Team decision, restaurant
+name, account email, URL, mutable profile field, or possession of an opaque
+identifier. Identical bytes may have different valid association histories under
+separate authorized intakes; an association is never copied across them.
+
+### Required initial modes
+
+Registration accepts only one explicit normalized initial mode:
+
+1. 'unassociated' — the restaurant supplied authorized media without binding it
+   to a specific verified offering, menu item, category, event, campaign, or
+   other business-truth target; or
+2. 'restaurant_supplied_candidate' — the authorized Client supplied one
+   supported target reference that resolves, at commit, inside the same
+   restaurant tenant and exact current verified-truth snapshot.
+
+The 'unassociated' mode is a valid durable instruction, not missing data, an
+error, or permission to guess. It allows ordinary private media verification,
+neutral visual assessment, safe enhancement, and generic preparation only to
+the extent permitted by the exact current rights instruction and later stage
+contracts. It cannot authorize dish-specific, ingredient-specific,
+current-offering, price, availability, promotion, location, or other restaurant
+claims.
+
+A restaurant-supplied candidate records the supported target type, opaque target
+identity, exact target version, verified-truth snapshot identity and hash, actor
+authority, server receipt time, instruction schema and policy versions, and
+canonical association hash. The target must be active, tenant-local, supported
+by policy, and safe to disclose to the submitting actor. A label alone is not a
+target identity. Free-form text may be retained as protected context for later
+authorized review but cannot become verified business truth or silently widen
+the machine-enforced association.
+
+No initial mode may claim 'system_verified', 'Team_verified',
+'content_confirmed', or equivalent authority. Later visual analysis may propose
+a candidate with uncertainty, but it cannot rewrite the restaurant instruction
+or promote inference to restaurant truth. Task 63 defines later association
+reconciliation and must preserve this authority boundary.
+
+### Truth-snapshot and claim boundary
+
+A target association binds one exact version of restaurant-verified truth. The
+instruction does not copy mutable display text as authority. Downstream work
+must resolve the bound opaque target and recheck:
+
+- the same tenant and restaurant;
+- the exact instruction and target versions;
+- the current effective restaurant-truth snapshot;
+- the target's active and supported state;
+- the current Task 24 rights version and allowed private-use scope; and
+- any restriction, uncertainty, or invalidation recorded after intake.
+
+If the bound target changes, is removed, becomes stale, conflicts with current
+restaurant truth, or can no longer be resolved, the existing instruction remains
+immutable evidence but loses eligibility for target-specific claims. Downstream
+target-specific preparation stops or enters a sanitized association exception.
+Neutral private processing may continue only when separately allowed by the
+current rights instruction and applicable stage policy.
+
+Veroxa may derive non-business visual observations such as dominant colors,
+composition, presence of food-like content, orientation, focus, or quality.
+Those observations remain evidence-scoped and uncertain. They never establish
+an exact dish, ingredient, menu item, price, dietary property, availability,
+promotion, restaurant identity, ownership, rights, or restaurant approval.
+
+### Append-only versions and semantic states
+
+Association history is append-only. A committed instruction is never edited,
+overwritten, reassigned, broadened by upsert, or moved to another lineage. A
+supported change creates one new immutable version naming the exact predecessor,
+actor authority, reason, truth snapshot, policy version, canonical hash, and
+server-authoritative UTC effective time.
+
+The semantic states are:
+
+- 'active_unassociated' — no target-specific business claim is authorized;
+- 'active_candidate' — one restaurant-supplied target is bound for later
+  evidence-aware reconciliation;
+- 'needs_clarification' — the target or instruction is ambiguous, stale, or
+  insufficient for target-specific work;
+- 'withdrawn' — the restaurant withdrew the association without deleting the
+  intake or original;
+- 'invalidated' — a truth, rights, tenant, or integrity change made the bound
+  association ineligible; and
+- 'conflicted' — contradictory, branching, foreign, or mismatched evidence
+  blocks association use pending an authorized resolution.
+
+Only an authorized Client actor for the exact restaurant may supply, replace,
+narrow, or withdraw a restaurant association through the supported path. Team,
+workers, and AI may record observations, propose candidates, or raise an
+exception, but they cannot impersonate the restaurant, manufacture business
+truth, silently bind a target, or reactivate a withdrawn or invalid instruction.
+A later Team decision about an exact Ready package does not rewrite the
+restaurant's association history.
+
+Withdrawal, invalidation, conflict, stale truth, Team rejection, duplicate
+classification, or cleanup does not delete bytes. The original, instruction
+history, rights history, receipt, and audit lineage remain private and
+tenant-scoped until separate retention, legal-hold, recovery, and disposition
+authority applies.
+
+### Replay, concurrency, and lost acknowledgment
+
+An exact authorized replay of the same association-registration key and
+canonical envelope returns the same instruction identity, version, state, and
+hash with no new row or side effect. Concurrent first-use calls have one
+database winner; every loser returns that winner only after the tenant,
+restaurant, intake, original generation, actor authority, rights version, mode,
+target, truth snapshot, policy version, and canonical hash all match.
+
+The same key with any different binding is a durable conflict. It fails closed
+without selecting the earlier, later, more specific, or more permissive request.
+A timeout or lost response is reconciled through an exact same-binding read and
+replay; it never creates a second association, replacement intake, duplicate
+receipt, or additional outbox work.
+
+A later version transition uses one tenant-scoped semantic idempotency binding
+to the exact predecessor, normalized replacement envelope, actor authority,
+truth snapshot, reason, and policy version. Duplicate transitions converge.
+Stale predecessors and branching histories fail closed, and no last-writer-wins
+or mutable upsert behavior is allowed.
+
+### Downstream invalidation and race safety
+
+Every stage that would use a target-specific association rechecks the current
+instruction before claim, before any chargeable or irreversible work, and before
+committing output. An association or truth change racing with in-flight work is
+resolved transactionally:
+
+- uncommitted target-specific work stops;
+- a committed private artifact remains in immutable lineage but becomes
+  ineligible for further target-specific use when its bound instruction is
+  stale or invalid;
+- any caption, SEO field, alt text, package, or Ready version containing a claim
+  bound to a stale association is append-invalidated;
+- a concurrent package or Team decision succeeds only if the same current
+  association, truth snapshot, and rights versions remain eligible at commit;
+  and
+- no worker retries, publishes, schedules, messages, or creates provider work to
+  compensate for invalidation.
+
+Association eligibility is necessary for target-specific internal work but is
+never sufficient authority for Ready, Team approval, publication, scheduling,
+messaging, review replies, advertising, website writes, provider uploads,
+deletion, or any other external action.
+
+### Authorization, isolation, privacy, and audit
+
+Before any existence-sensitive target lookup and again inside the Task 23
+transaction, trusted server code proves current non-null Client membership,
+session-bound actor authority, and exact tenant and restaurant ownership.
+Mutable claims, stale JWT metadata, an email address, Team access, an opaque
+target or receipt handle, or visibility of a public menu label is insufficient.
+Foreign, absent, and unauthorized targets produce the same Client-safe result.
+
+Future implementation denies direct protected-table mutation to 'anon' and
+'authenticated'. Any security-definer function uses a least-privilege owner,
+safe explicit search path, schema-qualified objects, revoked public execution,
+exact grants, deterministic locking, and database uniqueness. RLS remains
+defense in depth for Client-safe reads, and the privileged function independently
+checks tenant and actor authority even if its owner can bypass RLS. Neither a
+service credential nor the registration function is exposed to the browser.
+
+Client-safe receipts expose only the association state, supported target class
+when safe, instruction version, and opaque reconciliation handle needed for that
+restaurant's intake. They exclude private object coordinates, Storage or
+provider tokens, signed URLs, internal actor identifiers, protected notes,
+cross-tenant existence, raw evidence, account data, credentials, and media
+bytes.
+
+Sanitized audit events record opaque association and correlation identities,
+semantic mode and transition, authority class, schema and policy versions,
+truth-snapshot and canonical hashes, replay or conflict class, bounded timing,
+and server timestamps. Routine logs and public tracker evidence never contain
+private target data, free-form restaurant context, object paths, signed URLs,
+raw request bodies, account data, credentials, or media bytes.
+
+### Acceptance and task boundary
+
+Task 25 is satisfied only when the source contract fixes all three invariants:
+
+1. every accepted intake atomically receives one immutable tenant-scoped,
+   versioned restaurant-association instruction bound to the exact intake,
+   original generation, actor authority, rights version, explicit mode, target
+   envelope when present, verified-truth snapshot, policy version, and canonical
+   hash;
+2. 'unassociated' remains a valid neutral state, while pixels, filenames,
+   duplicate bytes, prior uploads, Team assumptions, AI observations, and
+   mutable labels can never establish restaurant truth or silently bind a
+   target; stale, withdrawn, invalid, ambiguous, or conflicting associations
+   fail closed and invalidate target-specific downstream use without deleting
+   bytes or rewriting history; and
+3. replay, concurrency, timeout, version transition, authorization, RLS,
+   privacy, audit, and downstream rechecks converge on one append-only history,
+   while neither an association nor any derived candidate grants Ready, Team
+   approval, publication, provider, deletion, or other external-action
+   authority.
+
+Task 26 defines the separate immutable ingestion receipt. Tasks 27–28 define the
+initial outbox and audit correlation. Tasks 29–33 define duplicate policy,
+retry, cleanup, recovery, authorization, and isolation. Task 61 defines later
+SEO and copy metadata; Task 63 defines association reconciliation. Those later
+tasks must preserve neutral abstention, restaurant-truth authority, exact
+version binding, and append-only invalidation.
+
+Task 25 changes only this source contract. It applies no migration, creates no
+database row, function, grant, policy, Storage object, restaurant-truth change,
+provider operation, production read or write, Momo recovery, deletion, merge,
+deployment, publication, or schedule. No association instruction, candidate,
+tracker state, or Ready package grants any such authority.
+
 ## Execution control
 
 Work proceeds through the approved strict linear task sequence. A task may start
