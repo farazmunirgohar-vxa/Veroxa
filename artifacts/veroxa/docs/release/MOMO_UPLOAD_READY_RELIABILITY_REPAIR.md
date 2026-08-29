@@ -2021,6 +2021,219 @@ provider operation, production read or write, Momo recovery, deletion, merge,
 deployment, publication, or schedule. No association instruction, candidate,
 tracker state, or Ready package grants any such authority.
 
+## Task 26 locked ingestion receipt contract
+
+This section fixes the immutable ingestion receipt created by the Task 23 atomic
+registration transaction. It is a source design contract, not a claim that the
+current route, database, RPC, Client projection, or production system already
+implements it. The receipt proves only that one exact authorized upload reached
+durable intake with its original, rights, association instruction, and initial
+processing handoff committed atomically. It never proves that media inspection,
+decode, assessment, enhancement, content preparation, Ready validation, Team
+approval, or any external action completed.
+
+### Receipt identity and atomic commit boundary
+
+Every accepted intake creates exactly one server-issued ingestion-receipt
+identity distinct from the upload intent, session, upload occurrence, Storage
+observation, immutable original, canonical media identity, rights instruction,
+restaurant-association instruction, processing job, stage attempt, content
+package, Ready proof, Team decision, and external action. The receipt is
+committed in the same Task 23 transaction as the accepted session, intake,
+immutable original lineage, exact Task 24 rights version, exact Task 25
+association version, one initial Task 27 processing handoff, and the Task 28
+correlation root.
+
+The immutable receipt key and canonical payload bind:
+
+- the exact tenant and restaurant;
+- the authenticated submitting actor and authority class current at commit;
+- the upload intent, server-owned session, upload occurrence, and registration
+  idempotency identity;
+- the Task 21 object binding and logical generation;
+- the Task 22 authoritative Storage-complete observation identity, observed
+  version, byte length, MIME class, and server-computed full-byte SHA-256;
+- the durable intake, immutable original, and canonical media identities;
+- the exact Task 24 rights-instruction identity, version, state, policy version,
+  and canonical hash current at commit;
+- the exact Task 25 restaurant-association identity, version, state, truth
+  snapshot reference when applicable, policy version, and canonical hash;
+- the initial Task 27 processing-handoff identity and work class, without
+  claiming that work ran;
+- the Task 28 root correlation identity;
+- the registration schema and policy versions;
+- the server-authoritative accepted-at UTC timestamp; and
+- one canonical receipt hash over the normalized immutable envelope.
+
+No receipt may commit if any required bound identity is absent, foreign,
+unauthorized, stale, internally contradictory, or mismatched to the same tenant,
+restaurant, session, object generation, original bytes, actor authority, rights
+version, association version, schema, policy, or canonical hash. The transaction
+has one database winner and no partially accepted state: receipt, intake,
+original lineage, instructions, initial processing handoff, and audit root
+commit together or none of them commit.
+
+Receipt identity never comes from a browser flag, local timestamp, filename,
+extension, form label, object key, bucket path, signed URL, client-computed hash,
+mutable restaurant field, pixels, duplicate similarity, response status alone,
+or possession of an opaque identifier.
+
+### Meaning of accepted durable intake
+
+A successful receipt has one immutable semantic outcome: `accepted`. It means:
+
+1. the server independently confirmed the exact stored object generation and
+   bytes;
+2. authorization, tenant, restaurant, quota, idempotency, rights, association,
+   and integrity checks passed at the registration commit;
+3. the original and all required intake lineage are durably recoverable;
+4. exactly one initial processing handoff exists for later browser-independent
+   work; and
+5. the same receipt can be reconciled after timeout, disconnect, browser close,
+   or lost acknowledgment.
+
+`accepted` is the only outcome that may produce Upload Complete. A request
+that is rejected, conflicted, expired, unauthorized, still transferring,
+Storage-uncertain, integrity-uncertain, or transaction-uncertain has no
+successful ingestion receipt. Its safe error or protected failure evidence
+cannot be relabeled as acceptance. If commit outcome is temporarily unknown,
+the caller enters reconciliation instead of creating a replacement upload,
+receipt, intake, media identity, or processing handoff.
+
+Receipt acceptance does not mean valid image decode, acceptable media quality,
+restaurant relevance, exact dish identification, current-offering truth,
+successful AI work, successful enhancement, completed destination variants,
+content or SEO correctness, Ready, approved, scheduled, published, or delivered.
+It carries `externalWriteAllowed=false` and grants no privilege to Team, a
+worker, AI, a provider, or the submitting Client.
+
+### Replay, concurrency, timeout, and lost acknowledgment
+
+An exact authorized replay of the same registration key and normalized binding
+returns the same receipt identity, accepted-at time, canonical hash, intake,
+original, instruction versions, processing-handoff identity, and correlation
+root. It creates no additional row, audit root, processing job, charge,
+provider call, package, or external action.
+
+Concurrent first-use requests serialize on the exact tenant-scoped registration
+identity. One transaction wins. Every loser returns that winner only after
+rechecking that tenant, restaurant, session, object binding and generation,
+Storage observation, byte hash and length, actor authority, rights envelope,
+association envelope, schema, policy, and canonical request hash are identical.
+Any changed or foreign binding is a durable conflict and fails closed without
+revealing which protected field differed.
+
+A timeout, network loss, browser abort, function retry, or lost response is
+reconciled by one tenant-scoped receipt lookup and exact replay. The result is
+one of: the exact accepted receipt; a safe known non-acceptance; or a bounded
+unknown/retry-later result while the authoritative transaction is still
+unresolved. Absence is never inferred from a client timeout alone. Reconciliation
+must not overwrite a session, reuse a key with changed content, or start
+downstream work outside the atomic handoff.
+
+### Immutable history and later invalidation
+
+A committed receipt is append-only evidence and is never edited, deleted,
+reassigned, broadened, regenerated, or made to describe later processing state.
+Rights revocation, association withdrawal, truth changes, retention holds,
+duplicate consolidation, processing failure, Team rejection, or later discard
+do not change what was durably accepted. They create their own versioned events
+and may invalidate governed downstream eligibility while preserving the receipt
+and original lineage.
+
+Every downstream stage resolves the receipt and rechecks current rights,
+association, policy, retention, tenant, and integrity eligibility before using
+the original or committing output. A stale or invalid current instruction blocks
+the governed use but cannot erase the receipt, delete bytes, or make a different
+tenant's receipt applicable. Identical bytes may share permitted pixel-only
+observations under a later duplicate contract, but each authorized intake keeps
+its own receipt, rights, association, tenant, actor, and decision lineage.
+
+### Client-safe read model and privacy
+
+The authenticated Client may reconcile only a receipt belonging to a current
+authorized membership for the exact restaurant. The Client-safe projection
+contains the minimum truthful intake facts needed for recovery:
+
+- an opaque receipt handle;
+- the semantic `accepted` outcome;
+- the server accepted-at time;
+- a safe media/intake handle;
+- safe rights and association state summaries with their versions;
+- a safe processing-handoff state of `queued` or equivalent, without internal
+  lease or worker detail; and
+- a stable correlation handle suitable for support without exposing internal
+  identifiers.
+
+It excludes object and bucket coordinates, signed URLs, provider identifiers,
+raw request or response payloads, full byte hashes unless separately safe,
+internal actor IDs, rights evidence, protected restriction text, truth-snapshot
+contents, service credentials, worker leases, policy internals, another
+tenant's existence, raw logs, account data, and media bytes. Foreign, absent,
+expired-session, and unauthorized lookups remain indistinguishable in
+Client-safe results.
+
+Team and service projections remain least-privilege and purpose-bound. A Team
+view may receive sanitized diagnostic lineage but cannot mutate, impersonate,
+rebind, or manufacture a receipt. Service access is not exposed to the browser.
+Future security-definer functions use a least-privilege owner, explicit safe
+`search_path`, schema-qualified objects, revoked default `public` execution,
+exact grants, deterministic locking, database uniqueness, and independent
+tenant and actor checks even when the function owner can bypass RLS. RLS remains
+defense in depth for every receipt projection.
+
+### Correlation, audit, and observability boundary
+
+The receipt is the durable boundary between synchronous intake and asynchronous
+processing. Sanitized audit records bind the opaque receipt and correlation
+identities, semantic acceptance or reconciliation class, authority class,
+schema and policy versions, canonical hashes, replay/conflict classification,
+bounded phase timings, and server timestamps. They do not copy private paths,
+customer content, raw evidence, credentials, tokens, signed URLs, account data,
+or media bytes.
+
+Metrics distinguish Storage observation, registration transaction, receipt
+commit, acknowledgment delivery, reconciliation, and first processing claim.
+They must not treat downstream verification or Ready latency as synchronous
+receipt latency. Alerts detect duplicate winners, orphaned receipts, missing
+initial handoffs, handoffs without receipts, cross-tenant lookup attempts,
+canonical mismatches, and reconciliation budgets exceeded. Task 28 defines the
+complete event taxonomy; this task fixes only the receipt and correlation
+boundary needed to make that later audit complete.
+
+### Acceptance and task boundary
+
+Task 26 is satisfied only when the source contract fixes all three invariants:
+
+1. every accepted intake atomically receives one immutable, tenant-scoped
+   ingestion receipt bound to the exact session, object generation, Storage
+   observation and bytes, intake/original identity, current rights and
+   association versions, initial processing handoff, correlation root, actor
+   authority, schema/policy versions, accepted-at time, and canonical hash;
+2. exact replay, concurrency, timeout, browser abort, and lost acknowledgment
+   converge on the same receipt without duplicate intake, media, instruction,
+   processing, charge, provider, package, or external side effects, while
+   mismatch, uncertainty, absence, and unauthorized access fail closed; and
+3. Upload Complete means only durable `accepted` intake, the Client-safe read
+   model reveals no protected or cross-tenant detail, later invalidation
+   preserves immutable history, and no receipt implies decode, assessment,
+   Ready, Team approval, publication, scheduling, provider, deletion, or other
+   external-action authority.
+
+Task 27 defines the separate processing outbox job. Task 28 defines the complete
+correlation and audit-event taxonomy. Tasks 29-33 define duplicate, retry,
+cleanup, recovery, authorization, and isolation rules. Tasks 34 and 36-38 author
+and prove the schema, registration RPC, outbox/recovery RPCs, grants, RLS, and
+Storage policies. Tasks 40-47 implement and verify the API, route, client
+reconciliation, read model, timings, tests, security, and performance gates.
+
+Task 26 changes only this source contract. It applies no migration, creates no
+database row, function, grant, policy, Storage object, processing job, provider
+operation, production read or write, Momo recovery, deletion, merge, deployment,
+publication, schedule, credential change, or spend. No receipt, tracker state,
+Client display, or Ready package grants any such authority.
+
+
 ## Execution control
 
 Work proceeds through the approved strict linear task sequence. A task may start
