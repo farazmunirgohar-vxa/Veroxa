@@ -2705,3 +2705,224 @@ advertising action, or unrelated external action is authorized. PR #224 remains
 an unchanged donor only; no commit from it is accepted wholesale. The historical
 stranded upload remains read-only evidence until the explicitly authorized
 recovery phase.
+
+
+## Task 29 locked duplicate-byte policy
+
+This section fixes how Veroxa recognizes and safely handles exact duplicate media
+bytes after trusted Storage completion. It is a source design contract, not a
+claim that the current schema, Storage layout, registration path, workers,
+models, caches, or production system already implement byte deduplication.
+
+A cryptographic digest is evidence about exact bytes. It is not a tenant,
+restaurant, upload, intake, rights, association, menu, artifact, Ready, or
+external-action identity. Equality of bytes never establishes equality of
+authority, business truth, intended use, retention, or workflow outcome.
+
+### Trusted byte-equivalence identity
+
+Byte equivalence is established only from a server-trusted read of the immutable
+Task 21 logical object generation after the Task 22 Storage-complete observation
+has passed. The canonical byte fingerprint binds:
+
+- the digest algorithm and version;
+- the exact byte length;
+- the canonical digest of the complete stored generation;
+- the trusted verification implementation version;
+- the original-integrity policy version; and
+- the verified-at server time and Task 28 correlation event.
+
+A client-supplied checksum, multipart provider token, filename, extension,
+reported MIME type, object key, upload context, EXIF field, perceptual hash,
+embedding, visual similarity score, or AI label cannot prove exact byte
+equivalence. A partial read, timeout, changed generation, unavailable algorithm,
+length mismatch, digest mismatch, or conflicting verifier result is bounded
+unknown and fails closed. The system never treats probable or visually similar
+media as an exact duplicate.
+
+The canonical strong digest and length are compared together. Any credible
+collision, algorithm deprecation, corrupt read, or contradictory observation
+quarantines the comparison, preserves both logical originals, records a typed
+audit event, and requires a versioned migration or Team exception. It never
+coalesces identities or chooses a winner from timing.
+
+### Four distinct duplicate cases
+
+The policy distinguishes four cases that cannot be collapsed:
+
+1. **Exact operation replay.** The same tenant, upload intent, registration key,
+   stored generation, byte fingerprint, and canonical binding returns the
+   existing Task 26 receipt and Task 27 job. It creates no second intake, job,
+   attempt, charge, artifact, or event for the same semantic transition.
+2. **Concurrent first use.** Competing first registrations for one exact
+   operation have one database winner. Losers re-read and compare the complete
+   winner binding before returning it; any mismatch is a conflict.
+3. **New deliberate intake of identical bytes.** A separately authorized upload
+   intent is a new intake even when its bytes equal a prior intake. It receives
+   its own receipt, rights instruction, restaurant-association instruction,
+   correlation root, audit events, retention and deletion decisions, and
+   Client/Team history. The earlier intake is neither returned nor disclosed as
+   the new operation's result.
+4. **Foreign-tenant or foreign-restaurant equality.** Equality may never reveal
+   that another tenant or restaurant possesses the bytes, may never return or
+   join its identifiers, and may never copy its rights, association, verified
+   truth, copy, artifacts, Ready state, Team decision, or external-action
+   evidence. Authorized callers receive the same safe result shape and class
+   regardless of a foreign match.
+
+A same-tenant duplicate cohort is an internal, access-controlled optimization
+relationship, not a replacement identity. It binds each member's exact logical
+original, digest version, tenant and permitted scope and remains append-auditable.
+Removing or invalidating one membership never rewrites another intake.
+
+### Shareable and non-shareable work
+
+Veroxa may reuse only a deterministic, pixel-only observation result when all of
+the following match exactly:
+
+- trusted byte fingerprint and byte length;
+- decode, safety, assessment, model, prompt, schema, policy, and artifact
+  contract versions;
+- the declared pixel-only input boundary and canonical output hash;
+- retention, rights, integrity, quarantine, and processing eligibility at read
+  and commit; and
+- an explicit cache-scope policy that permits the reuse.
+
+The reusable result contains neutral observations about visible pixels, such as
+`burger`, `french_fries`, `beverage`, `food_close_up`, or
+`restaurant_interior`, with confidence, uncertainty, provenance, and model
+versions. It cannot contain tenant identity, restaurant identity, filename,
+upload context, exact menu item, ingredients, availability, price, current
+offering, private notes, restaurant-specific copy, verified truth, association,
+rights conclusions, Ready eligibility, Team decisions, or provider instructions.
+
+Cross-tenant reuse, if later implemented, is an opaque server-side computation
+cache only. Its key and lookup must be non-enumerable and inaccessible through
+Client, Team, ordinary authenticated, tenant SQL, logs, metrics, or timing
+behavior. Each authorized intake receives its own tenant-scoped projection,
+lineage event, current-instruction checks, and downstream decisions. Cache hit or
+miss never changes the user-visible semantic outcome and never proves another
+tenant supplied the media.
+
+All contextual work is non-shareable across intakes unless a later contract
+independently proves an exact safe scope. This includes rights, association,
+restaurant truth, SEO or copy, enhancement choices based on restaurant context,
+destination packages, Ready proof, Team approval, retention and deletion,
+provider operations, publication, scheduling, messaging, advertising, and every
+external action.
+
+### Cost and side-effect deduplication
+
+A deterministic pixel-only stage may have one canonical computation identity
+binding the fingerprint and every implementation and policy version. Exact replay
+or concurrent claims converge on one result through the Task 27 fenced job and
+later stage-lease contracts. A waiting intake references the committed reusable
+observation only after validating the full cache binding and its own current
+eligibility.
+
+An in-progress, failed, ambiguous, quarantined, superseded, revoked, expired, or
+version-mismatched computation is not a successful cache hit. The caller either
+waits, safely reconciles, performs separately authorized bounded work, or moves
+to Needs Attention under later retry policy. It never guesses success, skips a
+charge reconciliation, or retries a possibly committed provider action under a
+new key.
+
+No byte match authorizes a model call, provider call, spend, transformation,
+deletion, publication, scheduling, messaging, website write, advertising action,
+or other side effect. Provider and spend deduplication additionally require the
+Task 55 exact authority, operation key, and ambiguity protocol. This task creates
+no provider authority.
+
+### Storage, retention, revocation, and deletion boundary
+
+Every accepted intake keeps a logical immutable-original identity and
+independent access and retention lineage. This policy does not authorize
+physical Storage coalescing, object moves, overwrites, reference-count deletion,
+or garbage collection.
+
+If a later separately authorized implementation stores one physical byte payload
+behind multiple logical originals, it must atomically maintain tenant-blind
+physical references outside tenant-visible surfaces, prove that each logical
+identity retains its own immutable generation and access controls, honor every
+hold and retention requirement, and delete physical bytes only when all
+references and holds are independently ineligible. Failure or uncertainty
+preserves bytes and records Needs Attention; it never deletes first and repairs
+metadata later.
+
+Rights revocation, association withdrawal, tenant deletion instruction, legal or
+security hold, quarantine, or retention transition applies to the exact logical
+lineage that carries it. It invalidates governed reuse and downstream eligibility
+as required but does not silently change another intake's rights or truth. A
+foreign lineage cannot keep a tenant-visible record alive, reveal itself through
+status, or block a safe tenant operation without a privacy-preserving internal
+decision.
+
+### Authorization, privacy, and observability
+
+Duplicate lookup and cohort mutation are privileged server operations with
+tenant context derived from authenticated authority, not caller-supplied tenant
+fields. RLS and security-definer boundaries deny direct digest search,
+cross-tenant joins, cache enumeration, cohort reads, or foreign reference counts.
+Service-role access remains narrow, named, auditable, and unavailable to Client
+or Team sessions.
+
+Client-safe projections never reveal digest values, byte-match flags, cache keys,
+other intake counts, other restaurants, other tenants, physical storage
+identity, or internal cost state. Team may see only the exact restaurant's
+authorized duplicate relationship when operationally necessary, with safe
+reason and lineage handles. Operational evidence uses bounded-cardinality
+outcomes such as replay, deliberate_same_tenant, reusable_pixel_observation,
+ineligible_reuse, collision_suspected, or foreign_match_hidden; it excludes
+digests, media bytes, object paths, accounts, and private payloads.
+
+Metrics cover trusted fingerprint latency and failure, semantic replay,
+concurrent convergence, eligible observation-cache reuse, stale or unsafe reuse
+rejection, prevented duplicate compute or charge, collision quarantine,
+cross-tenant denial, retention-reference uncertainty, and privacy-control
+failure. Alerts and tracker evidence remain sanitized.
+
+### Required deterministic proofs
+
+Verification includes:
+
+- exact replay, concurrent first use, timeout, crash, and lost-ack convergence;
+- same filename with different bytes, different filename with identical bytes,
+  exact duplicates, and visually similar non-identical bytes;
+- deliberate same-tenant and different-restaurant intakes with independent
+  receipts, rights, association, truth, retention, and Ready decisions;
+- identical bytes under two synthetic tenants with zero identifier, count,
+  digest, cache, timing, rights, association, copy, or Ready disclosure;
+- version-matched neutral pixel-observation reuse and rejection for changed
+  decode, model, prompt, schema, policy, rights, retention, quarantine, or
+  integrity inputs;
+- clear burger, clear fries, burger-and-fries, ambiguous food, beverage, and
+  restaurant-interior fixtures with unsupported tenant, menu, ingredient,
+  availability, and price claims rejected;
+- fenced concurrent computation, failed and ambiguous work, duplicate charge
+  prevention, and stale-result rejection; and
+- independent hold, revocation, invalidation, and deletion eligibility for each
+  logical original, including safe failure under uncertain reference state.
+
+### Acceptance and task boundary
+
+Task 29 is satisfied only when the source contract fixes all three invariants:
+
+1. trusted exact-byte equality is versioned evidence, while replay, concurrent
+   first use, deliberate new intake, and foreign-tenant equality have distinct
+   deterministic outcomes and never collapse logical identities;
+2. only fully version-matched neutral pixel observations may be reused, with
+   fenced exact-once computation and no cross-intake reuse of rights,
+   association, restaurant truth, copy, artifacts, Ready, Team, retention, or
+   external-action decisions; and
+3. tenant isolation, privacy, collision handling, immutable-original lineage,
+   hold and deletion safety, observability, and negative-inference fixtures
+   prevent duplicate optimization from becoming disclosure, authority, data
+   loss, duplicate spend, or unsupported restaurant truth.
+
+Tasks 30–33 define registration retry, expiry cleanup, stored-without-registration
+recovery, and durable-intake authorization and isolation. Later schema and
+runtime tasks must materialize this policy without weakening it.
+
+Task 29 changes only this source contract. It performs no database, Storage,
+cache, model, provider, production, Momo, deletion, merge, deployment,
+publication, scheduling, credential, external-account, or spending action.
