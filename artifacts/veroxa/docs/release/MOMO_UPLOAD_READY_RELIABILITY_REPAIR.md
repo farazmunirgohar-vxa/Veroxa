@@ -2926,3 +2926,245 @@ runtime tasks must materialize this policy without weakening it.
 Task 29 changes only this source contract. It performs no database, Storage,
 cache, model, provider, production, Momo, deletion, merge, deployment,
 publication, scheduling, credential, external-account, or spending action.
+
+
+## Task 30 locked registration retry-reconciliation contract
+
+This section fixes how Veroxa resolves an interrupted, timed-out, or repeated
+intake-registration request without asking the restaurant to upload completed
+bytes again. It is a source design contract, not a claim that the current route,
+RPC, schema, workers, Client, or production system already implements it.
+
+Retry is reconciliation of one exact Task 9 operation. It is never permission to
+invent a replacement upload intent, session, object binding, registration key,
+intake, receipt, rights instruction, association instruction, correlation root,
+job, or audit history.
+
+### Immutable reconciliation binding
+
+Every retry carries only an opaque status handle and the original
+intake-registration idempotency key. Trusted server code re-derives the
+authenticated actor, tenant, restaurant, membership and authority, then compares
+the complete canonical binding already locked by Tasks 21–29:
+
+- upload intent, upload session and reservation;
+- immutable logical original identity and generation;
+- authoritative Storage-complete observation and version;
+- trusted byte length, digest, algorithm and integrity version when available;
+- normalized registration request and canonical hash;
+- initial rights and restaurant-association instruction identities, versions and
+  hashes;
+- registration, receipt, outbox, correlation, duplicate, schema and policy
+  versions; and
+- expected prior session state and operation-created server time.
+
+Possession of the handle or key is not authorization. A retry cannot supply or
+change tenant, restaurant, actor, object, generation, rights, association,
+workflow, byte, truth, retention, or policy bindings. Exact equality returns or
+continues the original operation; any changed binding is a durable conflict.
+
+A Client-generated replacement key after timeout is a new unproven operation and
+must not be used to recover the prior bytes. The Client preserves the same
+opaque status handle across retry, refresh, navigation, suspension, browser
+close, application restart, and lost acknowledgment.
+
+### Authoritative resolution order
+
+Each retry executes one deterministic server-owned resolution in this order:
+
+1. authenticate and derive current tenant-scoped authority;
+2. load the original session and immutable object binding by the opaque handle
+   through a non-enumerable lookup;
+3. read the atomic Task 23 registration outcome by the original operation key;
+4. if an accepted receipt exists, compare its complete binding and return that
+   exact Task 26 receipt as `accepted_replay`;
+5. if a durable conflict exists, return the same sanitized `conflict` and
+   perform no work;
+6. if registration is provably absent and the exact Task 22 Storage-complete
+   observation is valid, acquire or observe one fenced reconciliation claim for
+   that operation;
+7. if commit outcome may be present but cannot yet be proven, persist and return
+   `reconciling` until exact readback proves commit or safe non-occurrence; and
+8. only after safe non-occurrence is proven may the claim invoke the same atomic
+   Task 23 transaction with the original canonical binding.
+
+The transaction either commits intake, receipt, rights, association, initial
+outbox job, correlation root and audit events together or commits none. A retry
+never backfills only the missing-looking row, reconstructs success from logs,
+copies another duplicate's receipt, or creates downstream work before the exact
+registration outcome exists.
+
+### Durable claim and attempt history
+
+Reconciliation has one tenant-scoped operation identity and append-only attempt
+history. Each attempt records safe server times, normalized reason class,
+expected prior state, claim epoch, lease deadline, worker authority class,
+outcome class and Task 28 event identity. Private coordinates, raw payloads,
+signed URLs, byte digests, accounts and credentials are excluded from routine
+evidence.
+
+Claims use monotonically increasing fencing epochs. One live claim owns the
+right to retry the atomic transaction. Concurrent Client requests, API retries,
+workers and recovery scans either observe that owner or acquire a later epoch
+only after server-time expiry and compare-and-set. A stale owner cannot commit,
+renew, close, report success, or schedule retry after a newer epoch exists.
+
+Heartbeat loss, worker crash, function timeout, database disconnect and
+controller restart preserve the attempt and operation state. The next eligible
+owner re-reads authoritative registration and Storage state before deciding
+whether work remains. Lease expiry alone never proves that the transaction did
+not commit.
+
+### Result classes and Client behavior
+
+The reconciliation projection exposes only:
+
+- `accepted_replay` — the exact accepted receipt is proven and returned;
+- `stored_pending_intake` — the exact original is proven stored and no
+  registration commit is presently proven; Veroxa owns retry;
+- `reconciling` — another fenced owner is active or commit outcome remains
+  bounded unknown;
+- `conflict` — an immutable binding, authority, integrity, or version mismatch
+  prevents safe reconciliation;
+- `needs_attention` — bounded automated recovery is exhausted or policy
+  requires an authorized human decision; or
+- an authorization-safe not-found response indistinguishable from a foreign
+  tenant, invalid handle, or inaccessible operation.
+
+Only `accepted_replay` is Upload Complete. The Client does not display
+database, Storage, worker, lease, key, digest, retry-count, object, or provider
+terminology. It may continue safe polling with the same handle and show a simple
+Checking or Needs Attention state.
+
+A response timeout never becomes failure or permission to upload again. The
+Client first resumes the same handle. A new deliberate upload is allowed only
+after the user explicitly chooses new work and receives a new upload-intent key;
+it does not resolve, replace, cancel or delete the older operation.
+
+### Retry eligibility and version transitions
+
+Before every transaction attempt and terminal response, trusted code rechecks
+current membership, tenant isolation, session eligibility, object integrity,
+Storage observation, rights, association, retention, quarantine, schema,
+workflow and rollout policy.
+
+The retry request itself remains byte-exact to its original normalized binding.
+A changed request cannot silently update that binding. If an instruction became
+revoked, expired, superseded, conflicting or ineligible before initial commit,
+the attempt fails closed or moves to Needs Attention under the applicable
+policy. It never commits using stale authority merely to manufacture a receipt.
+
+If registration already committed and a later rights, association, retention or
+policy transition occurred, retry still returns the immutable accepted receipt
+with the current safe state projection. The later transition governs downstream
+eligibility through append-only invalidation; it does not rewrite or duplicate
+the original registration.
+
+Task 29 exact duplicate evidence cannot substitute for registration readback. A
+same-tenant or foreign duplicate never supplies the receipt, rights,
+association, correlation, Ready state or retry outcome for this operation.
+
+### Bounded automated recovery
+
+Retry budgets are server-owned, versioned and measured from the first uncertain
+or stored-pending outcome. They define:
+
+- maximum immediate transaction retries;
+- backoff and jitter ranges;
+- maximum claim duration and heartbeat interval;
+- maximum automated reconciliation age;
+- concurrency and per-tenant rate limits; and
+- the exact conditions that terminally project Needs Attention.
+
+Only typed transient failures consume an automated retry. Binding conflict,
+authorization failure, invalid or changing generation, revoked rights,
+quarantine, credible collision, unsupported schema or proven permanent failure
+does not spin. Rate limiting preserves the operation and returns the same safe
+status handle.
+
+Backoff state is durable and monotonic. Browser refresh, duplicate requests,
+worker restart or clock skew cannot reset the budget or make a retry earlier.
+Server-authoritative UTC time controls eligibility. Exhaustion creates one
+append-only Needs Attention transition with a safe reason and recovery owner; it
+does not delete bytes or the operation.
+
+### Interaction with expiry, cleanup and recovery
+
+Task 31 may expire only a session proven empty. A stored, uncertain, actively
+claimed, committed or conflicting registration cannot be treated as empty
+because the browser disappeared or a timer elapsed. Retry and expiry race through
+one compare-and-set boundary.
+
+Task 32 owns stored-without-registration recovery. The Task 30 claim is the
+per-operation mechanism it uses; the Task 32 scan may discover eligible work but
+cannot create a second reconciliation identity or bypass this binding, fence,
+budget or result model.
+
+Cancellation is not a retry outcome once bytes exist or may exist. Cleanup,
+retention and deletion remain separate authority. No retry, conflict, timeout,
+lease expiry, Needs Attention state or duplicate match authorizes object
+overwrite, relocation, reuse or deletion.
+
+### Authorization, isolation and privacy
+
+All reconciliation reads and writes are tenant scoped. RLS and narrowly named
+security-definer functions derive tenant and actor from trusted context, validate
+current membership, and expose no digest search, foreign identifier, object
+coordinate, reference count, raw error, worker identity or internal key.
+
+Client and Team enumeration, cross-tenant joins, changed-tenant handles and
+timing or error-class oracles fail closed. Team may inspect only the exact
+restaurant's safe retry timeline when authorized and operationally necessary.
+Service-role workers receive the minimum claimed operation and never a general
+tenant bypass through this contract.
+
+Metrics use bounded-cardinality classes for accepted replay, stored pending,
+active reconciliation, claim takeover, stale-owner rejection, conflict,
+authorization denial, retry age, budget exhaustion and Needs Attention. Alerts
+and tracker evidence contain no media bytes, paths, digests, signed URLs,
+accounts, tokens, credentials or private incident identifiers.
+
+### Required deterministic proofs
+
+Verification covers:
+
+- commit success with response loss, transaction rollback, timeout before commit,
+  timeout after commit, and indeterminate transport outcome;
+- browser abort, close, refresh, navigation, application restart and repeated
+  polling using the same handle;
+- exact replay, same-key mismatch, concurrent first use, concurrent Client and
+  worker retries, stale claim, heartbeat loss, lease expiry and worker crash;
+- stored object with valid observation, object absence, wrong generation,
+  changing metadata, digest mismatch, collision quarantine and observation
+  uncertainty;
+- rights or association revocation, supersession, expiry and race before and
+  after registration commit;
+- duplicate bytes under the same and different tenants without receipt,
+  authority, truth, count, digest, cache or timing disclosure;
+- expiry and cleanup racing registration, accepted receipt preservation and
+  zero unsafe deletion; and
+- bounded backoff, rate limiting, exhaustion, one Needs Attention outcome and
+  later authorized recovery without duplicate intake, job, charge, artifact or
+  Ready transition.
+
+### Acceptance and task boundary
+
+Task 30 is satisfied only when the source contract fixes all three invariants:
+
+1. every retry is an exact reconciliation of one original tenant-scoped
+   registration binding and deterministically returns the existing accepted
+   receipt, continues one fenced recovery operation, or fails closed;
+2. timeout, lost acknowledgment, concurrency, worker crash, version transition,
+   duplicate bytes, expiry and bounded retry converge without replacement
+   upload, duplicate registration, partial backfill, stale authority or unsafe
+   deletion; and
+3. Client simplicity, tenant isolation, privacy, append-only evidence,
+   observability, Needs Attention and external-action locks remain intact.
+
+Tasks 31–33 define expiry cleanup, stored-without-registration discovery and the
+full durable-intake authorization and isolation proof. Later schema, RPC, route,
+Client and worker tasks must materialize this contract without weakening it.
+
+Task 30 changes only this source contract. It performs no database, Storage,
+production, Momo, model, provider, deletion, merge, deployment, publication,
+scheduling, credential, external-account or spending action.
