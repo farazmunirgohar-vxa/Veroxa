@@ -1534,6 +1534,243 @@ operation, production read or write, Momo recovery, deletion, merge, deployment,
 publication, or schedule. No transaction design, tracker state, or accepted
 receipt grants any such authority.
 
+## Task 24 locked durable rights registration contract
+
+This section fixes the durable rights instruction that Task 23 must commit with
+one accepted intake. It is a source design contract, not a claim that the current
+route, schema, RPC, grants, policies, or production database already implement
+it. A rights record governs permitted use of one exact media lineage; it is not
+tenant authority, ownership proof beyond its evidence, Team approval, publishing
+consent, or deletion authority.
+
+### Canonical identity and immutable binding
+
+Each accepted intake has one current versioned rights instruction whose
+server-owned identity is distinct from the upload intent, session, stored
+original, intake, media asset, receipt, and any later content package. The
+canonical Task 9 rights-registration key binds all of the following:
+
+- the exact tenant and restaurant;
+- the accepted intake and immutable stored-original identity;
+- the Task 21 logical generation and complete Task 22 observation identity;
+- the authenticated submitting actor and actor-authority class;
+- the normalized rights envelope and its schema and policy versions; and
+- the instruction version and canonical content hash.
+
+A rights instruction never derives authority from a filename, byte digest,
+Storage coordinate, caption, image contents, prior media, similarity match,
+restaurant name, mutable profile metadata, Team assumption, browser state, or
+possession of an opaque identifier. Identical bytes may have different valid
+rights histories under separate authorized intents, tenants, or grants; no
+rights record may be copied or inferred across them.
+
+The initial instruction is written inside the Task 23 transaction. The accepted
+session, intake, stored original, receipt, association instruction, outbox work,
+and audit root cannot commit if the required rights envelope is missing,
+malformed, ambiguous, ineligible, or bound to another lineage. A later read,
+asynchronous callback, or best-effort repair cannot stand in for that atomic
+commit.
+
+### Required normalized rights envelope
+
+The durable record contains only structured, versioned facts needed to enforce
+rights. Server-owned fields include the opaque instruction identity, tenant,
+restaurant, intake, stored-original identity and logical generation, instruction
+version, state, canonical hash, schema and policy versions, authorizing actor
+identity and authority class, server receipt and effective times, correlation
+identity, and any exact predecessor instruction.
+
+The normalized submitted envelope records:
+
+1. a bounded provenance class such as restaurant-created, restaurant-owned,
+   licensed, commissioned, or other explicitly supported authority basis;
+2. the submitting actor's affirmative attestation under the exact displayed
+   attestation version;
+3. the granted private-use scopes, beginning with storage, technical
+   verification, safe transformation, internal assessment, package preparation,
+   and internal Team review only when each is explicitly allowed by policy;
+4. any structured restriction needed for enforcement, including allowed use
+   class, attribution requirement, territory, effective interval, channel or
+   destination limit, sublicensing prohibition, or other supported constraint;
+5. the server-authoritative time the instruction was received and the exact
+   policy version that interpreted it; and
+6. a safe evidence classification and opaque evidence reference when separately
+   supplied, never raw evidence bytes, private paths, signed URLs, account data,
+   or free-form secrets.
+
+Unsupported, contradictory, unbounded, expired, future-effective, or
+unparseable terms fail closed. Free-form text may be retained as separately
+protected evidence for authorized review, but it never silently expands a
+machine-enforced scope. Absence of a restriction is not permission for a public,
+provider, advertising, website, review-reply, message, scheduling, or publishing
+action.
+
+### Minimum grant and external-action separation
+
+The initial supported grant is deliberately narrow. It may authorize private
+retention of the exact original and private Veroxa work needed to prepare an
+internal Ready package. Connected platforms are not prerequisites for this
+grant, and no provider connection or public destination is consulted during
+registration.
+
+The durable intake rights instruction never by itself authorizes:
+
+- Team approval or restaurant business-truth changes;
+- publication, scheduling, messaging, review replies, advertising, website
+  writes, provider uploads, or any other external action;
+- reuse for another tenant, restaurant, campaign, upload intent, or media
+  lineage;
+- sale, sublicensing, model training, biometric inference, or any purpose not
+  explicitly supported by the active policy; or
+- byte deletion, derivative deletion, legal disposition, or removal of audit
+  history.
+
+Every later package build, Ready transition, Team decision, and separately
+authorized external action must bind and freshly recheck the exact current rights
+instruction identity and version. A valid private-processing grant is necessary
+for those private stages but is never sufficient authority for an external
+write.
+
+### Append-only version and state model
+
+Rights history is append-only. A committed instruction is never edited,
+overwritten, broadened by upsert, or reassigned to another lineage. Supported
+change creates one new immutable version that names the exact predecessor and
+records a server-owned transition reason and time.
+
+The semantic states are:
+
+- `active` — the exact current instruction permits only its normalized scopes;
+- `restricted` — private use is limited by one or more enforceable terms;
+- `revoked` — further governed use is disabled from the server-effective
+  revocation time;
+- `expired` — the bounded grant is no longer effective under server UTC; and
+- `conflicted` — contradictory, stale, mismatched, or otherwise uncertain
+  evidence blocks governed use pending an authorized resolution.
+
+Only an authorized restaurant Client actor may submit or narrow its restaurant's
+rights instruction through the supported path. Team and workers may flag an
+exception, but they cannot invent, repair, broaden, reactivate, or replace the
+restaurant's grant. A server controller may apply a separately authorized legal
+or policy restriction, but it cannot convert a restriction into broader
+restaurant consent.
+
+A narrowing, revocation, expiry, or conflict takes effect through a new
+append-only version. Reactivation requires a new authorized instruction and
+never erases the disabled history. Server UTC, not a browser clock or client
+timestamp, determines effective ordering.
+
+### Revocation and downstream invalidation
+
+Every governed stage rechecks the current instruction before claim, before a
+chargeable or irreversible step, and before committing its output. A rights
+change races safely with in-flight work:
+
+- work that has not committed stops before governed use;
+- a committed private artifact remains in its immutable lineage but loses
+  eligibility for further use when its bound rights version is no longer valid;
+- any assessment, derivative, content package, or Ready version bound to a stale
+  or invalid instruction is append-invalidated and cannot be approved or used;
+- a concurrent Ready or Team decision succeeds only if the same current rights
+  version is locked and still eligible at commit; and
+- no worker retries, replaces, republishes, or creates provider work to compensate
+  for invalidation.
+
+Revocation, expiry, restriction, conflict, Team rejection, duplicate
+classification, or session cleanup does not delete bytes. The original and
+rights history remain private and tenant-scoped; use is disabled and the lineage
+enters the applicable quarantine or Needs Attention path until later retention,
+hold, recovery, and disposition tasks supply separate exact authority.
+
+### Replay, concurrency, and mismatch behavior
+
+An exact authorized replay of the same rights-registration key and canonical
+envelope returns the same instruction identity, version, state, and hash without
+a new row or side effect. Concurrent first-use calls have one database winner;
+every loser returns that winner only after the full tenant, intake, lineage,
+actor-authority class, envelope, versions, and hash match.
+
+The same key with a different tenant, intake, original generation, actor,
+authority class, provenance basis, scope, restriction, evidence classification,
+attestation version, policy version, or canonical hash is a durable conflict. It
+fails closed and cannot be resolved by selecting the earlier, later, broader, or
+more permissive request. Timeout or lost acknowledgment is reconciled by exact
+same-binding read and replay; it never creates a replacement instruction or
+silently mutates the accepted intake.
+
+A version transition also has one tenant-scoped semantic idempotency binding to
+its exact predecessor, normalized new envelope, reason, actor authority, and
+policy version. Duplicate transition attempts converge; stale-predecessor and
+branching histories fail closed.
+
+### Authorization, isolation, and privilege boundary
+
+Before existence-sensitive lookup and again inside the Task 23 transaction, the
+server proves that the authenticated actor is current, non-null, session-bound,
+and authorized for the exact restaurant tenant. Mutable client claims, stale JWT
+metadata, an email address, an opaque intake or receipt handle, or Team access
+cannot supply that proof. Foreign, absent, and unauthorized records remain
+indistinguishable in Client-safe results.
+
+Future implementation must deny direct protected-table mutation to `anon` and
+`authenticated`. Any security-definer function uses a least-privilege owner,
+an explicit safe `search_path`, schema-qualified objects, revoked default
+`public` execution, exact role grants, deterministic locking, and database
+uniqueness. RLS remains defense in depth for every Client-safe read model, while
+the privileged function independently checks the current tenant and actor even
+if its owner can bypass RLS.
+
+Neither service-role access nor the registration function may be exposed to the
+browser. Task 33 defines the complete authorization and isolation matrix; Tasks
+34, 36, and 38 must prove the schema, RPC, grants, RLS, and negative
+cross-tenant behavior implement this contract.
+
+### Privacy, observation, and audit
+
+Client-safe receipts expose only the semantic rights state, safe scope summary,
+instruction version, effective status, and opaque reconciliation identity needed
+for the restaurant's own intake. They do not expose internal actor identifiers,
+private evidence references, object coordinates, provider tokens, signed URLs,
+raw attestations, restriction notes, policy internals, account data, or another
+tenant's existence.
+
+Sanitized audit events record the opaque instruction and correlation identities,
+semantic transition, authority class, schema and policy versions, canonical
+hash, replay or conflict class, bounded phase timing, and server timestamps.
+Protected evidence and full rights history remain accessible only to exact
+authorized roles. Routine logs and public tracker evidence contain no private
+paths, raw evidence, customer data, credentials, media bytes, or free-form rights
+text.
+
+### Acceptance and task boundary
+
+Task 24 is satisfied only when the source contract fixes all three invariants:
+
+1. every accepted intake atomically receives one immutable, tenant-scoped,
+   versioned rights instruction bound to the exact actor authority, original
+   lineage, normalized grant and restrictions, policy version, and canonical
+   hash;
+2. replay, concurrency, timeout, version transition, revocation, expiry, and
+   conflict converge append-only while stale or mismatched rights fail closed and
+   immediately prevent or invalidate governed downstream use without deleting
+   bytes or rewriting history; and
+3. the default grant remains private-processing-only, every stage rechecks the
+   exact current version, authorization and RLS stay fail closed, evidence stays
+   private, and no rights record grants Team approval, publication, provider,
+   deletion, or other external-action authority.
+
+Task 25 defines the separate immutable restaurant-association instruction. Tasks
+29–33 define duplicate policy, retry, cleanup, recovery, authorization, and
+isolation. Tasks 34, 36, and 38 author and prove the schema, registration RPC,
+grants, and policies; later processing and Ready tasks must bind and recheck the
+exact current rights version.
+
+Task 24 changes only this source contract. It applies no migration, creates no
+database row, function, grant, policy, Storage object, provider operation,
+production read or write, Momo recovery, deletion, merge, deployment,
+publication, or schedule. No rights instruction, tracker state, or Ready package
+grants any such authority.
+
 ## Execution control
 
 Work proceeds through the approved strict linear task sequence. A task may start
