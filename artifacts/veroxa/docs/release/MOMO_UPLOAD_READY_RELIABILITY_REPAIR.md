@@ -1335,6 +1335,205 @@ migration, upload URL, provider operation, production read or write, Momo
 recovery, deletion, merge, deployment, publication, or schedule. No observation
 record or tracker state grants any such authority.
 
+## Task 23 locked atomic durable registration transaction contract
+
+This section fixes the single database transaction that converts the exact
+authorized Task 21 stored-original binding and complete Task 22 observation into
+one recoverable accepted intake. It is a source design contract, not a claim
+that the current route, schema, RPC, grants, policies, or production database
+already implement it.
+
+### Transaction boundary and commit result
+
+The registration operation is one versioned, server-owned database function
+invoked only after the Task 20 route has authenticated the actor, resolved the
+canonical Task 9 idempotency binding, and obtained the complete Task 22
+observation. One invocation either commits every required durable intake effect
+or commits none of them.
+
+A successful transaction commits one internally consistent registration graph:
+
+- the upload session's monotonic transition to `accepted`;
+- the immutable stored-original lineage pinned to the complete Task 21 binding
+  and Task 22 observation;
+- the one versioned rights record required by Task 24;
+- the one immutable restaurant-association instruction required by Task 25;
+- the one Client-safe accepted ingestion receipt required by Task 26;
+- the one initial browser-independent processing outbox job required by Task 27;
+  and
+- the one correlated registration and audit root required by Task 28.
+
+Tasks 24–28 define those records' complete field, state, retention, and privacy
+contracts. Task 23 does not choose their schemas in advance. It fixes the
+non-negotiable rule that once those records are required for acceptance, none
+may exist as a partial substitute and no accepted session may commit without all
+of them.
+
+The function returns the exact committed receipt identity and semantic result
+from the same transaction. HTTP success, a generated identifier, an attempted
+insert, a queued callback, a Storage row, or a later read that cannot be bound to
+that commit is not durable acceptance.
+
+### Canonical input and server-owned authority
+
+The registration call receives only opaque identities and a versioned canonical
+request hash. Inside the transaction, trusted database state supplies and locks
+all authoritative values. Client input cannot choose or repair a tenant,
+restaurant, bucket, object key, logical generation, provider token, actor,
+rights owner, association target, receipt, outbox identity, audit identity, or
+accepted timestamp.
+
+Before writing, the transaction freshly proves all of the following:
+
+1. the authenticated actor is non-null, is still the session-bound actor, and
+   still has the exact active Client authority for the restaurant tenant;
+2. the locked tenant, upload intent, session, idempotency identity, request hash,
+   contract version, and policy version agree;
+3. the session is eligible under server UTC and is not accepted under a
+   different binding, cancelled, expired-empty, disposed, quarantined, or
+   terminally conflicted;
+4. the Task 21 object-binding identity, private bucket, normalized key,
+   stored-original identity, logical generation, declared size and allowed MIME
+   envelope agree with the reservation;
+5. the complete committed Task 22 observation belongs to that same reservation,
+   is `observed`, is immutable, and every required provider/catalog identity,
+   size, type, generation, entity-tag, checksum, creation/update token, policy
+   version, and server timestamp agrees exactly; and
+6. every required Task 24–28 input is present, version-compatible, tenant-bound,
+   and eligible for one atomic commit.
+
+Authorization is checked before existence-sensitive application lookups and
+again inside the transaction. The function derives authority from authenticated
+database context and current membership state, never from a client-supplied
+tenant or mutable user metadata. Foreign, missing, and unauthorized bindings
+remain indistinguishable in Client-safe results.
+
+### Locking, uniqueness, and write order
+
+The future implementation must use database-enforced uniqueness and a stable
+lock order, not timing, application memory, or last-writer-wins behavior. It
+locks the canonical tenant/idempotency binding, upload intent, session, object
+binding, and observation in a documented deterministic order before it attempts
+dependent writes. If more than one row must be locked at one level, rows are
+ordered by their immutable identifier.
+
+Unique constraints are the final concurrency authority for the one accepted
+registration, stored-original binding, receipt, rights record, association
+instruction, initial outbox job, and audit root. Application checks may improve
+errors but cannot replace those constraints. No insert uses upsert semantics
+that could rewrite immutable evidence, silently adopt a conflicting row, or
+change the winner.
+
+The transaction performs writes in this dependency order:
+
+1. validate and pin the locked registration identity and complete observation;
+2. create or resolve the one immutable intake and stored-original lineage;
+3. create the required rights and association records;
+4. create the accepted receipt, initial outbox job, and correlated audit root;
+5. transition the session to `accepted` with the receipt identity and
+   server-authoritative commit time; and
+6. return the committed immutable identities.
+
+Any exception, constraint conflict that is not an exact replay, failed
+authorization recheck, changed observation token, missing dependency, lock
+timeout, deadlock, serialization failure, or statement timeout aborts the whole
+transaction. The caller may retry only the same canonical binding under the
+bounded Task 30 reconciliation policy; it never widens a transaction timeout,
+changes an idempotency key, deletes possible bytes, or treats an unknown commit
+outcome as failure or success.
+
+### Exact replay, concurrency, and lost acknowledgment
+
+The canonical uniqueness scope is the Task 9 tenant-scoped idempotency identity
+plus its immutable request hash and Task 21 object binding. The resulting
+registration identity and all dependent identities are server-owned and stable.
+
+- An exact authorized replay of a committed registration returns the same
+  intake, stored-original, receipt, rights, instruction, outbox, audit, and
+  accepted-session identities without any new write or work.
+- The same idempotency identity with a different tenant, actor, intent, session,
+  request hash, object binding, observation, rights envelope, or association
+  instruction is a durable conflict. It cannot be repaired by selecting either
+  request.
+- Concurrent first-use calls have one database winner. Every loser re-reads the
+  winner and returns it only if the full canonical binding matches; otherwise it
+  returns the same sanitized conflict.
+- A timeout, dropped connection, or lost response is an unknown caller
+  observation. Status read and same-binding replay determine whether the
+  transaction committed. Neither the browser nor a worker creates a replacement
+  intake or outbox job.
+- A transaction that did not commit leaves the session and already stored
+  original in a non-accepted recoverable state such as
+  `stored_pending_intake`, `reconciling`, or `needs_attention`. It does not
+  falsely mark the transfer empty and does not authorize deletion.
+
+A replay never re-runs the initial processing work. Task 27 outbox ownership and
+later worker retries remain separately idempotent.
+
+### Function security and isolation contract
+
+The implementation task must expose only the narrow registration function
+needed by the trusted server path. Direct mutation of its protected tables by
+`anon` or `authenticated` is denied. If the function uses
+`security definer`, it has an explicit safe `search_path`, schema-qualified
+objects, a least-privilege owner, revoked default `public` execution, and exact
+role grants. It does not expose a service-role credential to the browser or make
+a privileged client the authorization source.
+
+RLS and table privileges remain defense-in-depth around Client-safe read models,
+and the function performs its own current tenant and actor checks even when its
+owner can bypass RLS. An authenticated token alone, stale JWT membership, an
+opaque identifier, or possession of a receipt handle is insufficient. Task 33
+defines the complete authorization and isolation matrix; Task 36 must prove the
+function and grants implement this contract.
+
+Routine output and telemetry include only opaque correlation identities,
+contract/policy versions, semantic result, replay or conflict class, bounded
+phase duration, and server timestamps. They exclude private paths, signed URLs,
+Storage identities or tokens, raw metadata, rights notes, request bodies,
+account data, credentials, media bytes, and cross-tenant existence.
+
+### Work excluded from registration
+
+The transaction performs no Storage write, object overwrite, full-byte download,
+digest, decode, media-safety work, duplicate classification, quality assessment,
+AI call, transformation, package or Ready construction, Team decision,
+provider operation, chargeable action, publication, scheduling, message, review
+reply, website change, or other external action. It enqueues only the one
+internal durable work identity defined by Task 27; transaction commit is not
+evidence that any asynchronous work ran.
+
+Session acceptance is not media verification, Ready, Approval, or publication.
+The original remains private and governed by later rights, retention,
+quarantine, recovery, and disposition authority.
+
+### Acceptance and task boundary
+
+Task 23 is satisfied only when the source contract fixes all three invariants:
+
+1. one database transaction commits the accepted session, immutable original
+   lineage, rights, restaurant instruction, ingestion receipt, initial outbox
+   work, and audit correlation together, or commits none of them;
+2. exact replay, concurrency, timeout, and lost acknowledgment converge on one
+   immutable registration graph while any mismatch fails closed without
+   overwrite, duplicate work, partial acceptance, or deletion; and
+3. current tenant authorization, deterministic locking, database uniqueness,
+   function hardening, observation immutability, privacy, and the asynchronous
+   boundary are preserved without granting product, production, provider, or
+   external-action authority.
+
+Tasks 24–28 now define the dependent record contracts. Tasks 29–33 define
+duplicate policy, retry, cleanup, recovery, authorization, and isolation. Tasks
+34–38 author the schema, state, RPC, outbox, and policies; those implementation
+tasks must prove atomic rollback, exact replay, concurrent convergence,
+least-privilege grants, RLS behavior, and sanitized errors.
+
+Task 23 changes only this source contract. It applies no migration, creates no
+database row, function, grant, policy, Storage object, upload URL, provider
+operation, production read or write, Momo recovery, deletion, merge, deployment,
+publication, or schedule. No transaction design, tracker state, or accepted
+receipt grants any such authority.
+
 ## Execution control
 
 Work proceeds through the approved strict linear task sequence. A task may start
