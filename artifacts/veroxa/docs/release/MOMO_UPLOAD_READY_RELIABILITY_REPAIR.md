@@ -3168,3 +3168,281 @@ Client and worker tasks must materialize this contract without weakening it.
 Task 30 changes only this source contract. It performs no database, Storage,
 production, Momo, model, provider, deletion, merge, deployment, publication,
 scheduling, credential, external-account or spending action.
+
+## Task 31 reservation-expiry cleanup contract
+
+This section turns the Task 10 expiry state machine and the Task 30
+reconciliation boundary into one deterministic cleanup contract. Its purpose is
+to retire abandoned reservation capacity and secret-bearing transfer
+capabilities without ever treating browser silence, elapsed time, an unavailable
+Storage read, or a missing response as proof that no original exists.
+
+### Root cause and protected invariant
+
+The earlier design says only a proven-empty session may become expired_empty,
+but it does not yet define one durable cleanup identity, the exact proof
+snapshot, fenced ownership, terminal receipt, batch and retry behavior, or the
+winner for every Storage, registration, and expiry race. Without that detail, a
+timer-driven cleanup could revoke live work, race a final upload, duplicate
+reconciliation, expose tenant existence, or make a possible original
+unrecoverable.
+
+Cleanup therefore protects this invariant:
+
+> Expiry may retire an empty reservation, but it may never discard, overwrite,
+> hide, or classify as empty an original that exists or might exist.
+
+The cleanup mechanism owns reservation metadata only. It grants no byte
+deletion, retention disposition, registration, Ready, provider, publication,
+scheduling, or other external-action authority.
+
+### Immutable cleanup identity
+
+Every evaluation has one server-issued cleanup identity derived from the exact:
+
+- tenant and upload-intent namespace;
+- upload session and immutable object binding;
+- reservation, session-state, and expiry-policy versions;
+- expected private bucket, object identity, and generation constraints;
+- authoritative expiry deadline and cleanup eligibility timestamp;
+- current registration-reconciliation identity, when one exists;
+- cleanup algorithm and evidence-schema versions; and
+- canonical semantic idempotency hash.
+
+The identity contains no restaurant name, account detail, object path, signed
+URL, digest, token, credential, or media byte. It is never recycled for a new
+upload. Repeated scans, manual safe retries, worker restarts, and concurrent
+claimants reuse the same identity and append attempts beneath it.
+
+A new policy version does not silently move an existing deadline. A narrowly
+authorized extension creates an append-only version transition before the old
+deadline wins and preserves both values and the reason. Client clock, browser
+presence, signed-URL lifetime, queue delay, worker clock, and polling cadence
+never change eligibility.
+
+### Eligibility and authoritative evidence snapshot
+
+Server-authoritative UTC uses now greater than or equal to expires_at as the
+time predicate. Time eligibility is necessary but never sufficient. One
+transaction acquires the cleanup claim and records the versions it expects.
+The claimant then obtains a fresh, tenant-scoped evidence snapshot containing:
+
+1. the current session state and its compare-and-set version;
+2. the exact object binding and latest authoritative Storage observation;
+3. any active server-confirmed transfer claim and its lease or completion
+   evidence;
+4. any immutable intake receipt or committed registration result;
+5. any registration-reconciliation operation, fence, attempt, or terminal
+   outcome;
+6. any cancellation, quarantine, hold, retention, or disposition instruction;
+   and
+7. the current authorization, tenant membership, rights, association, and
+   relevant policy versions.
+
+Cached absence, a list result, browser telemetry, a HEAD timeout, an eventual
+consistency gap, an object-not-found response without generation-safe proof, or
+the absence of a database row alone is not an absence proof. Storage evidence
+must be authoritative for the exact binding and stable across the prescribed
+observation boundary. Conflicting, changing, stale, unreadable, or unavailable
+evidence is uncertainty.
+
+### Deterministic classification
+
+The exact snapshot produces one of six outcomes:
+
+- **not_due_or_live** — the deadline has not won, or a valid transfer claim is
+  active. The session remains live and cleanup records only a safe deferral.
+- **accepted_preserved** — an immutable intake receipt exists. The accepted
+  session is returned unchanged and can never expire.
+- **stored_pending_reconciliation** — exact bound bytes exist without an
+  accepted receipt. The session becomes or remains stored_pending_intake and
+  one Task 30 reconciliation identity is woken.
+- **uncertain_reconciling** — Storage, transfer, registration, generation, or
+  version evidence is uncertain or conflicting. The session becomes or remains
+  reconciling; no empty result is allowed.
+- **expired_empty** — the deadline won and one fresh race-safe snapshot proves
+  no receipt, no stored or possibly stored bound original, no active transfer,
+  and no live registration or reconciliation claim.
+- **needs_attention** — the bounded evidence or claim budget is exhausted, a
+  permanent conflict is proven, or cleanup cannot safely classify the session.
+
+Only expired_empty is a cleanup success. Stored bytes are a recovery input, not
+cleanup waste. Uncertainty is owned work, not absence. Needs Attention keeps the
+session private and recoverable and identifies a safe internal recovery owner.
+
+### Fenced single-owner execution
+
+Cleanup uses a monotonically increasing claim fence with owner, claimed_at,
+lease_expires_at, heartbeat_at, expected session version, expected evidence
+version, and attempt number. Claim, deferral, classification, and terminal
+commit use compare-and-set. A stale or superseded owner cannot commit even when
+its earlier evidence once looked valid.
+
+A worker may take over only after server time proves the previous lease expired
+and no newer fence exists. Takeover re-reads all evidence; it never trusts the
+prior attempt's absence decision. Crash before claim writes nothing. Crash
+after claim is recoverable. Crash after terminal commit replays the same
+terminal receipt. Heartbeat loss cannot extend ownership, and a late worker is
+rejected before any state change.
+
+Exactly one terminal cleanup receipt binds the cleanup identity, fence,
+pre-state, decision, authoritative evidence versions, server time, policy
+version, safe reason, resulting state, audit-event identity, and canonical
+receipt hash. Duplicate success receipts, divergent terminal outcomes, or
+in-place edits are forbidden.
+
+### Atomic winner rules
+
+The terminal compare-and-set is the race boundary:
+
+- registration or receipt commit before cleanup wins returns
+  accepted_preserved;
+- a stable Storage-complete observation before cleanup wins returns
+  stored_pending_reconciliation;
+- a transfer claim that remains valid defers cleanup;
+- a transfer completing while cleanup evaluates invalidates the snapshot and
+  forces a fresh read;
+- registration reconciliation with the current fence prevents an empty commit;
+- an expiry-empty commit that wins first terminally closes only the old
+  reservation identity; any later bytes at that retired binding are a conflict
+  for Task 32 recovery and cannot be deleted or silently attached;
+- concurrent cancellation and expiry converge on one empty terminal state and
+  one receipt only when both share the same fresh absence proof; and
+- retention, legal hold, quarantine, or disposition state can restrict cleanup
+  but cannot turn uncertain bytes into empty evidence.
+
+No transaction partially clears capability state and then fails to record its
+receipt. The state transition, secret-reference retirement, audit event, and
+terminal receipt commit atomically. External Storage mutation is not part of
+that transaction and is not authorized by this task.
+
+### What cleanup may retire
+
+After expired_empty commits, cleanup may atomically:
+
+- reject further use of the expired reservation and transfer capability;
+- remove active access to server-held ephemeral capability references;
+- close empty transfer claims and release bounded reservation capacity;
+- retain the non-secret immutable identity, safe terminal receipt, and audit
+  lineage; and
+- project a simple expired result that tells the Client a deliberate new upload
+  requires a new upload-intent key.
+
+Cleanup does not erase the session identity or rewrite history. It does not
+delete an original, derivative, receipt, rights record, association instruction,
+outbox job, audit event, quarantine record, or recovery evidence. It does not
+issue a replacement session automatically and does not reuse an object binding.
+
+Secret material is never copied into the receipt. Revocation or removal of a
+capability reference is idempotent and scoped to the exact expired-empty
+reservation. A failed secret-reference retirement leaves the session closed,
+records a sanitized internal retry, and cannot reopen transfer authority.
+
+### Bounded scans, retries, and load
+
+Scans select due candidates by indexed server-time and stable cursor, partition
+by tenant-safe opaque ranges, and use skip-locked or equivalent claim behavior.
+They process bounded batches with explicit maximum rows, transaction duration,
+Storage observations, retry attempts, and concurrency. No full-table tenant
+join, cross-tenant digest query, unbounded loop, or one-tenant starvation is
+allowed.
+
+Transient database, Storage-observation, or claim failures use durable
+exponential backoff with jitter and a fixed total wall-clock budget. Rate
+limiting and circuit breaking preserve the cleanup identity and do not reset
+the deadline or attempt count. Proven conflict, authorization failure,
+unsupported schema, changing generation, or exhaustion does not spin; it
+creates one owned Needs Attention outcome.
+
+The scan may discover work but cannot itself declare absence. Only the claimed
+evaluation transaction and fresh evidence protocol can commit expired_empty.
+Retrying the scan, worker, or operator action cannot multiply receipts, wake
+duplicate registration, or create a new cleanup identity.
+
+### Authorization, isolation, retention, and privacy
+
+Every read, claim, and transition is tenant scoped. RLS and narrowly named
+security-definer functions derive tenant and actor from trusted context,
+validate current authorization, and accept no caller-selected foreign tenant,
+path, digest, receipt, or object generation. Service workers receive only the
+claimed opaque identity and minimum fields needed for evaluation.
+
+Client projection exposes only a safe status handle, whether the reservation is
+live, accepted, checking, expired empty, or needs help, and a safe next action.
+It never exposes Storage coordinates, observations, claims, worker identity,
+rights detail, retention or hold state, raw failure, or foreign existence. Team
+projection is limited to authorized restaurant exceptions and a sanitized
+timeline. Different tenants with identical bytes, deadlines, or outcomes reveal
+nothing about each other.
+
+Expiry is not retention eligibility. elapsed time, browser loss, cancellation,
+duplicate classification, revoked rights, Team rejection, rollback, cost
+pressure, or an empty reservation receipt never grants byte-deletion authority.
+Any possible bytes remain private and recoverable under the Task 10 quarantine
+and later separately authorized disposition contract.
+
+### Audit and observability
+
+Each attempt emits the Task 28 correlation and audit envelope with cleanup
+identity, safe result class, session-version transition, claim fence, attempt,
+duration bucket, evidence-age bucket, policy version, and causal event. Metrics
+cover due lag, deferrals, accepted preservation, stored recovery wakes,
+uncertain reconciliation, empty expiry, stale-owner rejection, retry,
+exhaustion, and Needs Attention using bounded-cardinality labels.
+
+Alerts distinguish scan delay from unsafe classification risk. Logs, metrics,
+traces, tracker evidence, and user projections contain no tenant name, account,
+object path, signed URL, digest, media bytes, token, credential, raw provider
+response, or private incident identifier.
+
+### Required deterministic proofs
+
+Verification covers:
+
+- deadline just before, exactly at, and just after expiry using server UTC;
+- active transfer, transfer heartbeat loss, lease expiry, completion at the
+  boundary, and a late completion after expired_empty;
+- object absent with authoritative stable proof, object present, wrong
+  generation, changing metadata, partial transfer, observation timeout, stale
+  cache, and eventual-consistency simulation;
+- receipt before claim, during evaluation, immediately before commit, and replay
+  after cleanup;
+- concurrent registration retry, Task 30 reconciliation, cancellation,
+  duplicate scan, cleanup worker crash, stale owner, claim takeover, and
+  terminal-response loss;
+- same bytes under the same and different tenants with zero existence, timing,
+  digest, receipt, rights, or association disclosure;
+- accepted and stored sessions never reaching an empty state;
+- exactly one empty terminal receipt and one causal audit event under replay and
+  concurrency;
+- bounded batch, backoff, rate-limit, circuit-breaker, starvation, and retry
+  exhaustion behavior;
+- capability-reference retirement without exposing secrets or reopening the
+  reservation; and
+- zero Storage deletion, original mutation, registration fabrication, duplicate
+  job, Ready transition, provider call, publication, scheduling, or other
+  external effect.
+
+### Acceptance and task boundary
+
+Task 31 is satisfied only when the source contract fixes all three invariants:
+
+1. only a fresh server-time, tenant-scoped, generation-safe absence proof can
+   terminally mark one reservation expired_empty, while accepted, stored,
+   active, or uncertain work is preserved or reconciled;
+2. one immutable cleanup identity, monotonically fenced owner, atomic winner,
+   bounded scan and retry budget, and terminal receipt make expiry idempotent
+   across concurrency, crashes, timeouts, cancellation, registration, and
+   Storage races; and
+3. capability retirement, tenant isolation, privacy, observability, retention
+   separation, Needs Attention, and no-deletion or external-action locks remain
+   intact.
+
+Task 32 defines discovery and recovery for bytes stored without registration.
+Task 33 closes the durable-intake authorization and isolation proof. Later
+schema, RPC, worker, route, Client, and test tasks must materialize this contract
+without weakening it.
+
+Task 31 changes only this source contract. It performs no database, Storage,
+production, Momo, model, provider, deletion, merge, deployment, publication,
+scheduling, credential, external-account, or spending action.
