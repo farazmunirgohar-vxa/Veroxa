@@ -2234,6 +2234,231 @@ publication, schedule, credential change, or spend. No receipt, tracker state,
 Client display, or Ready package grants any such authority.
 
 
+## Task 27 locked processing outbox job contract
+
+This section fixes the durable browser-independent processing handoff created
+inside the Task 23 registration transaction and referenced by the Task 26
+ingestion receipt. It is a source design contract, not a claim that the current
+schema, RPCs, workers, Client projection, or production system already implement
+it. The outbox job authorizes only bounded private processing orchestration. It
+does not authorize a provider call, publication, scheduling, messaging, website
+write, advertising action, deletion, Ready decision, Team decision, or any other
+external action.
+
+### Job identity and atomic creation
+
+Every accepted intake creates exactly one initial processing-job identity,
+distinct from the ingestion receipt, intake, media asset, stage execution,
+worker attempt, lease, artifact, content package, Ready version, Team decision,
+and external action. The Task 23 transaction inserts that job atomically with
+the accepted intake, immutable original, current rights and association
+instructions, ingestion receipt, and Task 28 correlation root. The transaction
+commits all of them or none of them.
+
+The immutable processing-job envelope binds:
+
+- the exact tenant and restaurant;
+- the Task 26 ingestion receipt, durable intake, media lineage, immutable
+  original identity and logical object generation;
+- the exact Task 24 rights-instruction identity and version and the exact Task
+  25 restaurant-association identity and version current at registration;
+- the processing workflow graph identity and version, root work class, stage
+  contract version, normalized input identity, and canonical work hash;
+- the registration schema and policy versions;
+- the Task 28 root correlation identity;
+- the server-authoritative creation time, initial availability time, and
+  priority class from a bounded allowlist; and
+- the Task 9 tenant-scoped processing-job idempotency identity.
+
+A browser flag, filename, object path, upload response, mutable restaurant
+label, pixel observation, AI guess, Team note, provider identifier, worker
+attempt, local clock, random retry token, or possession of an opaque handle can
+never define or authorize a job.
+
+Exact authorized replay of the same tenant, intake, receipt, workflow graph,
+normalized input, instruction versions, policy versions, and canonical hash
+returns the same job. A changed tenant, lineage, object generation, workflow
+version, input, rights version, association version, policy version, or hash is
+a durable conflict. Concurrent first use has one database winner. No replay,
+timeout, lost acknowledgment, worker restart, or lease expiry may create a
+second initial job, duplicate stage execution, duplicate charge, or duplicate
+external side effect.
+
+### Server-owned state and append-only attempts
+
+The authoritative job state is server-owned and tenant-scoped:
+
+- 'queued' means durable work exists and is eligible for a future claim at or
+  after its server-owned availability time;
+- 'claimed' means one current fenced lease owns a bounded attempt; it does not
+  mean the work succeeded;
+- 'retry_wait' means a classified retriable failure committed an append-only
+  attempt result and a server-computed next-available time;
+- 'succeeded' means the exact workflow handoff reached its contract-defined
+  private terminal result and committed the output references and attempt result
+  atomically;
+- 'needs_attention' means the bounded ordinary retry policy ended or a
+  non-retriable integrity, authorization, safety, or ambiguity class requires a
+  sanitized Team exception; and
+- 'superseded' means a later authorized workflow version replaced unclaimed or
+  invalidated work while preserving the complete old lineage.
+
+States never come from browser memory, a process-local queue, log text, elapsed
+client time, or a provider response alone. 'succeeded' is not Ready, approved,
+published, scheduled, delivered, deleted, or externally acted. Terminal records
+are never rewritten to look like a different attempt or workflow version.
+
+Each claim creates one immutable attempt record with an attempt ordinal,
+fencing generation, worker class, server claim and expiry times, normalized
+input and contract hashes, outcome class, bounded safe timings, and sanitized
+error taxonomy. Mutable convenience fields may cache the current state only
+when they are transactionally derived from that append-only history and cannot
+change its meaning.
+
+### Claim, lease, fencing, and crash recovery
+
+A worker claims work only through one atomic database operation that:
+
+1. proves the job is 'queued' or eligible 'retry_wait', available by the
+   database server clock, and not covered by an unexpired lease;
+2. rechecks tenant, restaurant, receipt, intake, original generation, workflow,
+   policy, current rights, current association, retention, and integrity
+   eligibility;
+3. advances a monotonically increasing fencing generation;
+4. creates one attempt and one opaque lease token bound to that generation; and
+5. commits 'claimed' with a bounded server-owned expiry.
+
+Selection uses deterministic ordering and row-safe locking so concurrent workers
+cannot both own the same generation and unrelated tenants are not blocked by one
+claim. No network, model, transform, Storage download, or provider operation
+runs while a database transaction or row lock remains open.
+
+A heartbeat may extend only the exact current lease through a fenced
+compare-and-set and only within an overall attempt deadline. It cannot revive an
+expired, superseded, invalidated, or differently owned generation. Every output,
+retry, or terminal commit presents the opaque token and fencing generation and
+rechecks the same current bindings. A stale worker may finish local computation
+but cannot commit output, charge ownership, schedule more work, or change state.
+
+Lease expiry does not imply failure or authorize duplicate work. A bounded
+reconciler first proves that the prior generation has no committed terminal
+result or ambiguous non-idempotent action. It then append-closes the expired
+attempt and returns the same job to 'queued', 'retry_wait', or
+'needs_attention' under policy. Crash between output creation and job commit is
+resolved through stage-level semantic idempotency and exact output readback;
+the job never guesses absence and never deletes possible evidence.
+
+### Retry, ambiguity, and failure policy
+
+Failures are classified before retry:
+
+- transient infrastructure, bounded dependency unavailability, and explicitly
+  idempotent private stage failures may enter 'retry_wait';
+- invalid media, corrupt or mismatched bytes, stale or revoked rights, withdrawn
+  or conflicting association, cross-tenant evidence, policy mismatch,
+  unsupported workflow input, safety failure, and integrity failure are
+  non-retriable until a new authorized version or explicit recovery contract
+  exists;
+- timeout or transport loss around any possibly chargeable or non-idempotent
+  operation is 'ambiguous', never automatic permission to repeat it; and
+- provider, publication, scheduling, messaging, website, advertising, deletion,
+  or other external-action work is outside this job and cannot be smuggled into
+  a retriable work class.
+
+Retry policy is versioned and records a finite attempt limit, finite elapsed-time
+budget, capped exponential backoff, deterministic jitter seed, per-stage
+timeout, overall deadline, and sanitized reason class. The database server
+computes the next-available time. Exhaustion moves once to 'needs_attention'
+without altering the receipt, original, rights history, association history, or
+prior attempts. Team may review the exception but cannot manufacture success,
+rewrite evidence, broaden rights, bind a restaurant from pixels, or authorize
+an external action through job state.
+
+### Authorization, tenant isolation, and current-instruction rechecks
+
+Every claim, read, heartbeat, completion, retry, supersession, and reconciliation
+is scoped by tenant and restaurant before any existence-sensitive lookup.
+Workers receive only a least-privileged internal capability for the exact job,
+attempt, work class, and deadline. A service credential, queue visibility,
+receipt handle, worker identity, Team role, or access to a public restaurant
+label is insufficient authority.
+
+Current rights, association, retention, integrity, workflow, and policy
+eligibility is re-read before claim, before any chargeable private work, before
+each artifact commit, and before terminal success. A racing revocation,
+withdrawal, truth change, hold, workflow supersession, or integrity failure
+makes the stale generation unable to commit. Already committed private evidence
+remains in immutable lineage but is append-invalidated for governed downstream
+use. No invalidation deletes bytes, moves ownership across tenants, reuses an
+identity, or triggers compensating provider or external work.
+
+Future implementation denies direct protected-table mutation to 'anon' and
+'authenticated'. Security-definer functions use a least-privilege owner,
+schema-qualified objects, an explicit safe search path, revoked default public
+execution, exact grants, deterministic locking, database uniqueness, and
+independent tenant and actor checks even if the owner can bypass RLS. RLS
+remains defense in depth. No worker service capability is exposed to the
+browser.
+
+### Client, Team, audit, and observability boundary
+
+The Client-safe projection exposes only a stable post-intake state such as
+'queued', 'processing', or 'needs_attention', plus safe bounded timing or
+reconciliation guidance. It excludes object paths, signed URLs, byte hashes,
+worker identities, lease tokens, fencing values, raw errors, internal attempt
+counts when unsafe, protected rights or association evidence, provider data,
+credentials, account data, raw logs, media bytes, and another tenant's
+existence.
+
+Team receives a sanitized exception view only when policy requires review. Team
+cannot claim worker leases, alter immutable attempts, force 'succeeded', bypass
+current instructions, or convert processing state into Ready or external-action
+authority.
+
+Task 28 audit events bind opaque job, attempt, receipt, and correlation
+identities; state transition and failure class; workflow and policy versions;
+fencing generation; bounded timings; replay or conflict class; and server
+timestamps. Metrics cover queue depth and age, claim latency, lease expiry,
+retry and ambiguity rates, terminal outcomes, stale commit rejection,
+cross-tenant denials, and missing-job or duplicate-job invariants. Logs and
+public tracker evidence never contain private object coordinates, customer
+content, raw payloads, signed URLs, tokens, credentials, account data, or media
+bytes.
+
+### Acceptance and task boundary
+
+Task 27 is satisfied only when the source contract fixes all three invariants:
+
+1. every accepted intake atomically creates exactly one immutable tenant-scoped
+   processing outbox job bound to the exact receipt, intake, original
+   generation, workflow graph and input, current rights and association
+   versions, policy versions, correlation root, server times, and canonical
+   idempotency hash;
+2. replay, concurrency, claims, fencing, heartbeats, lease expiry, crash
+   recovery, bounded retry, ambiguity, supersession, and terminal commit
+   converge on one append-only job and attempt history without duplicate work,
+   charges, artifacts, or side effects; and
+3. every execution and commit rechecks current tenant, authorization, rights,
+   association, retention, integrity, workflow, and policy eligibility, while
+   Client and Team views remain least-privilege and no job, receipt, tracker
+   state, or success result grants Ready, provider, publication, scheduling,
+   deletion, or other external-action authority.
+
+Task 28 defines the complete correlation and audit-event taxonomy. Tasks 29-33
+define duplicate, registration-retry, cleanup, recovery, authorization, and
+isolation rules. Tasks 34 and 36-38 author and prove the schema, atomic
+registration, outbox and recovery RPCs, grants, RLS, and Storage policies. Tasks
+48 onward define and implement concrete processing stages and their
+restaurant-general assessment requirements without weakening this job boundary.
+
+Task 27 changes only this source contract. It applies no migration, creates no
+database row, function, grant, policy, Storage object, queue message, worker
+lease, model or provider call, production read or write, Momo recovery, deletion,
+merge, deployment, publication, schedule, credential change, or spend. No job,
+attempt, tracker state, Client display, Team exception, artifact, or Ready
+package grants any such authority.
+
+
 ## Execution control
 
 Work proceeds through the approved strict linear task sequence. A task may start
