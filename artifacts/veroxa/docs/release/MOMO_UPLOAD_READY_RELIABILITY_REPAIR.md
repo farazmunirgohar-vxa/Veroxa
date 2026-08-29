@@ -3752,3 +3752,378 @@ contract without weakening it.
 Task 32 changes only this source contract. It performs no database, Storage,
 production, Momo, model, provider, deletion, merge, deployment, publication,
 scheduling, credential, external-account, or spending action.
+
+## Task 33 durable-intake authorization and isolation contract
+
+This section closes the design phase for durable intake by defining one
+end-to-end authorization, tenant-isolation, and privilege-separation contract
+across reservation, private Storage transfer, authoritative observation,
+registration, receipts, outbox work, expiry cleanup, and recovery. Later schema,
+RPC, policy, route, worker, and test tasks must implement this boundary exactly.
+
+### Root cause and protected invariant
+
+Tasks 21–32 each require tenant scope and current authority, but the program does
+not yet contain one complete actor matrix, trust-boundary model, row and object
+ownership rule, privileged-function contract, time-of-check/time-of-use rule, or
+negative isolation proof spanning the whole intake lifecycle. Scattered checks
+can still leave gaps between browser, route, database, Storage, worker, and
+recovery paths.
+
+The complete invariant is:
+
+> No caller can read, create, bind, advance, recover, invalidate, or infer
+> another tenant's intake, and no privileged component may act beyond the exact
+> server-derived subject, tenant, operation, generation, purpose, and current
+> authority it was given.
+
+Authorization is evaluated at every consequential internal boundary. A prior
+reservation, signed capability, membership check, rights record, receipt,
+worker claim, or Team role is evidence for its own step only and never a
+permanent bearer of broader authority.
+
+### Actors and trust classes
+
+The design recognizes these distinct trust classes:
+
+- **unauthenticated caller** — may reach only public non-sensitive surfaces and
+  receives no intake existence oracle;
+- **authenticated Client principal** — a restaurant user with a current session
+  and current membership, limited to safe actions and projections for one
+  server-derived tenant;
+- **authorized Team principal** — an internal user with an explicit current
+  restaurant-scoped assignment and least-privilege diagnostic projection; Team
+  cannot impersonate Client confirmation or create restaurant truth;
+- **application server route** — validates the user session, derives tenant and
+  actor, applies request limits and schema checks, and invokes only named
+  least-privilege RPCs;
+- **intake transaction function** — a narrowly scoped security-definer boundary
+  that derives trusted context, rechecks all bindings and current versions, and
+  performs one atomic operation;
+- **Storage capability issuer** — creates a short-lived private capability for
+  one exact immutable object binding after current authorization;
+- **recovery or cleanup worker** — receives one opaque claimed identity and
+  monotonically fenced lease, never a general browser-accessible service role;
+- **processing worker** — receives only an accepted intake and exact stage
+  claim; durable intake does not grant provider or external-action authority;
+  and
+- **release or operations controller** — governs release evidence and separately
+  authorized exceptional actions, but cannot bypass product tenant or rights
+  checks.
+
+These trust classes are not interchangeable. Client tokens are never service
+credentials. Team identity is not restaurant identity. A service-role secret is
+never delivered to the browser. Database ownership is not runtime authorization.
+Release authority is not tenant data authority.
+
+### Server-derived authorization context
+
+Every application and RPC boundary constructs one immutable request context
+from trusted authentication and database state:
+
+- authenticated subject and session identity;
+- authentication method, issued-at, and expiry;
+- actor class and current role;
+- server-derived tenant and membership version;
+- exact requested operation and purpose;
+- upload intent, session, object binding, and semantic idempotency identity;
+- current rights and restaurant-association instruction versions where
+  applicable;
+- policy, schema, rollout, and authorization-rule versions;
+- correlation root and server time; and
+- least-privilege result projection.
+
+Client-supplied tenant, restaurant, role, owner, path, bucket, object generation,
+rights version, association, receipt, worker, or policy claims are treated only
+as untrusted lookup inputs and must match the server-derived context. A mismatch
+fails closed before existence-sensitive data is returned.
+
+Authentication success alone is insufficient. Every request revalidates current
+membership, account status, tenant state, operation permission, and any required
+step-up or freshness policy. Revocation, suspension, tenant reassignment,
+session expiry, or role change takes effect on the next boundary and invalidates
+stale capabilities according to their narrowly bounded semantics.
+
+### Authorization matrix
+
+The default is deny. The allowed durable-intake actions are:
+
+- Client may create an upload intent, receive a private one-object transfer
+  capability, report transfer progress through the safe route, request
+  registration reconciliation using the same operation handle, and read its
+  own safe status and receipt projection.
+- Client may not list bucket contents, select an arbitrary object path, update
+  or overwrite an original, choose a tenant, call privileged tables or
+  functions directly, inspect worker state, read another user's pending intake,
+  associate from pixels, mark Ready, or perform external actions.
+- Team may read a sanitized exception-first timeline for an explicitly assigned
+  restaurant and provide only separately authorized Team decisions at later
+  stages. Team may not confirm restaurant details, create or alter an original,
+  invent rights or association, invoke generic recovery, enumerate tenant
+  Storage, or turn a diagnostic action into publication.
+- Intake server functions may reserve, observe, register, reconcile, expire, or
+  read only the exact operation named by their contract. Each function has its
+  own grant and cannot be used as a generic data-access endpoint.
+- Recovery and cleanup workers may claim only due opaque candidates selected by
+  server policy, re-read current eligibility, and commit through the same
+  canonical functions. They may not browse tenants or objects.
+- Processing workers may consume only an accepted outbox job and cannot mutate
+  intake identity, original binding, rights history, association history, or
+  external systems.
+- Database and Storage administrators remain operational trust principals whose
+  access is governed outside product runtime; their technical capability is not
+  represented as application authorization or used by browser code.
+
+Any action absent from the matrix is forbidden until a later reviewed contract
+explicitly adds it.
+
+### Row ownership and RLS model
+
+Every durable-intake row carries one immutable tenant key derived at creation
+from trusted context. Related rows also bind their exact parent identity and
+version. The tenant key, upload-intent namespace, session, object binding,
+receipt, rights lineage, association lineage, outbox job, cleanup identity, and
+recovery candidate cannot be reassigned.
+
+RLS is enabled and forced on every browser- or application-reachable durable
+intake table. Policies are explicit per operation and do not rely on a broad
+authenticated role check. Client SELECT returns only the safe same-tenant
+projection required for its own operation. Direct Client INSERT, UPDATE, and
+DELETE on authoritative tables are denied; named RPCs own mutations.
+
+Team policies require both Team role and a current explicit tenant assignment.
+No global Team wildcard is assumed. Worker access uses dedicated RPCs and exact
+claims rather than disabling RLS for arbitrary queries. Security-definer
+functions set a fixed safe search path, fully qualify objects, validate caller
+class, derive tenant, and revoke PUBLIC execution.
+
+Foreign keys, unique constraints, checks, and transaction predicates enforce
+tenant agreement across parent and child rows even if a policy or application
+bug attempts a cross-tenant reference. A same opaque identifier under two
+tenants is either impossible by design or remains namespace-separated without
+cross-tenant lookup.
+
+### Private Storage boundary
+
+The original bucket is private. A Client receives only a short-lived capability
+for one server-generated object binding under its current tenant. The capability
+authorizes initial creation under exact size, media-type, expiry, and immutable
+generation constraints. It does not authorize list, arbitrary read, UPDATE,
+upsert, move, copy, overwrite, or DELETE.
+
+Storage policy derives the authenticated tenant and validates the server-issued
+binding; path shape alone is never authority. Object owner metadata, tenant
+metadata, reservation identity, and expected generation must agree with the
+database binding. The browser cannot set trusted owner or tenant metadata
+independently.
+
+Post-transfer observation, download for trusted verification, and recovery use
+server-only named paths with current binding checks. Signed URLs are
+least-privilege, short-lived, purpose-bound, and never logged or persisted in
+receipts. Capability expiry does not prove session expiry, object absence, or
+deletion eligibility.
+
+Original immutability is enforced across Storage policy, database binding, and
+registration transaction. A second write at the same logical identity fails
+closed. A new deliberate upload receives a new binding even when bytes are
+identical.
+
+### Named privileged functions
+
+Every security-definer function has one semantic purpose, strict input schema,
+explicit caller allowlist, fixed search path, bounded work, and a result
+projection that exposes no more than required. At minimum, separate functions
+own:
+
+- upload-intent reservation and capability issuance;
+- authoritative Storage-complete observation;
+- atomic durable registration and accepted-receipt replay;
+- intake status projection;
+- registration reconciliation claim and commit;
+- reservation-expiry cleanup claim and commit;
+- stored-without-registration discovery claim and recovery commit; and
+- outbox job claim and fenced stage transition.
+
+A function may not accept a caller-selected tenant or generic table name, SQL
+fragment, path prefix, bucket, role, or policy bypass. It validates exact
+idempotency and object bindings, obtains locks in a documented order, sets
+timeouts and row limits, and returns a versioned typed result.
+
+Execution grants are minimal and tested. PUBLIC, anonymous, broad authenticated,
+and unintended service roles have no EXECUTE. Function owners are non-login
+migration identities where supported. Application roles cannot ALTER policies,
+functions, ownership, grants, or trusted metadata.
+
+### Time-of-check/time-of-use and version invalidation
+
+Authorization is not cached across a state-changing transaction. Every
+registration, reconciliation, cleanup, recovery, outbox claim, stage start, and
+stage commit rechecks the current:
+
+- authenticated or worker caller class;
+- tenant and membership version;
+- upload session and object binding;
+- original generation and integrity observation;
+- rights status and version;
+- restaurant-association instruction and version;
+- quarantine, hold, retention, and disposition state;
+- schema, workflow, policy, and rollout versions; and
+- required operation-specific authority.
+
+The transaction locks or compare-and-sets the versions it proves. A concurrent
+revocation, reassignment, supersession, generation change, or policy change has
+one deterministic winner. Stale work cannot commit after losing. If a change
+occurs after an immutable receipt commit, the receipt remains history while an
+append-only invalidation or changed downstream eligibility prevents stale use.
+
+Rights and association are never inferred from authentication or Storage
+ownership. Rights allow a specific use under current evidence; association
+identifies a separately verified restaurant instruction or an explicit
+unassociated state. Neither grants the other.
+
+### Enumeration and side-channel resistance
+
+Foreign, malformed, unauthorized, expired, and nonexistent identifiers return
+the same safe error class, bounded response shape, and comparable code path
+where practical. No response reveals whether a tenant, object, digest, receipt,
+email, membership, rights record, association, candidate, or worker claim
+exists outside the caller's scope.
+
+Rate limits apply per authenticated subject, tenant-safe operation class, and
+network risk without exposing other tenants' activity. Pagination uses opaque
+same-tenant cursors. Search, filters, ordering, counts, export, metrics, and
+error messages cannot become cross-tenant oracles.
+
+Digest equality and Task 29 cache reuse occur only behind the server boundary.
+No Client or Team endpoint supports digest lookup or reports foreign duplicate
+status, reference count, model result, timing, or retention state.
+
+### Browser, route, worker, and secret separation
+
+The browser holds only its authenticated session, one safe operation handle,
+and a short-lived one-object transfer capability when needed. It never receives
+database service credentials, provider keys, controller tokens, worker leases,
+raw Storage coordinates after the transfer boundary, or privileged function
+ownership.
+
+The server route validates content type and size, uses CSRF and origin
+protections where applicable, rate-limits requests, derives trusted context,
+and forwards only normalized versioned inputs. Server logs redact authorization
+headers, cookies, signed URLs, object coordinates, digests, media bytes, and raw
+errors.
+
+Workers use separate least-privilege credentials, isolated execution identities,
+short-lived claims, and monotonically fenced ownership. Worker credentials do
+not grant arbitrary tenant enumeration or browser-facing access. Secret
+rotation invalidates future use without rewriting immutable receipts. Secrets
+are never stored in source, database rows, artifacts, audit events, tracker
+comments, or user projections.
+
+### Client and Team projections
+
+Client sees only restaurant-appropriate states: Uploading, Upload Complete,
+Checking, Preparing, Veroxa Ready, or Needs Attention, plus safe retry or next
+steps. Durable-intake internals such as object path, digest, row identity,
+worker, lease, policy, rights detail, association internals, quarantine cause,
+or foreign status are hidden.
+
+Team sees only authorized restaurant exceptions and the minimum sanitized
+timeline needed to diagnose or review. Team cannot use this projection to
+confirm restaurant truth, mutate intake, bypass rights, change an original, or
+trigger external action. Restaurant Profile confirmation remains a Client
+responsibility; connected platforms remain irrelevant to pre-Ready intake and
+processing.
+
+Every projection is server-computed from current state, versioned, tenant
+scoped, and covered by RLS plus application authorization. Client-supplied
+filters cannot widen scope.
+
+### Failure, ambiguity, and fail-closed behavior
+
+Authentication outage, token ambiguity, membership lookup failure, RLS
+uncertainty, policy-version mismatch, missing rights, stale association,
+Storage-observation failure, inconsistent tenant keys, unsupported schema, or
+privileged-function error never falls back to a broad role, service key, direct
+table query, public URL, or guessed association.
+
+The system preserves the private original and append-only evidence, returns a
+safe retryable or Needs Attention result, and records a sanitized owner.
+Authorization failure does not delete, disclose, mark empty, register partial
+state, fabricate Upload Complete, enqueue work, or mark Ready.
+
+Break-glass access is outside normal product authorization and requires a
+separate exact-target, time-bounded, least-privilege, audited receipt. This
+design does not grant it.
+
+### Verification and negative-proof matrix
+
+The implementation must prove:
+
+- anonymous, expired-session, revoked-session, wrong-role, suspended-user,
+  removed-member, and tenant-reassigned requests fail closed;
+- each Client action succeeds only for its exact tenant and operation, while
+  foreign session, object, receipt, rights, association, cleanup, recovery, and
+  outbox identifiers reveal nothing;
+- Team requires an explicit current assignment and cannot confirm restaurant
+  details, mutate originals, call intake mutations, or inspect an unassigned
+  restaurant;
+- every authoritative table has RLS enabled and forced, no unintended permissive
+  policy, no direct Client mutation, and no cross-tenant foreign-key path;
+- every privileged function has fixed search path, fully qualified objects,
+  strict grants, no PUBLIC execute, bounded inputs, safe result, and a negative
+  caller test;
+- private Storage denies list, foreign read, arbitrary path, UPDATE, upsert,
+  copy, move, overwrite, and DELETE while allowing only the exact initial
+  authorized transfer;
+- object metadata and database binding mismatch, wrong generation, changed
+  digest, and path substitution fail closed;
+- membership, rights, association, quarantine, hold, object generation, policy,
+  and rollout changes before, during, and after every transaction have one
+  deterministic winner and reject stale commits;
+- concurrent same-tenant replay converges while cross-tenant same key, same
+  opaque ID, and identical bytes remain isolated;
+- event, scan, cleanup, recovery, and worker paths cannot use a service
+  credential to enumerate or operate outside one claimed identity;
+- malformed identifiers, nonexistent foreign identifiers, and real foreign
+  identifiers have the same safe response class without timing, count, cache,
+  or error-detail leakage;
+- signed URLs, service keys, cookies, auth headers, digests, paths, media bytes,
+  private metadata, and raw errors are absent from logs, metrics, traces,
+  artifacts, and tracker evidence;
+- authenticated Client and Team browser tests cover two or more tenants, stale
+  sessions, refresh, navigation, retry, concurrency, and mobile projections;
+- database integration tests run under anonymous, Client, Team, server, worker,
+  migration-owner, and unintended roles and compare exact grants and policies;
+  and
+- no authorization path grants Ready, Team approval, provider execution,
+  publication, scheduling, deletion, deployment, merge, credential change,
+  external-account action, or spending.
+
+Isolation proof must include positive same-tenant cases and negative cross-tenant
+cases for every row family, RPC, Storage operation, event, scan, status
+projection, recovery outcome, and audit projection. A single happy-path RLS test
+or service-role-only test is insufficient.
+
+### Acceptance and task boundary
+
+Task 33 is satisfied only when the source contract fixes all three invariants:
+
+1. every actor, row, object, RPC, route, worker, capability, and projection is
+   default-deny, least-privilege, server-derived, tenant-bound, and unable to
+   enumerate or act across tenants;
+2. current membership, binding, generation, rights, association, quarantine,
+   retention, policy, and operation authority are transactionally rechecked so
+   revocation and concurrency reject stale work without losing immutable
+   evidence; and
+3. the complete positive and negative proof matrix covers browser, database,
+   Storage, RPC, worker, recovery, cleanup, secret, privacy, and side-channel
+   boundaries while preserving all no-deletion and no-external-action locks.
+
+Task 34 begins schema implementation. Tasks 34–47 must materialize and verify
+this durable-intake design before downstream processing implementation starts.
+No later implementation may weaken this matrix to make a test or deployment
+pass.
+
+Task 33 changes only this source contract. It performs no database, Storage,
+production, Momo, model, provider, deletion, merge, deployment, publication,
+scheduling, credential, external-account, or spending action.
