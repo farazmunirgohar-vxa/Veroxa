@@ -107,6 +107,7 @@ const requiredWorkflows = {
       checks: "read",
       contents: "read",
       issues: "read",
+      "pull-requests": "read",
     },
     topLevelKeys: ["name", "on", "permissions", "concurrency", "jobs"],
     triggerKeys: [
@@ -178,7 +179,12 @@ const requiredWorkflows = {
     workflowName: "Veroxa Verify",
     jobKey: "verify",
     jobName: "Veroxa Verify",
-    permissions: { contents: "read", issues: "read" },
+    permissions: {
+      actions: "read",
+      contents: "read",
+      issues: "read",
+      "pull-requests": "read",
+    },
     topLevelKeys: ["name", "on", "permissions", "concurrency", "jobs"],
     triggerKeys: ["workflow_dispatch", "pull_request", "push"],
     jobKeys: ["name", "runs-on", "timeout-minutes", "steps"],
@@ -1133,6 +1139,21 @@ expectReject("a merge_group workflow trigger", (fixture) => {
   objectAt(fixture[path]!.on).merge_group = {
     types: ["checks_requested"],
   };
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("CI missing private pull-request read authority", (fixture) => {
+  const path = ".github/workflows/ci.yml";
+  delete objectAt(fixture[path]!.permissions)["pull-requests"];
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("Veroxa Verify missing private Actions read authority", (fixture) => {
+  const path = ".github/workflows/veroxa-verify.yml";
+  delete objectAt(fixture[path]!.permissions).actions;
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject("Veroxa Verify missing private pull-request read authority", (fixture) => {
+  const path = ".github/workflows/veroxa-verify.yml";
+  delete objectAt(fixture[path]!.permissions)["pull-requests"];
   return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
 });
 expectReject("an extra verification job", (fixture) => {
