@@ -2459,6 +2459,237 @@ attempt, tracker state, Client display, Team exception, artifact, or Ready
 package grants any such authority.
 
 
+## Task 28 locked correlation and audit-event contract
+
+This section fixes the append-only correlation and audit evidence required to
+explain one upload from server-issued intent through durable intake and
+browser-independent processing. It is a source design contract, not a claim
+that the current schema, RPCs, routes, workers, telemetry, Client or Team views,
+or production system already implement it. Audit evidence records what occurred
+and under which authority; it never creates authority, repairs a failed
+operation, establishes restaurant truth, or authorizes an external action.
+
+### Root identity, causal graph, and aggregate ordering
+
+The Task 23 registration transaction creates exactly one immutable,
+tenant-scoped root correlation identity for each accepted intake and binds it to
+the Task 26 ingestion receipt and Task 27 initial processing job. The root is
+distinct from every upload intent, session, object binding, receipt, job, stage,
+attempt, trace, log line, metric label, rights instruction, association
+instruction, artifact, package, Ready version, Team decision, and external
+action.
+
+Every durable event has one server-issued event identity and one canonical
+envelope binding:
+
+- the exact tenant and restaurant;
+- the root correlation identity;
+- the subject kind and immutable subject identity;
+- the aggregate kind, aggregate identity, and monotonically increasing
+  aggregate sequence;
+- the event type and event schema version;
+- a causation event identity when another durable event directly authorized the
+  transition, and an optional parent event identity for nested work;
+- the authenticated actor or internal worker authority class, never a mutable
+  display name as authority;
+- server-authoritative occurred-at and recorded-at UTC times;
+- the exact before and after state or semantic outcome when the event records a
+  transition;
+- sanitized reason, replay, conflict, failure, or reconciliation classes;
+- the applicable workflow, schema, policy, rights, association, retention, and
+  integrity versions and canonical hashes;
+- exact safe evidence references and digests required to verify the claim; and
+- one tenant-scoped semantic event idempotency identity and canonical envelope
+  hash.
+
+A trace ID, request ID, log token, browser session, filename, object path, signed
+URL, email address, worker attempt, provider identifier, pixel observation,
+restaurant label, AI guess, or Team note can never replace the root, event
+identity, aggregate sequence, or authority binding.
+
+Ordering is strict within each aggregate and explicit through causal links
+between aggregates. There is no claim of one global wall-clock order across
+independent tenants or workers. Equal or skewed timestamps do not establish
+causation. A causal edge may connect only records that are authorized for the
+same tenant and root; cross-tenant, foreign-root, missing-parent, backward,
+duplicate-sequence, or contradictory edges fail closed.
+
+### Canonical event taxonomy
+
+The durable taxonomy uses versioned machine identifiers rather than free-form
+log messages. At minimum it distinguishes:
+
+- upload intent created, upload session reserved, transfer observed, Storage
+  completion observed, observation conflicted, and session reconciled;
+- registration started, registration conflicted, registration outcome unknown,
+  intake accepted, ingestion receipt committed, acknowledgment delivered, and
+  acknowledgment reconciled;
+- rights instruction created, superseded, revoked, expired, or invalidated;
+- restaurant association created, left neutral, superseded, withdrawn,
+  conflicted, or invalidated;
+- processing job enqueued, claimed, heartbeat accepted, stale claim rejected,
+  retry scheduled, lease expired, attempt closed, job superseded, job succeeded,
+  or job moved to needs attention;
+- stage execution started, stage output committed, stage failed, stage outcome
+  ambiguous, and stale output rejected;
+- artifact created, verified, quarantined, superseded, or append-invalidated;
+- package prepared, Ready validation passed or failed, Ready invalidated, and
+  Team review requested, approved, rejected, or rejected as stale; and
+- a separately authorized external-action receipt requested, executed,
+  reconciled, denied, or remained ambiguous.
+
+Later tasks define the detailed fields and authorities for stages, packages,
+Ready, Team review, providers, and production recovery. Their events extend this
+taxonomy without changing the rule that an event records authority rather than
+granting it. In particular, a processing, Ready, Team, or audit event cannot be
+treated as permission to publish, schedule, message, reply, advertise, change a
+website, call a provider, delete data, spend money, or mutate production.
+
+Events never encode restaurant identity, menu association, exact dish,
+ingredients, availability, price, or current offering from pixels, filenames,
+duplicate bytes, upload context, or tenant assumptions. Those claims require
+their own same-tenant verified-truth evidence and exact instruction version.
+Neutral or unassociated media remains valid audit lineage.
+
+### Atomicity and semantic idempotency
+
+A state-changing transaction commits its authoritative state change and the
+matching durable event together or commits neither. Intake acceptance and its
+root event commit with the Task 26 receipt and Task 27 initial job. A job claim,
+heartbeat, retry, terminal outcome, instruction change, invalidation, stage
+output, artifact, package, Ready transition, or Team decision follows the same
+rule at its own authoritative boundary.
+
+The semantic event key binds tenant, root, subject, aggregate, transition kind,
+expected prior sequence, operation idempotency identity, applicable versions,
+and canonical payload hash. Exact replay returns the same event. A changed
+binding under the same key is a conflict. Concurrent first use has one database
+winner; losers re-read that winner only after exact binding comparison.
+
+A timeout, transport loss, browser abort, worker crash, or lost acknowledgment
+is reconciled by the authoritative state and exact event key. The caller never
+invents a replacement event, skips a sequence, backfills success from a log, or
+assumes absence from timeout alone. If state may have committed without a
+confirmed response, the result remains bounded unknown until exact readback
+proves the event or safe non-occurrence.
+
+An operational exporter may project committed events into metrics, traces,
+alerts, analytics, or an external observability sink through a separate durable
+delivery outbox. Export failure or duplicate delivery never rolls back the
+authoritative event and never changes product state. Export consumers dedupe by
+event identity and envelope hash. A metric, dashboard, trace, alert, log line,
+warehouse row, or search index is not source of truth and cannot be replayed as
+a product command.
+
+### Immutability, correction, retention, and invalidation
+
+Durable events are append-only. They are never edited, reordered, reassigned to
+another tenant or root, made to describe a different actor or outcome, or
+deleted merely to simplify a timeline. A proven metadata defect creates one
+versioned correction event that binds the original event identity and hash,
+exact corrected field, prior and corrected values, authority, reason, and
+previous correction-chain hash. A correction cannot turn failure into success,
+change task or release evidence, broaden rights, establish restaurant truth,
+authorize an external action, or hide the original record.
+
+Rights revocation, association withdrawal, retention change, integrity failure,
+artifact supersession, Team rejection, or later recovery appends a new event and
+invalidates governed downstream eligibility without rewriting history. A later
+grant or corrected input requires new work and new events; it never silently
+reactivates a stale package, Ready version, Team decision, or provider receipt.
+
+Retention and erasure policy may restrict access, cryptographically retire
+protected payload material, or append a tombstone only under later exact
+authority. The minimum sanitized security, integrity, and authority lineage
+remains sufficient to prevent identity reuse and explain decisions without
+retaining unnecessary customer content. This task grants no deletion,
+redaction, production, or retention-policy mutation authority.
+
+### Authorization, isolation, and privacy tiers
+
+Every event write, read, join, correction, projection, or export proves tenant
+and restaurant scope before any existence-sensitive lookup. The state-changing
+operation supplies authority; an event endpoint cannot manufacture a transition
+on its own. Event ingestion accepts only a narrow server-internal capability
+bound to the exact operation class, root, subject, tenant, schema version, and
+deadline. A service credential, worker role, Team access, correlation handle, or
+ability to read a public restaurant label is insufficient by itself.
+
+Future implementation denies direct protected-event mutation to 'anon' and
+'authenticated'. Security-definer functions use least-privilege owners,
+schema-qualified objects, explicit safe search paths, revoked default public
+execution, exact grants, deterministic locking, database uniqueness, and
+independent tenant and actor checks even when an owner can bypass RLS. RLS
+remains defense in depth. No privileged audit-write or export capability is
+exposed to the browser.
+
+Projections are purpose-specific:
+
+- Client receives only simple truthful progress and reconciliation outcomes with
+  one safe opaque correlation handle;
+- Team receives a sanitized exception and review timeline only for authorized
+  restaurant work;
+- workers receive the minimum exact causal context needed for the leased job or
+  stage; and
+- security and operations receive protected evidence under separately governed
+  least privilege.
+
+Client and ordinary Team views exclude object or bucket coordinates, signed
+URLs, full byte hashes when unsafe, lease tokens, fencing values, provider
+identifiers, raw request or response bodies, customer content, private rights or
+truth evidence, internal actor identifiers, credentials, tokens, account data,
+cross-tenant existence, raw logs, and media bytes. Foreign, absent, and
+unauthorized roots remain indistinguishable in Client-safe responses.
+
+### Required proofs and observability
+
+Verification proves exact-once semantic event creation under replay and
+concurrency; no state-without-event or event-without-state commit; aggregate
+sequence conflict rejection; causal-parent and same-root enforcement;
+rights/association/version race invalidation; stale job and artifact commit
+rejection; timeout and crash reconciliation; exporter deduplication; projection
+privacy; cross-tenant denial; and append-only correction integrity.
+
+Operational metrics use bounded-cardinality safe dimensions for event volume,
+commit latency, reconciliation age, duplicate replay, conflict classes, sequence
+gaps, missing causal parents, export backlog and age, stale commit rejection,
+cross-tenant denial, and privacy-control failures. Alerts never include private
+payloads. Public tracker evidence uses only task, source, release, check, and
+sanitized proof identities.
+
+### Acceptance and task boundary
+
+Task 28 is satisfied only when the source contract fixes all three invariants:
+
+1. each accepted intake has one immutable tenant-scoped root correlation
+   identity and each authoritative transition atomically appends one
+   schema-versioned event with exact subject, aggregate sequence, causal links,
+   authority, state or outcome, server times, applicable versions, safe evidence,
+   semantic idempotency identity, and canonical hash;
+2. replay, concurrency, timeout, crash, correction, invalidation, export, and
+   reconciliation preserve one append-only causal history without gaps,
+   duplicate semantic events, cross-tenant edges, state/event divergence, or
+   telemetry becoming command authority; and
+3. Client, Team, worker, operations, and export projections remain
+   purpose-bound and privacy-safe, while no event, correlation handle, metric,
+   trace, log, dashboard, tracker state, processing result, or Ready record
+   grants restaurant-truth, provider, publication, scheduling, deletion, or
+   other external-action authority.
+
+Tasks 29-33 define duplicate, retry, cleanup, recovery, authorization, and
+isolation policies. Tasks 34 and 36-38 author the durable tables, registration,
+outbox and recovery RPCs, grants, RLS, and Storage policies. Later processing,
+artifact, content, Ready, Team, provider, and production tasks extend the event
+taxonomy only with their own exact evidence and authority.
+
+Task 28 changes only this source contract. It applies no migration, creates no
+database row, function, grant, policy, Storage object, queue message, event,
+export, alert, worker lease, model or provider call, production read or write,
+Momo recovery, deletion, correction, redaction, merge, deployment, publication,
+schedule, credential change, or spend. No correlation or audit record grants
+any such authority.
+
+
 ## Execution control
 
 Work proceeds through the approved strict linear task sequence. A task may start
