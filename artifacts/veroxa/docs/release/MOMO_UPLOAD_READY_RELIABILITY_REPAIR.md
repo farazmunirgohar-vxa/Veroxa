@@ -1019,6 +1019,147 @@ merge, deploy, publish, or schedule. Any implementation may strengthen
 fail-closed validation but cannot add synchronous media processing or move
 Upload Complete before the accepted receipt.
 
+## Task 21 locked immutable object binding contract
+
+This section fixes the identity and immutability boundary for the private stored
+original observed by the Task 20 synchronous path. It is a source design
+contract, not a claim that the current route, schema, policies, or Storage
+objects already implement it.
+
+### Canonical stored-original binding
+
+Each upload intent reserves exactly one server-issued, tenant-scoped
+**object-binding identity** before transfer begins. That immutable record binds:
+
+- the contract and object-binding schema versions;
+- the authorized restaurant tenant, upload intent, upload session, and actor
+  identity captured by the session;
+- one private bucket identity and one normalized server-issued object key;
+- one never-recycled stored-original identity;
+- the expected declared byte-length and allowed declared MIME envelope;
+- the upload method and non-overwrite requirement;
+- the authoritative object generation or version identity when the Storage
+  interface supplies one; and
+- after Task 22 observation, the exact provider object identity or row identity,
+  observed byte length, observed content type, opaque entity tag and other
+  supported observation tokens, plus the server observation time.
+
+The bucket and object key are coordinates, not byte identity. A generation,
+version, or equivalent immutable observation must distinguish the accepted
+object from every possible replacement at the same coordinates. If the Storage
+interface does not expose a stable provider generation, Veroxa defines the
+reserved key as a single logical generation: the key is globally unique for
+that tenant and intent, overwrite is forbidden at every application path, and
+the first accepted Task 22 observation is pinned as the generation evidence.
+Any inability to prove that non-overwrite invariant is a conflict, not
+permission to accept by bucket and key alone.
+
+A later full-byte digest belongs to asynchronous verification and duplicate
+classification. Until it exists, declared size, content type, object metadata,
+and entity tag are observation evidence only. In particular, an entity tag is
+treated as an opaque provider token, never assumed to be a full-object MD5 or
+other content digest. No filename, extension, browser hash, signed URL, upload
+URL, upload progress event, or client-returned Storage payload may define the
+stored original.
+
+### Write-once transfer and collision rules
+
+Original upload paths are write once:
+
+- upload creation uses the non-upsert behavior; no Client, Team, normal server,
+  worker, reconciler, or service pathway may set an overwrite or upsert option
+  for an original;
+- the server issues a fresh unguessable key for each new deliberate upload
+  intent; a key is never recycled after expiry, cancellation, failure,
+  quarantine, disposition, or deletion;
+- authenticated Storage policy grants creation only in the exact authorized
+  tenant namespace and grants no update path for originals;
+- later privileged code must independently enforce the same original-update
+  denial even when a service credential bypasses RLS;
+- an existing-key, competing-completion, provider-lock, or generation mismatch
+  is a durable conflict that preserves both the session and observation
+  evidence; it is never resolved by overwriting, renaming in place, deleting
+  possible bytes, or choosing the last writer; and
+- retries may resume the one authorized transfer mechanism or reconcile the
+  same binding, but may not open another upload URL to the same key with
+  overwrite semantics.
+
+For concurrent uploads to one reserved key, only the first provider-authorized
+non-overwrite completion may become observable. Every losing or ambiguous
+caller converges through the same session status and Task 22 observation.
+Concurrency never creates two accepted generations for one object binding.
+
+### Replay, mismatch, and registration
+
+The Task 9 idempotency binding includes the object-binding identity and its
+canonical request hash. An exact authorized replay returns the same reservation,
+coordinates, state, and—after acceptance—the same stored-original and intake
+identities. A new deliberate upload uses a new intent, session, object binding,
+and key even when its bytes later prove identical.
+
+Before Task 23 may register intake, the atomic transaction must compare the
+locked tenant, intent, session, object-binding identity, bucket, key, generation
+evidence, and exact Task 22 observation. Every field must agree with the
+server-owned reservation. Missing, foreign, stale, cancelled, already disposed,
+or mismatched evidence produces `conflict`, `reconciling`, or another
+non-accepted Task 20 result. The transaction never guesses a generation, binds
+the newest object at a path, repairs a mismatch by mutation, or treats eventual
+listing results as authoritative.
+
+An accepted intake pins the complete canonical object-binding snapshot as
+immutable original lineage. Subsequent rights, association, processing,
+artifact, package, Ready, and Team-decision records reference that identity;
+they do not copy coordinates into a new source of truth or silently follow a
+replacement path.
+
+### Authorization, privacy, and lifecycle
+
+The object key is derived only by trusted server code from opaque components
+inside the authorized restaurant namespace. Client input cannot choose a
+bucket, tenant prefix, another session's key, or a generation. Authorization is
+checked before any existence-sensitive lookup and again at durable
+registration. Foreign and nonexistent bindings have indistinguishable
+Client-safe failures.
+
+Private coordinates, provider object IDs, upload URLs, entity tags, raw
+metadata, observation tokens, checksums, and generation values remain internal.
+Client responses and routine telemetry expose only opaque status handles and
+sanitized semantic states. Audit events may record opaque binding and
+correlation identities, policy version, result class, and server timestamps but
+must not record paths, signed URLs, bytes, raw metadata, account data, tokens,
+or credentials.
+
+Session expiry, cancellation, lost acknowledgment, registration failure, or
+processing failure does not authorize deletion, overwrite, reuse, relocation,
+or public exposure of possible bytes. Retention, quarantine, legal hold,
+rights invalidation, and eventual disposition remain separate versioned
+authority. Any disposition must recheck the exact stored-original identity and
+generation and preserve the required tombstone and audit evidence.
+
+### Acceptance and task boundary
+
+Task 21 is satisfied only when the source contract fixes all three invariants:
+
+1. one tenant-scoped object-binding identity deterministically names the exact
+   private original generation and records a complete versioned binding
+   envelope;
+2. non-overwrite, collision, concurrency, replay, and mismatch behavior
+   converge without replacing or ambiguously rebinding possible bytes; and
+3. registration, authorization, privacy, audit, retention, and downstream
+   lineage preserve that identity without granting any external action.
+
+Task 22 defines how Storage completion and the exact observation tokens are
+authoritatively obtained. Tasks 23–28 define atomic registration and its
+dependent lineage; Task 29 defines duplicate-byte policy; Tasks 31–33 define
+cleanup, recovery, authorization, and isolation. Later implementation tasks
+must prove the privileged non-overwrite guard as well as RLS and authenticated
+policy behavior.
+
+Task 21 changes only this source contract. It creates no object, schema, policy,
+migration, upload URL, provider operation, production read or write, Momo
+recovery, deletion, merge, deployment, publication, or schedule. No tracker,
+Storage response, or object binding grants any such authority.
+
 ## Execution control
 
 Work proceeds through the approved strict linear task sequence. A task may start
