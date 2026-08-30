@@ -1723,6 +1723,17 @@ begin
 end
 $function$;
 
+-- The hosted base chain revokes implicit PUBLIC execution for future postgres
+-- functions. The invoker-rights wrapper below needs this one synthetic auth
+-- projection helper while running as authenticated. Keep the test-only grant
+-- exact and deny every other request role.
+revoke all on function pg_temp.t036_set_auth_context(
+  uuid, uuid, text, jsonb, timestamptz, timestamptz
+) from PUBLIC, anon, service_role;
+grant execute on function pg_temp.t036_set_auth_context(
+  uuid, uuid, text, jsonb, timestamptz, timestamptz
+) to authenticated;
+
 create function pg_temp.t036_call_registration(
   admission_id uuid,
   request_sha256 text
@@ -1781,6 +1792,8 @@ exception when others then
 end
 $function$;
 
+revoke all on function pg_temp.t036_call_registration(uuid,text)
+from PUBLIC;
 grant execute on function pg_temp.t036_call_registration(uuid,text)
 to anon, authenticated, service_role;
 
@@ -2539,6 +2552,7 @@ exception when others then
 end
 $function$;
 
+revoke all on function pg_temp.t036_capture_sql(text) from PUBLIC;
 grant execute on function pg_temp.t036_capture_sql(text)
 to anon, authenticated, service_role;
 
@@ -2852,6 +2866,26 @@ begin
 end
 $function$;
 
+-- These SECURITY DEFINER probes are invoked directly only by the synthetic
+-- authenticated test actor. Hardened hosted default ACLs intentionally provide
+-- no implicit function execution, so bind each temporary grant explicitly.
+revoke all on function pg_temp.t036_probe_invalid_fixture_v1(
+  text, text, boolean
+) from PUBLIC, anon, service_role;
+grant execute on function pg_temp.t036_probe_invalid_fixture_v1(
+  text, text, boolean
+) to authenticated;
+
+revoke all on function pg_temp.t036_probe_truth_case_v1(text,text)
+from PUBLIC, anon, service_role;
+grant execute on function pg_temp.t036_probe_truth_case_v1(text,text)
+to authenticated;
+
+revoke all on function pg_temp.t036_probe_deleted_auth_session_replay_v1(text)
+from PUBLIC, anon, service_role;
+grant execute on function pg_temp.t036_probe_deleted_auth_session_replay_v1(text)
+to authenticated;
+
 select pg_temp.t036_seed_registration_case(
   'success-a',
   '26000000-0000-4000-8000-000000000361',
@@ -2975,6 +3009,13 @@ from pg_temp.t036_registration_cases test_case
 where test_case.case_key = 'success-a';
 
 reset role;
+
+select extensions.diag(
+  'success-first captured result: ' || stored_result.result::text
+)
+from pg_temp.t036_registration_results stored_result
+where stored_result.result_key = 'success-first'
+  and stored_result.result ->> 'ok' is distinct from 'true';
 
 select is(
   (select result ->> 'ok'
