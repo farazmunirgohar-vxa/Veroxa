@@ -494,10 +494,10 @@ source_pg_cron_identity_sql="
     (
       select pg_catalog.string_agg(
         default_acl_owner.rolname || ':' ||
-          default_acl.defaclobjtype || ':' ||
+          default_acl.defaclobjtype::text || ':' ||
           coalesce(default_acl.defaclacl::text, '<null>'),
         ';' order by default_acl_owner.rolname,
-          default_acl.defaclobjtype, default_acl.defaclacl::text
+          default_acl.defaclobjtype::text, default_acl.defaclacl::text
       )
       from pg_catalog.pg_default_acl default_acl
       join pg_catalog.pg_namespace cron_namespace
@@ -522,7 +522,7 @@ source_pg_cron_identity="$({
     --no-align \
     --field-separator='|' \
     --command="${source_pg_cron_identity_sql}"
-} 2>/dev/null)" || fail 'the local source pg_cron identity is unavailable'
+})" || fail 'the local source pg_cron identity is unavailable'
 [[ "${source_pg_cron_identity}" =~ ^pg_cron\|[^\|[:space:]]+\|pg_catalog\|[A-Za-z_][A-Za-z0-9_-]*\|1\|1\|3\|t\|[^\|[:space:]]+\|[^\|[:space:]]+$ ]] ||
   fail 'the local source pg_cron identity is not exact'
 
