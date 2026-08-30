@@ -229,7 +229,8 @@ jobs:
           # actor/identity trigger that exists on live Momo data before the
           # checklist-retirement migration reconciles that row.
           docker exec -i "$database_container" \
-            psql --username postgres --dbname postgres <<'SQL'
+            psql --username postgres --dbname postgres \
+              --set=ON_ERROR_STOP=1 <<'SQL'
           begin;
           insert into public.veroxa_restaurants (
             id, name, city, state, timezone, status
@@ -370,7 +371,8 @@ jobs:
           # They apply only after every frozen v4 assertion and perform no external action.
           supabase migration up --local --debug
           docker exec -i "$database_container" \
-            psql --username postgres --dbname postgres <<'SQL'
+            psql --username postgres --dbname postgres \
+              --set=ON_ERROR_STOP=1 <<'SQL'
           do $assert_durable_upload_state_schema$
           declare
             relation_name text;
@@ -378,6 +380,7 @@ jobs:
             state_constraint text;
             legacy_fk_count integer;
             canonical_fk_count integer;
+            canonical_fk_mismatch_count integer;
           begin
             foreach relation_name in array array[
               'durable_intake_upload_sessions_v1',
@@ -462,11 +465,64 @@ jobs:
               and c.confrelid =
                 'veroxa_private.durable_intake_upload_sessions_v1'::pg_catalog.regclass;
 
-            if legacy_fk_count <> 0 or canonical_fk_count <> 4 then
+            with expected_fks(constraint_name, source_relation) as (
+              values
+                (
+                  'durable_object_binding_upload_state_fk',
+                  'veroxa_private.durable_intake_object_bindings_v1'::pg_catalog.regclass::oid
+                ),
+                (
+                  'durable_correlation_upload_state_fk',
+                  'veroxa_private.durable_intake_correlation_roots_v1'::pg_catalog.regclass::oid
+                ),
+                (
+                  'durable_intake_upload_state_fk',
+                  'veroxa_private.durable_intakes_v1'::pg_catalog.regclass::oid
+                ),
+                (
+                  'durable_intake_actor_session_fk',
+                  'veroxa_private.durable_intakes_v1'::pg_catalog.regclass::oid
+                ),
+                (
+                  'durable_receipt_upload_state_fk',
+                  'veroxa_private.durable_intake_receipts_v1'::pg_catalog.regclass::oid
+                )
+            ), actual_fks(constraint_name, source_relation) as (
+              select c.conname::text, c.conrelid::oid
+              from pg_catalog.pg_constraint as c
+              where c.contype = 'f'
+                and c.conrelid in (
+                  'veroxa_private.durable_intake_object_bindings_v1'::pg_catalog.regclass,
+                  'veroxa_private.durable_intake_correlation_roots_v1'::pg_catalog.regclass,
+                  'veroxa_private.durable_intakes_v1'::pg_catalog.regclass,
+                  'veroxa_private.durable_intake_receipts_v1'::pg_catalog.regclass
+                )
+                and c.confrelid =
+                  'veroxa_private.durable_intake_upload_sessions_v1'::pg_catalog.regclass
+            ), mismatched_fks as (
+              (
+                select constraint_name, source_relation from expected_fks
+                except
+                select constraint_name, source_relation from actual_fks
+              )
+              union all
+              (
+                select constraint_name, source_relation from actual_fks
+                except
+                select constraint_name, source_relation from expected_fks
+              )
+            )
+            select count(*) into canonical_fk_mismatch_count
+            from mismatched_fks;
+
+            if legacy_fk_count <> 0
+               or canonical_fk_count <> 5
+               or canonical_fk_mismatch_count <> 0 then
               raise exception
-                'ci_durable_upload_state_session_fk_mismatch:legacy=%,canonical=%',
+                'ci_durable_upload_state_session_fk_mismatch:legacy=%,canonical=%,mismatches=%',
                 legacy_fk_count,
-                canonical_fk_count;
+                canonical_fk_count,
+                canonical_fk_mismatch_count;
             end if;
 
             if (
@@ -508,7 +564,8 @@ jobs:
           $assert_durable_upload_state_schema$;
           SQL
           docker exec -i "$database_container" \
-            psql --username postgres --dbname postgres <<'SQL'
+            psql --username postgres --dbname postgres \
+              --set=ON_ERROR_STOP=1 <<'SQL'
           do $assert_production_shaped_reconciliation$
           begin
             if (
@@ -582,7 +639,8 @@ jobs:
           # production-shaped row contained no retired checklist records, so
           # the private retirement archives remain empty and immutable here.
           docker exec -i "$database_container" \
-            psql --username postgres --dbname postgres <<'SQL'
+            psql --username postgres --dbname postgres \
+              --set=ON_ERROR_STOP=1 <<'SQL'
           truncate table public.veroxa_restaurants cascade;
           delete from auth.users
           where id in (

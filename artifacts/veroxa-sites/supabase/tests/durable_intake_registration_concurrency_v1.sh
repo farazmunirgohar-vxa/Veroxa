@@ -102,30 +102,110 @@ source_identity_sql="
         and not pg_catalog.has_schema_privilege(
           owner_role.oid, 'veroxa_private', 'USAGE'
         )
-        and pg_catalog.has_schema_privilege(
+        and not pg_catalog.has_schema_privilege(
           owner_role.oid, 'auth', 'USAGE'
         )
-        and pg_catalog.has_table_privilege(
-          owner_role.oid, 'auth.sessions', 'SELECT'
-        )
-        and not pg_catalog.has_table_privilege(
-          owner_role.oid, 'auth.sessions', 'UPDATE'
-        )
-        and pg_catalog.has_column_privilege(
-          owner_role.oid, 'auth.sessions', 'id', 'UPDATE'
+        and not exists (
+          select 1
+          from pg_catalog.unnest(array[
+            'SELECT', 'INSERT', 'UPDATE', 'DELETE',
+            'TRUNCATE', 'REFERENCES', 'TRIGGER'
+          ]) auth_privilege(privilege_name)
+          where pg_catalog.has_table_privilege(
+            owner_role.oid, 'auth.sessions', privilege_name
+          )
         )
         and not exists (
           select 1
           from pg_catalog.pg_attribute auth_session_column
+          cross join pg_catalog.unnest(array[
+            'SELECT', 'INSERT', 'UPDATE', 'REFERENCES'
+          ]) auth_column_privilege(privilege_name)
           where auth_session_column.attrelid = 'auth.sessions'::regclass
             and auth_session_column.attnum > 0
             and not auth_session_column.attisdropped
-            and auth_session_column.attname <> 'id'
             and pg_catalog.has_column_privilege(
-              owner_role.oid,
-              'auth.sessions',
+              owner_role.oid, 'auth.sessions',
               auth_session_column.attname,
-              'UPDATE'
+              privilege_name
+            )
+        )
+        and exists (
+          select 1
+          from pg_catalog.pg_proc helper
+          join pg_catalog.pg_roles helper_owner
+            on helper_owner.oid = helper.proowner
+          cross join lateral (
+            select pg_catalog.regexp_replace(
+              pg_catalog.lower(pg_catalog.pg_get_functiondef(helper.oid)),
+              '[[:space:]]+', ' ', 'g'
+            ) as definition
+          ) helper_source
+          where helper.oid = pg_catalog.to_regprocedure(
+            'veroxa_private.lock_durable_intake_auth_session_v1(uuid,uuid)'
+          )
+            and helper_owner.rolname = 'postgres'
+            and helper.prosecdef
+            and helper.provolatile = 'v'
+            and helper.proretset
+            and pg_catalog.pg_get_function_result(helper.oid) =
+              'TABLE(session_found boolean, session_not_after timestamp with time zone)'
+            and pg_catalog.cardinality(
+              coalesce(helper.proconfig, '{}'::text[])
+            ) = 2
+            and helper.proconfig @> array[
+              'search_path=pg_catalog',
+              'row_security=on'
+            ]::text[]
+            and helper_source.definition like
+              '%from auth.sessions session_record%'
+            and helper_source.definition like
+              '%session_record.id = p_auth_session_id%'
+            and helper_source.definition like
+              '%session_record.user_id = p_actor_id%'
+            and helper_source.definition like '%for share%'
+            and helper_source.definition not like '%execute %'
+            and pg_catalog.has_function_privilege(
+              owner_role.oid, helper.oid, 'EXECUTE'
+            )
+            and (
+              select pg_catalog.count(*)
+              from pg_catalog.aclexplode(
+                coalesce(
+                  helper.proacl,
+                  pg_catalog.acldefault('f', helper.proowner)
+                )
+              ) helper_acl
+              where helper_acl.privilege_type = 'EXECUTE'
+            ) = 2
+            and exists (
+              select 1
+              from pg_catalog.aclexplode(
+                coalesce(
+                  helper.proacl,
+                  pg_catalog.acldefault('f', helper.proowner)
+                )
+              ) helper_acl
+              where helper_acl.privilege_type = 'EXECUTE'
+                and helper_acl.grantor = helper.proowner
+                and helper_acl.grantee = owner_role.oid
+                and not helper_acl.is_grantable
+            )
+            and not exists (
+              select 1
+              from pg_catalog.aclexplode(
+                coalesce(
+                  helper.proacl,
+                  pg_catalog.acldefault('f', helper.proowner)
+                )
+              ) helper_acl
+              where helper_acl.privilege_type = 'EXECUTE'
+                and (
+                  helper_acl.grantor <> helper.proowner
+                  or helper_acl.grantee not in (
+                    helper.proowner, owner_role.oid
+                  )
+                )
             )
         )
         and case
@@ -302,12 +382,24 @@ from urllib.parse import urlsplit, urlunsplit
 
 source = urlsplit(sys.argv[1])
 sandbox = sys.argv[2]
+raw_userinfo, separator, raw_hostinfo = source.netloc.rpartition("@")
+raw_username, password_separator, raw_password = raw_userinfo.partition(":")
+if not separator or not password_separator or not raw_password:
+    raise SystemExit("the local Supabase URL must contain a password")
 print(urlunsplit((source.scheme, source.netloc, f"/{sandbox}", "", "")))
+print(urlunsplit((
+    source.scheme,
+    f"supabase_admin:{raw_password}@{raw_hostinfo}",
+    f"/{sandbox}",
+    "",
+    "",
+)))
 PY
 )
-[[ "${#sandbox_url_parts[@]}" -eq 1 ]] ||
-  fail 'could not construct the sandbox database URL'
+[[ "${#sandbox_url_parts[@]}" -eq 2 ]] ||
+  fail 'could not construct the sandbox database URLs'
 readonly sandbox_database_url="${sandbox_url_parts[0]}"
+readonly sandbox_restore_database_url="${sandbox_url_parts[1]}"
 
 authority_database="veroxa_t036_authority_${BASHPID}_$(date +%s%N)"
 [[ "${authority_database}" =~ ^veroxa_t036_authority_[0-9]+_[0-9]{10,19}$ ]] ||
@@ -368,7 +460,6 @@ readonly session_database_url="${session_url_parts[0]}"
 
 run_directory="$(mktemp -d "${TMPDIR:-/tmp}/veroxa-t036-concurrency.XXXXXXXX")"
 readonly database_dump="${run_directory}/database.dump"
-readonly database_restore_sql="${run_directory}/database-restore.sql"
 readonly first_result="${run_directory}/first.json"
 readonly first_error="${run_directory}/first.err"
 readonly second_result="${run_directory}/second.json"
@@ -455,7 +546,6 @@ cleanup() {
 
   rm -f \
     "${database_dump}" \
-    "${database_restore_sql}" \
     "${first_result}" "${first_error}" \
     "${second_result}" "${second_error}" \
     "${conflict_result}" "${conflict_error}" \
@@ -486,171 +576,49 @@ PGAPPNAME='veroxa-t036-concurrency-create' \
     "${sandbox_database}"
 sandbox_created=1
 
-# Keep ownership and ACLs intact so the clone starts as an exact security copy:
-# the SECURITY DEFINER function remains owned by the dedicated
-# NOLOGIN/NOBYPASSRLS role and remains dormant until the narrow sandbox-only
-# bridge below is installed.
+# Keep ownership, ACLs, RLS, and SECURITY DEFINER boundaries intact so the
+# sandbox starts as an exact security copy. The validated source connection is
+# the demoted local postgres role, which can read the local CLI database but
+# cannot restore objects owned by Supabase's reserved platform roles. Use the
+# local CLI image's fixed supabase_admin superuser only for this bounded restore
+# into the disposable database. Its URL is derived from the already validated
+# loopback-only URL, and no reserved-role membership is created or changed.
+# Subscriptions are intentionally excluded so restoring a test sandbox can
+# never initiate a provider or other outbound database connection.
 PGAPPNAME='veroxa-t036-concurrency-dump' \
   pg_dump \
     --dbname="${source_database_url}" \
     --format=custom \
+    --no-subscriptions \
     --file="${database_dump}"
+restore_identity="$({
+  PGAPPNAME='veroxa-t036-concurrency-restore-identity' \
+    psql \
+      --dbname="${sandbox_restore_database_url}" \
+      --no-psqlrc \
+      --set=ON_ERROR_STOP=1 \
+      --tuples-only \
+      --no-align \
+      --field-separator='|' \
+      --command="
+        select current_database(), current_user,
+          role_record.rolsuper, role_record.rolcanlogin
+        from pg_catalog.pg_roles role_record
+        where role_record.rolname = current_user
+      "
+} 2>/dev/null)" || fail 'the local disposable restore identity is unavailable'
+[[ "${restore_identity}" == "${sandbox_database}|supabase_admin|t|t" ]] ||
+  fail 'the local disposable restore identity is not the exact CLI superuser'
+
+# One transaction makes every restored owner, ACL, RLS policy, event trigger,
+# and data row all-or-nothing. The privileged URL is never used against the
+# source database and is discarded with this process.
 PGAPPNAME='veroxa-t036-concurrency-restore' \
   pg_restore \
-    --file="${database_restore_sql}" \
+    --dbname="${sandbox_restore_database_url}" \
+    --exit-on-error \
+    --single-transaction \
     "${database_dump}"
-
-# PostgreSQL 16+ deliberately leaves the dedicated owner non-assumable after
-# migration. Restore exact OWNER clauses in one transaction whose temporary
-# SET-capable, temporarily inherited membership is never visible outside this
-# psql session and is removed before commit. Inheritance is required only for
-# owner-only COMMENT/ACL statements after OWNER replay. A failed restore
-# disconnects and rolls everything back.
-PGAPPNAME='veroxa-t036-concurrency-restore-transaction' \
-  psql \
-    --dbname="${sandbox_database_url}" \
-    --no-psqlrc \
-    --set=ON_ERROR_STOP=1 \
-    --set=restore_sql="${database_restore_sql}" <<'SQL'
-begin;
-do $test_restore_owner_bridge$
-declare
-  owner_role_oid oid;
-  migrator_role_oid oid;
-  restore_bridge_is_safe boolean;
-begin
-  if pg_catalog.current_setting('server_version_num')::integer >= 160000 then
-    execute
-      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with inherit true granted by postgres';
-    execute
-      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with set true granted by postgres';
-  else
-    execute 'grant veroxa_durable_intake_rpc_owner_v1 to postgres';
-  end if;
-
-  select role_record.oid into strict owner_role_oid
-  from pg_catalog.pg_roles role_record
-  where role_record.rolname = 'veroxa_durable_intake_rpc_owner_v1';
-
-  select role_record.oid into strict migrator_role_oid
-  from pg_catalog.pg_roles role_record
-  where role_record.rolname = 'postgres';
-
-  select case
-    when pg_catalog.current_setting('server_version_num')::integer >= 160000
-    then (
-      select pg_catalog.count(*) = 2
-        and pg_catalog.count(*) filter (
-          where membership.roleid = owner_role_oid
-            and membership.member = migrator_role_oid
-            and membership.grantor = 10::oid
-            and membership.admin_option
-            and (pg_catalog.to_jsonb(membership)->>'inherit_option')::boolean
-              is false
-            and (pg_catalog.to_jsonb(membership)->>'set_option')::boolean
-              is false
-        ) = 1
-        and pg_catalog.count(*) filter (
-          where membership.roleid = owner_role_oid
-            and membership.member = migrator_role_oid
-            and membership.grantor = migrator_role_oid
-            and not membership.admin_option
-            and (pg_catalog.to_jsonb(membership)->>'inherit_option')::boolean
-              is true
-            and (pg_catalog.to_jsonb(membership)->>'set_option')::boolean
-              is true
-        ) = 1
-      from pg_catalog.pg_auth_members membership
-      where membership.roleid = owner_role_oid
-         or membership.member = owner_role_oid
-    )
-    else (
-      select pg_catalog.count(*) = 1
-        and coalesce(
-          pg_catalog.bool_and(
-            membership.roleid = owner_role_oid
-            and membership.member = migrator_role_oid
-            and not membership.admin_option
-          ),
-          false
-        )
-        and (
-          select migrator_role.rolinherit
-          from pg_catalog.pg_roles migrator_role
-          where migrator_role.oid = migrator_role_oid
-        )
-      from pg_catalog.pg_auth_members membership
-      where membership.roleid = owner_role_oid
-         or membership.member = owner_role_oid
-    )
-  end into strict restore_bridge_is_safe;
-
-  if not restore_bridge_is_safe then
-    raise exception 't036_concurrency_unsafe_restore_owner_bridge';
-  end if;
-end;
-$test_restore_owner_bridge$;
-\i :restore_sql
-do $test_restore_owner_bridge_cleanup$
-begin
-  if pg_catalog.current_setting('server_version_num')::integer >= 160000 then
-    execute
-      'revoke veroxa_durable_intake_rpc_owner_v1 from postgres granted by postgres';
-  else
-    execute 'revoke veroxa_durable_intake_rpc_owner_v1 from postgres';
-  end if;
-end;
-$test_restore_owner_bridge_cleanup$;
-do $test_restore_owner_bridge_final_audit$
-declare
-  owner_role_oid oid;
-  migrator_role_oid oid;
-  final_membership_is_safe boolean;
-begin
-  select role_record.oid into strict owner_role_oid
-  from pg_catalog.pg_roles role_record
-  where role_record.rolname = 'veroxa_durable_intake_rpc_owner_v1';
-
-  select role_record.oid into strict migrator_role_oid
-  from pg_catalog.pg_roles role_record
-  where role_record.rolname = 'postgres';
-
-  select case
-    when pg_catalog.current_setting('server_version_num')::integer >= 160000
-    then (
-      select pg_catalog.count(*) = 1
-        and coalesce(
-          pg_catalog.bool_and(
-            membership.roleid = owner_role_oid
-            and membership.member = migrator_role_oid
-            and membership.grantor = 10::oid
-            and membership.admin_option
-            and (pg_catalog.to_jsonb(membership)->>'inherit_option')::boolean
-              is false
-            and (pg_catalog.to_jsonb(membership)->>'set_option')::boolean
-              is false
-          ),
-          false
-        )
-      from pg_catalog.pg_auth_members membership
-      where membership.roleid = owner_role_oid
-         or membership.member = owner_role_oid
-    )
-    else not exists (
-      select 1
-      from pg_catalog.pg_auth_members membership
-      where membership.roleid = owner_role_oid
-         or membership.member = owner_role_oid
-    )
-  end into strict final_membership_is_safe;
-
-  if not final_membership_is_safe then
-    raise exception 't036_concurrency_restore_owner_bridge_cleanup_failed';
-  end if;
-end;
-$test_restore_owner_bridge_final_audit$;
-commit;
-SQL
 
 export PGAPPNAME='veroxa-t036-concurrency-sandbox'
 
@@ -1041,8 +1009,8 @@ insert into public.veroxa_restaurant_truth_fields (
 ) values (
   :'association_truth_probe_id'::uuid,
   :'tenant_id'::uuid,
-  'hours.primary',
-  'operations',
+  'hours.regular',
+  'hours',
   '{"kind":"hours_reference","label":"T036 Advisory Trigger Probe"}'::jsonb,
   'owner_confirmed',
   'owner',
@@ -1797,52 +1765,20 @@ psql \
   --set=actor_id="${actor_id}" \
   --set=auth_session_id="${auth_session_id}" \
   --set=tenant_id="${tenant_id}" <<'SQL'
-grant usage on schema public, auth, extensions, veroxa_private
+grant usage on schema public, extensions, veroxa_private
 to veroxa_durable_intake_rpc_owner_v1;
 
-grant execute on function auth.uid()
-to veroxa_durable_intake_rpc_owner_v1;
-grant execute on function auth.jwt()
-to veroxa_durable_intake_rpc_owner_v1;
 grant execute on function extensions.gen_random_uuid()
 to veroxa_durable_intake_rpc_owner_v1;
 grant execute on function extensions.digest(bytea, text)
 to veroxa_durable_intake_rpc_owner_v1;
-grant execute on function veroxa_private.durable_intake_sha256_jsonb_v1(jsonb)
-to veroxa_durable_intake_rpc_owner_v1;
-grant execute on function veroxa_private.durable_intake_authority_sha256_v1(
-  uuid, uuid, uuid, timestamptz, timestamptz, timestamptz,
-  public.veroxa_role_v1
-)
-to veroxa_durable_intake_rpc_owner_v1;
-grant execute on function veroxa_private.current_user_has_durable_intake_membership_v1(
-  uuid, uuid, uuid, timestamptz, timestamptz, timestamptz, text,
-  public.veroxa_role_v1
-)
-to veroxa_durable_intake_rpc_owner_v1;
-grant execute on function veroxa_private.current_user_has_active_durable_intake_membership_v1(
-  uuid, uuid, public.veroxa_role_v1
-)
-to veroxa_durable_intake_rpc_owner_v1;
 
 grant select on table
-  auth.sessions,
   public.veroxa_restaurants,
   public.veroxa_user_profiles,
   public.veroxa_restaurant_members,
   public.veroxa_restaurant_truth_fields
 to veroxa_durable_intake_rpc_owner_v1;
-
--- FOR SHARE on the exact current Auth session requires one inert UPDATE
--- column privilege too. The disposable clone forces RLS and provides SELECT
--- only, so the owner still has no session mutation route.
-alter table auth.sessions enable row level security;
-alter table auth.sessions force row level security;
-grant update (id) on table auth.sessions
-to veroxa_durable_intake_rpc_owner_v1;
-create policy t036_concurrency_auth_session_select_v1
-on auth.sessions for select to veroxa_durable_intake_rpc_owner_v1
-using (true);
 
 -- PostgreSQL row-locking SELECT requires UPDATE privilege on at least one
 -- selected relation column. Grant only the inert concurrency-token column;
@@ -1921,15 +1857,18 @@ do $owner_cannot_mutate_authority$
 declare
   changed_count integer;
 begin
-  update auth.sessions
-  set id = id
-  where id = pg_catalog.current_setting(
-    'veroxa.t036_auth_session_id'
-  )::uuid;
-  get diagnostics changed_count = row_count;
-  if changed_count <> 0 then
-    raise exception 't036_concurrency_owner_auth_session_mutation_route';
-  end if;
+  begin
+    update auth.sessions
+    set id = id
+    where id = pg_catalog.current_setting(
+      'veroxa.t036_auth_session_id'
+    )::uuid;
+    raise exception
+      't036_concurrency_owner_auth_session_direct_acl_present';
+  exception
+    when insufficient_privilege then
+      null;
+  end;
 
   update public.veroxa_restaurants
   set updated_at = updated_at
@@ -2024,8 +1963,153 @@ begin
 end;
 $test_owner_bridge$;
 
-grant execute on function public.veroxa_register_durable_intake_v1(uuid, text)
+begin;
+
+do $rpc_grant_membership$
+begin
+  if pg_catalog.current_setting('server_version_num')::integer >= 160000 then
+    execute
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with inherit false granted by postgres';
+    execute
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with set true granted by postgres';
+  else
+    execute
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres';
+  end if;
+end;
+$rpc_grant_membership$;
+
+do $rpc_grant_membership_audit$
+declare
+  owner_oid oid := (
+    select role_record.oid
+    from pg_catalog.pg_roles role_record
+    where role_record.rolname = 'veroxa_durable_intake_rpc_owner_v1'
+  );
+  postgres_oid oid := (
+    select role_record.oid
+    from pg_catalog.pg_roles role_record
+    where role_record.rolname = 'postgres'
+  );
+  version_number integer :=
+    pg_catalog.current_setting('server_version_num')::integer;
+begin
+  if version_number >= 160000 then
+    if (
+      select pg_catalog.count(*)
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_oid
+         or membership.member = owner_oid
+    ) <> 2
+    or not exists (
+      select 1
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_oid
+        and membership.member = postgres_oid
+        and membership.grantor = 10::oid
+        and membership.admin_option
+        and (pg_catalog.to_jsonb(membership)->>'inherit_option')::boolean
+          is false
+        and (pg_catalog.to_jsonb(membership)->>'set_option')::boolean
+          is false
+    )
+    or not exists (
+      select 1
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_oid
+        and membership.member = postgres_oid
+        and membership.grantor = postgres_oid
+        and not membership.admin_option
+        and (pg_catalog.to_jsonb(membership)->>'inherit_option')::boolean
+          is false
+        and (pg_catalog.to_jsonb(membership)->>'set_option')::boolean
+          is true
+    ) then
+      raise exception 't036_concurrency_rpc_owner_bridge_not_exact';
+    end if;
+  elsif (
+    select pg_catalog.count(*)
+    from pg_catalog.pg_auth_members membership
+    where membership.roleid = owner_oid
+       or membership.member = owner_oid
+  ) <> 1
+  or not exists (
+    select 1
+    from pg_catalog.pg_auth_members membership
+    where membership.roleid = owner_oid
+      and membership.member = postgres_oid
+      and membership.grantor = postgres_oid
+      and not membership.admin_option
+  ) then
+    raise exception 't036_concurrency_rpc_owner_bridge_not_exact';
+  end if;
+end;
+$rpc_grant_membership_audit$;
+
+set local role veroxa_durable_intake_rpc_owner_v1;
+grant execute on function
+  public.veroxa_register_durable_intake_v1(uuid, text)
 to authenticated;
+reset role;
+
+do $rpc_grant_membership_cleanup$
+begin
+  if pg_catalog.current_setting('server_version_num')::integer >= 160000 then
+    execute
+      'revoke veroxa_durable_intake_rpc_owner_v1 from postgres granted by postgres';
+  else
+    execute
+      'revoke veroxa_durable_intake_rpc_owner_v1 from postgres';
+  end if;
+end;
+$rpc_grant_membership_cleanup$;
+
+do $rpc_grant_membership_final_audit$
+declare
+  owner_oid oid := (
+    select role_record.oid
+    from pg_catalog.pg_roles role_record
+    where role_record.rolname = 'veroxa_durable_intake_rpc_owner_v1'
+  );
+  postgres_oid oid := (
+    select role_record.oid
+    from pg_catalog.pg_roles role_record
+    where role_record.rolname = 'postgres'
+  );
+begin
+  if pg_catalog.current_setting('server_version_num')::integer >= 160000 then
+    if (
+      select pg_catalog.count(*)
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_oid
+         or membership.member = owner_oid
+    ) <> 1
+    or not exists (
+      select 1
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_oid
+        and membership.member = postgres_oid
+        and membership.grantor = 10::oid
+        and membership.admin_option
+        and (pg_catalog.to_jsonb(membership)->>'inherit_option')::boolean
+          is false
+        and (pg_catalog.to_jsonb(membership)->>'set_option')::boolean
+          is false
+    ) then
+      raise exception 't036_concurrency_rpc_owner_bridge_leaked';
+    end if;
+  elsif exists (
+    select 1
+    from pg_catalog.pg_auth_members membership
+    where membership.roleid = owner_oid
+       or membership.member = owner_oid
+  ) then
+    raise exception 't036_concurrency_rpc_owner_bridge_leaked';
+  end if;
+end;
+$rpc_grant_membership_final_audit$;
+
+commit;
 
 -- Hold the winning first graph insert long enough for the peer to reach the
 -- admission row lock. The shell observes that exact lock wait below. This
@@ -2707,8 +2791,8 @@ with probe_changed as (
     '{"revision":"registration-first-trigger-probe"}'::jsonb
   where probe.id = :'association_truth_probe_id'::uuid
     and probe.restaurant_id = :'tenant_id'::uuid
-    and probe.field_key = 'hours.primary'
-    and probe.section = 'operations'
+    and probe.field_key = 'hours.regular'
+    and probe.section = 'hours'
     and probe.is_current
   returning 1
 )
@@ -3307,8 +3391,8 @@ begin
         'veroxa.t036_association_truth_probe_id'
       )::uuid
         and trigger_probe.restaurant_id = admission.restaurant_id
-        and trigger_probe.field_key = 'hours.primary'
-        and trigger_probe.section = 'operations'
+        and trigger_probe.field_key = 'hours.regular'
+        and trigger_probe.section = 'hours'
         and trigger_probe.value_json =
           '{"kind":"hours_reference","label":"T036 Advisory Trigger Probe"}'::jsonb
         and trigger_probe.status = 'owner_confirmed'

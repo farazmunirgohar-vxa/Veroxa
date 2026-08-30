@@ -14,11 +14,13 @@ set statement_timeout = '60s';
 create schema if not exists veroxa_private;
 revoke all on schema veroxa_private from public, anon, authenticated;
 
--- A dedicated non-login, non-bypass owner owns every function created by
--- this migration and the inherited Task 35 immutable-transition guard used
--- by this boundary.
--- The role receives only the internal Auth-session read/row-lock prerequisite;
--- it receives no durable-graph table privilege or caller EXECUTE grant here.
+-- A dedicated non-login, non-bypass owner owns every application function
+-- created by this migration and the inherited Task 35 immutable-transition
+-- guard used by this boundary. One deliberately narrow Auth-session lock
+-- helper remains owned by the canonical postgres migrator so the application
+-- owner never receives direct Auth schema or table privilege.
+-- The role receives only EXECUTE on that fixed helper; it receives no
+-- durable-graph table privilege or caller EXECUTE grant here.
 -- Task 38 installs the reviewed operation-specific RLS policies, graph grants,
 -- schema usage, and caller EXECUTE grant; until then this RPC is dormant.
 do $role$
@@ -117,16 +119,9 @@ begin
         'Task 36 refuses unsafe pre-existing RPC owner role';
     end if;
 
-    -- A hosted database reset may preserve the cluster role and the only two
-    -- exact T036 runtime ACLs while dropping database-owned routines. Remove
-    -- just those known residual ACLs, then reject every remaining dependency.
-    execute
-      'revoke usage on schema auth from veroxa_durable_intake_rpc_owner_v1';
-    if pg_catalog.to_regclass('auth.sessions') is not null then
-      execute
-        'revoke select, update (id) on table auth.sessions from veroxa_durable_intake_rpc_owner_v1';
-    end if;
-
+    -- A hosted database reset may preserve the cluster role while dropping
+    -- database-owned routines. Never attempt to administer platform-owned
+    -- Auth ACLs here; reject every residual dependency instead.
     if exists (
       select 1
       from pg_catalog.pg_shdepend dependency
@@ -147,6 +142,35 @@ begin
   end if;
 end;
 $role$;
+
+-- The canonical Supabase postgres role can inspect and row-lock Auth sessions
+-- but cannot delegate the Auth owners' schema/table ACLs. Bind the one narrow
+-- SECURITY DEFINER bridge below to that existing baseline and fail at
+-- migration time if the platform changes it.
+do $auth_session_bridge_prerequisite$
+begin
+  if not exists (
+    select 1
+    from pg_catalog.pg_roles role_record
+    where role_record.rolname = 'postgres'
+      and not role_record.rolsuper
+      and role_record.rolbypassrls
+  )
+  or pg_catalog.to_regclass('auth.sessions') is null
+  or not pg_catalog.has_schema_privilege(
+    'postgres', 'auth', 'USAGE'
+  )
+  or not pg_catalog.has_table_privilege(
+    'postgres', 'auth.sessions', 'SELECT'
+  )
+  or not pg_catalog.has_table_privilege(
+    'postgres', 'auth.sessions', 'UPDATE'
+  ) then
+    raise exception
+      'Task 36 requires the canonical postgres Auth-session lock baseline';
+  end if;
+end;
+$auth_session_bridge_prerequisite$;
 
 -- Task 34 and Task 35 intentionally exposed no writer. Refuse forward
 -- hardening if privileged out-of-band writes nevertheless populated a table
@@ -1496,6 +1520,14 @@ set lock_timeout = '5s'
 set timezone = 'UTC'
 as $function$
 declare
+  v_request_actor_id uuid := coalesce(
+    nullif(
+      pg_catalog.current_setting('request.jwt.claim.sub', true), ''
+    ),
+    nullif(
+      pg_catalog.current_setting('request.jwt.claims', true), ''
+    )::jsonb ->> 'sub'
+  )::uuid;
   v_restaurant public.veroxa_restaurants%rowtype;
   v_membership public.veroxa_restaurant_members%rowtype;
   v_profile public.veroxa_user_profiles%rowtype;
@@ -1516,8 +1548,8 @@ begin
   where profile.user_id = p_actor_id
   for share;
 
-  return auth.uid() is not null
-    and auth.uid() = p_actor_id
+  return v_request_actor_id is not null
+    and v_request_actor_id = p_actor_id
     and v_restaurant.status = 'active'::public.veroxa_account_status_v1
     and v_membership.status = 'active'::public.veroxa_account_status_v1
     and v_profile.status = 'active'::public.veroxa_account_status_v1
@@ -1968,6 +2000,14 @@ set lock_timeout = '5s'
 set timezone = 'UTC'
 as $function$
 declare
+  v_request_actor_id uuid := coalesce(
+    nullif(
+      pg_catalog.current_setting('request.jwt.claim.sub', true), ''
+    ),
+    nullif(
+      pg_catalog.current_setting('request.jwt.claims', true), ''
+    )::jsonb ->> 'sub'
+  )::uuid;
   v_restaurant public.veroxa_restaurants%rowtype;
   v_membership public.veroxa_restaurant_members%rowtype;
   v_profile public.veroxa_user_profiles%rowtype;
@@ -1991,8 +2031,8 @@ begin
   where profile.user_id = p_actor_id
   for share;
 
-  return auth.uid() is not null
-    and auth.uid() = p_actor_id
+  return v_request_actor_id is not null
+    and v_request_actor_id = p_actor_id
     and v_restaurant.status = 'active'::public.veroxa_account_status_v1
     and v_membership.status = 'active'::public.veroxa_account_status_v1
     and v_profile.status = 'active'::public.veroxa_account_status_v1
@@ -2020,6 +2060,53 @@ revoke all on function
   )
 from public, anon, authenticated, service_role;
 
+-- The canonical postgres role already has the platform-owned Auth privilege
+-- needed to validate and lock one exact session, but lacks grant option for
+-- that platform boundary. Keep the application owner entirely outside Auth:
+-- this fixed SECURITY DEFINER helper accepts only the signed session/actor
+-- identity, returns only liveness plus not_after, and holds the SHARE row lock
+-- for the caller's transaction.
+create function veroxa_private.lock_durable_intake_auth_session_v1(
+  p_auth_session_id uuid,
+  p_actor_id uuid
+)
+returns table (
+  session_found boolean,
+  session_not_after timestamptz
+)
+language plpgsql
+volatile
+security definer
+set search_path = pg_catalog
+set row_security = 'on'
+as $function$
+begin
+  return query
+    select
+      true,
+      nullif(
+        pg_catalog.to_jsonb(session_record) ->> 'not_after', ''
+      )::timestamptz
+    from auth.sessions session_record
+    where session_record.id = p_auth_session_id
+      and session_record.user_id = p_actor_id
+    for share;
+
+  if not found then
+    return query
+      select false, null::timestamptz;
+  end if;
+end;
+$function$;
+
+revoke all on function
+  veroxa_private.lock_durable_intake_auth_session_v1(uuid, uuid)
+from public, anon, authenticated, service_role,
+  veroxa_durable_intake_rpc_owner_v1;
+grant execute on function
+  veroxa_private.lock_durable_intake_auth_session_v1(uuid, uuid)
+to veroxa_durable_intake_rpc_owner_v1;
+
 -- One atomic, exactly replayable registration. All authoritative fields are
 -- loaded from locked database state; the caller supplies no tenant, actor,
 -- Storage coordinate, provider token, instruction, output identity, or time.
@@ -2036,8 +2123,22 @@ set lock_timeout = '5s'
 set statement_timeout = '30s'
 as $function$
 declare
-  v_actor_id uuid := auth.uid();
-  v_jwt jsonb := auth.jwt();
+  v_actor_id uuid := coalesce(
+    nullif(
+      pg_catalog.current_setting('request.jwt.claim.sub', true), ''
+    ),
+    nullif(
+      pg_catalog.current_setting('request.jwt.claims', true), ''
+    )::jsonb ->> 'sub'
+  )::uuid;
+  v_jwt jsonb := coalesce(
+    nullif(
+      pg_catalog.current_setting('request.jwt.claim', true), ''
+    ),
+    nullif(
+      pg_catalog.current_setting('request.jwt.claims', true), ''
+    )
+  )::jsonb;
   v_auth_amr jsonb;
   v_auth_method_projection jsonb;
   v_auth_session_id uuid;
@@ -2046,7 +2147,7 @@ declare
   v_auth_session_issued_at timestamptz;
   v_auth_session_expires_at timestamptz;
   v_auth_session_not_after timestamptz;
-  v_auth_session auth.sessions%rowtype;
+  v_auth_session_found boolean;
   v_now timestamptz;
   v_admission veroxa_private.durable_intake_registration_admissions_v1%rowtype;
   v_eligibility
@@ -2164,20 +2265,18 @@ begin
   -- A current signed JWT is not sufficient after sign-out. Lock the exact
   -- Supabase Auth session row first; sign-out/revocation removes that row and
   -- concurrent removal conflicts with this SHARE lock until commit.
-  select * into v_auth_session
-  from auth.sessions session_record
-  where session_record.id = v_auth_session_id
-    and session_record.user_id = v_actor_id
-  for share;
+  select session_found, session_not_after
+  into strict v_auth_session_found, v_auth_session_not_after
+  from veroxa_private.lock_durable_intake_auth_session_v1(
+    v_auth_session_id,
+    v_actor_id
+  );
 
-  if not found then
+  if not v_auth_session_found then
     raise exception 'durable_intake_registration_unavailable'
       using errcode = '42501';
   end if;
 
-  v_auth_session_not_after := nullif(
-    pg_catalog.to_jsonb(v_auth_session) ->> 'not_after', ''
-  )::timestamptz;
   if v_auth_session_not_after is not null
     and v_now >= v_auth_session_not_after then
     raise exception 'durable_intake_registration_unavailable'
@@ -2526,15 +2625,13 @@ begin
 
   if found then
     v_commit_check_at := pg_catalog.clock_timestamp();
-    select * into v_auth_session
-    from auth.sessions session_record
-    where session_record.id = v_auth_session_id
-      and session_record.user_id = v_actor_id
-    for share;
-    v_auth_session_not_after := nullif(
-      pg_catalog.to_jsonb(v_auth_session) ->> 'not_after', ''
-    )::timestamptz;
-    if not found
+    select session_found, session_not_after
+    into strict v_auth_session_found, v_auth_session_not_after
+    from veroxa_private.lock_durable_intake_auth_session_v1(
+      v_auth_session_id,
+      v_actor_id
+    );
+    if not v_auth_session_found
       or v_commit_check_at >= v_auth_session_expires_at
       or (v_auth_session_not_after is not null
         and v_commit_check_at >= v_auth_session_not_after) then
@@ -3572,18 +3669,34 @@ begin
   -- caused by lock waits or canonical hashing while retaining one v_now for
   -- every accepted timestamp and hash in the atomic graph.
   v_commit_check_at := pg_catalog.clock_timestamp();
-  select * into v_auth_session
-  from auth.sessions session_record
-  where session_record.id = v_auth_session_id
-    and session_record.user_id = v_actor_id
-  for share;
-  v_auth_session_not_after := nullif(
-    pg_catalog.to_jsonb(v_auth_session) ->> 'not_after', ''
-  )::timestamptz;
-  if not found
+  select session_found, session_not_after
+  into strict v_auth_session_found, v_auth_session_not_after
+  from veroxa_private.lock_durable_intake_auth_session_v1(
+    v_auth_session_id,
+    v_actor_id
+  );
+  if not v_auth_session_found
     or v_commit_check_at >= v_auth_session_expires_at
     or (v_auth_session_not_after is not null
       and v_commit_check_at >= v_auth_session_not_after) then
+    raise exception 'durable_intake_registration_unavailable'
+      using errcode = '42501';
+  end if;
+
+  -- Current-authority snapshot drift is an authorization failure, not a
+  -- rollout/quota eligibility outcome. Keep it indistinguishable from other
+  -- unavailable authority at the public boundary while retaining the exact
+  -- SHARE locks acquired by the helper through transaction completion.
+  if not veroxa_private.current_user_has_durable_intake_membership_v1(
+    v_admission.restaurant_id,
+    v_actor_id,
+    v_admission.authority_membership_id,
+    v_admission.authority_membership_updated_at,
+    v_admission.authority_restaurant_updated_at,
+    v_admission.authority_profile_updated_at,
+    v_admission.authority_snapshot_sha256,
+    'client'::public.veroxa_role_v1
+  ) then
     raise exception 'durable_intake_registration_unavailable'
       using errcode = '42501';
   end if;
@@ -3600,16 +3713,6 @@ begin
     or v_eligibility.authorization_result <> 'allowed'
     or v_eligibility.quota_result <> 'allowed'
     or v_eligibility.eligibility_result <> 'allowed'
-    or not veroxa_private.current_user_has_durable_intake_membership_v1(
-      v_admission.restaurant_id,
-      v_actor_id,
-      v_admission.authority_membership_id,
-      v_admission.authority_membership_updated_at,
-      v_admission.authority_restaurant_updated_at,
-      v_admission.authority_profile_updated_at,
-      v_admission.authority_snapshot_sha256,
-      'client'::public.veroxa_role_v1
-    )
     or exists (
       select 1
       from veroxa_private.durable_intake_registration_eligibility_decisions_v1
@@ -3930,15 +4033,13 @@ begin
   -- deadline at the final session CAS so authority remains valid at the
   -- commit-sensitive state transition; any failure rolls back all prior rows.
   v_commit_check_at := pg_catalog.clock_timestamp();
-  select * into v_auth_session
-  from auth.sessions session_record
-  where session_record.id = v_auth_session_id
-    and session_record.user_id = v_actor_id
-  for share;
-  v_auth_session_not_after := nullif(
-    pg_catalog.to_jsonb(v_auth_session) ->> 'not_after', ''
-  )::timestamptz;
-  if not found
+  select session_found, session_not_after
+  into strict v_auth_session_found, v_auth_session_not_after
+  from veroxa_private.lock_durable_intake_auth_session_v1(
+    v_auth_session_id,
+    v_actor_id
+  );
+  if not v_auth_session_found
     or v_commit_check_at >= v_auth_session_expires_at
     or (v_auth_session_not_after is not null
       and v_commit_check_at >= v_auth_session_not_after) then
@@ -4073,56 +4174,56 @@ begin
   -- mode is restored exactly.
   begin
     set constraints
-      veroxa_private.durable_intake_object_bindings_v1_upload_intent_id_fkey,
-      veroxa_private.durable_intake_storage_observations_v1_object_binding_id_fkey,
-      veroxa_private.durable_intake_correlation_roots_v1_upload_intent_id_fkey,
-      veroxa_private.durable_intake_correlation_roots_v1_object_binding_id_fkey,
-      veroxa_private.durable_intake_correlation_roots_v1_storage_observation_id_fkey,
-      veroxa_private.durable_intake_rights_instructio_supersedes_instruction_id_fkey,
-      veroxa_private.durable_intake_rights_instructions_v1_object_binding_id_fkey,
-      veroxa_private.durable_intake_rights_instructions__storage_observation_id_fkey,
-      veroxa_private.durable_intake_rights_instructions_v1_correlation_root_id_fkey,
-      veroxa_private.durable_intake_association_instr_supersedes_instruction_id_fkey,
-      veroxa_private.durable_intake_association_instructions__object_binding_id_fkey,
-      veroxa_private.durable_intake_association_instruct_storage_observation_id_fkey,
-      veroxa_private.durable_intake_association_instructi_rights_instruction_id_fkey,
-      veroxa_private.durable_intake_association_instruction_correlation_root_id_fkey,
-      veroxa_private.durable_intakes_v1_upload_intent_id_fkey,
-      veroxa_private.durable_intakes_v1_object_binding_id_fkey,
-      veroxa_private.durable_intakes_v1_storage_observation_id_fkey,
-      veroxa_private.durable_intakes_v1_rights_instruction_id_fkey,
-      veroxa_private.durable_intakes_v1_association_instruction_id_fkey,
-      veroxa_private.durable_intakes_v1_correlation_root_id_fkey,
-      veroxa_private.durable_intake_processing_jobs_v1_intake_id_fkey,
-      veroxa_private.durable_intake_processing_jobs_v1_object_binding_id_fkey,
-      veroxa_private.durable_intake_processing_jobs_v1_rights_instruction_id_fkey,
-      veroxa_private.durable_intake_processing_jobs__association_instruction_id_fkey,
-      veroxa_private.durable_intake_processing_jobs_v1_correlation_root_id_fkey,
-      veroxa_private.durable_intake_receipts_v1_intake_id_fkey,
-      veroxa_private.durable_intake_receipts_v1_upload_intent_id_fkey,
-      veroxa_private.durable_intake_receipts_v1_object_binding_id_fkey,
-      veroxa_private.durable_intake_receipts_v1_storage_observation_id_fkey,
-      veroxa_private.durable_intake_receipts_v1_rights_instruction_id_fkey,
-      veroxa_private.durable_intake_receipts_v1_association_instruction_id_fkey,
-      veroxa_private.durable_intake_receipts_v1_processing_job_id_fkey,
-      veroxa_private.durable_intake_receipts_v1_correlation_root_id_fkey,
-      veroxa_private.durable_intake_audit_events_v1_correlation_root_id_fkey,
-      veroxa_private.durable_intake_audit_events_v1_causation_event_id_fkey,
-      veroxa_private.durable_intake_audit_events_v1_parent_event_id_fkey,
-      veroxa_private.durable_intake_upload_sessions_v1_upload_intent_id_fkey,
-      veroxa_private.durable_intake_upload_sessions_v1_object_binding_id_fkey,
-      veroxa_private.durable_intake_upload_sessions_v1_storage_observation_id_fkey,
-      veroxa_private.durable_intake_upload_sessions_v1_accepted_intake_id_fkey,
-      veroxa_private.durable_intake_upload_sessions_v1_accepted_receipt_id_fkey,
+      veroxa_private.durable_intake_object_binding_upload_intent_id_tenant_id_r_fkey,
+      veroxa_private.durable_intake_storage_observ_object_binding_id_tenant_id__fkey,
+      veroxa_private.durable_intake_correlation_ro_upload_intent_id_tenant_id_r_fkey,
+      veroxa_private.durable_intake_correlation_ro_object_binding_id_tenant_id__fkey,
+      veroxa_private.durable_intake_correlation_ro_storage_observation_id_tenan_fkey,
+      veroxa_private.durable_intake_rights_instruc_supersedes_instruction_id_te_fkey,
+      veroxa_private.durable_intake_rights_instruc_object_binding_id_tenant_id__fkey,
+      veroxa_private.durable_intake_rights_instruc_storage_observation_id_tenan_fkey,
+      veroxa_private.durable_intake_rights_instruc_correlation_root_id_tenant_i_fkey,
+      veroxa_private.durable_intake_association_in_supersedes_instruction_id_te_fkey,
+      veroxa_private.durable_intake_association_in_object_binding_id_tenant_id__fkey,
+      veroxa_private.durable_intake_association_in_storage_observation_id_tenan_fkey,
+      veroxa_private.durable_intake_association_in_rights_instruction_id_tenant_fkey,
+      veroxa_private.durable_intake_association_in_correlation_root_id_tenant_i_fkey,
+      veroxa_private.durable_intakes_v1_upload_intent_id_tenant_id_restaurant_i_fkey,
+      veroxa_private.durable_intakes_v1_object_binding_id_tenant_id_restaurant__fkey,
+      veroxa_private.durable_intakes_v1_storage_observation_id_tenant_id_restau_fkey,
+      veroxa_private.durable_intakes_v1_rights_instruction_id_tenant_id_restaur_fkey,
+      veroxa_private.durable_intakes_v1_association_instruction_id_tenant_id_re_fkey,
+      veroxa_private.durable_intakes_v1_correlation_root_id_tenant_id_restauran_fkey,
+      veroxa_private.durable_intake_processing_job_intake_id_tenant_id_restaura_fkey,
+      veroxa_private.durable_intake_processing_job_object_binding_id_tenant_id__fkey,
+      veroxa_private.durable_intake_processing_job_rights_instruction_id_tenant_fkey,
+      veroxa_private.durable_intake_processing_job_association_instruction_id_t_fkey,
+      veroxa_private.durable_intake_processing_job_correlation_root_id_tenant_i_fkey,
+      veroxa_private.durable_intake_receipts_v1_intake_id_tenant_id_restaurant__fkey,
+      veroxa_private.durable_intake_receipts_v1_upload_intent_id_tenant_id_rest_fkey,
+      veroxa_private.durable_intake_receipts_v1_object_binding_id_tenant_id_res_fkey,
+      veroxa_private.durable_intake_receipts_v1_storage_observation_id_tenant_i_fkey,
+      veroxa_private.durable_intake_receipts_v1_rights_instruction_id_tenant_id_fkey,
+      veroxa_private.durable_intake_receipts_v1_association_instruction_id_tena_fkey,
+      veroxa_private.durable_intake_receipts_v1_processing_job_id_tenant_id_res_fkey,
+      veroxa_private.durable_intake_receipts_v1_correlation_root_id_tenant_id_r_fkey,
+      veroxa_private.durable_intake_audit_events_v_correlation_root_id_tenant_i_fkey,
+      veroxa_private.durable_intake_audit_events_v_causation_event_id_tenant_id_fkey,
+      veroxa_private.durable_intake_audit_events_v_parent_event_id_tenant_id_re_fkey,
+      veroxa_private.durable_intake_upload_session_upload_intent_id_tenant_id_r_fkey,
+      veroxa_private.durable_intake_upload_session_object_binding_id_tenant_id__fkey,
+      veroxa_private.durable_intake_upload_session_storage_observation_id_tenan_fkey,
+      veroxa_private.durable_intake_upload_session_accepted_intake_id_tenant_id_fkey,
+      veroxa_private.durable_intake_upload_session_accepted_receipt_id_tenant_i_fkey,
       veroxa_private.durable_intake_upload_session_accepted_correlation_root_id_fkey,
-      veroxa_private.durable_intake_upload_state_transitions__upload_session_id_fkey,
-      veroxa_private.durable_intake_upload_state_transition_prior_transition_id_fkey,
-      veroxa_private.durable_intake_upload_state_transition_correlation_root_id_fkey,
-      veroxa_private.durable_intake_upload_state_transit_storage_observation_id_fkey,
-      veroxa_private.durable_intake_upload_state_transitions__transfer_claim_id_fkey,
-      veroxa_private.durable_intake_upload_state_transition_recovery_binding_id_fkey,
-      veroxa_private.durable_intake_upload_state_transition_accepted_receipt_id_fkey,
-      veroxa_private.durable_intake_upload_state_tran_empty_terminal_receipt_id_fkey,
+      veroxa_private.durable_intake_upload_state_t_upload_session_id_tenant_id__fkey,
+      veroxa_private.durable_intake_upload_state_t_prior_transition_id_upload_s_fkey,
+      veroxa_private.durable_intake_upload_state_t_correlation_root_id_tenant_i_fkey,
+      veroxa_private.durable_intake_upload_state_t_storage_observation_id_tenan_fkey,
+      veroxa_private.durable_intake_upload_state_t_transfer_claim_id_tenant_id__fkey,
+      veroxa_private.durable_intake_upload_state_t_recovery_binding_id_tenant_i_fkey,
+      veroxa_private.durable_intake_upload_state_t_accepted_receipt_id_tenant_i_fkey,
+      veroxa_private.durable_intake_upload_state_t_empty_terminal_receipt_id_te_fkey,
       veroxa_private.durable_upload_state_last_transition_fk,
       veroxa_private.durable_upload_state_transfer_claim_fk,
       veroxa_private.durable_upload_state_recovery_binding_fk,
@@ -4149,14 +4250,14 @@ begin
       veroxa_private.durable_association_predecessor_graph_fk,
       veroxa_private.durable_audit_causation_same_root_fk,
       veroxa_private.durable_audit_parent_same_root_fk,
-      veroxa_private.durable_intake_registration_admissions_v1_upload_intent_id_fkey,
-      veroxa_private.durable_intake_registration_admissions_v_upload_session_id_fkey,
-      veroxa_private.durable_intake_registration_admissions_v_object_binding_id_fkey,
-      veroxa_private.durable_intake_registration_admissi_storage_observation_id_fkey,
-      veroxa_private.durable_intake_registration_ad_expected_last_transition_id_fkey,
-      veroxa_private.durable_intake_registration_admissions_recovery_binding_id_fkey,
-      veroxa_private.durable_intake_registration_elig_registration_admission_id_fkey,
-      veroxa_private.durable_intake_registration_eligibi_supersedes_decision_id_fkey,
+      veroxa_private.durable_intake_registration_a_upload_intent_id_actor_id_te_fkey,
+      veroxa_private.durable_intake_registration_a_upload_session_id_actor_id_u_fkey,
+      veroxa_private.durable_intake_registration_a_object_binding_id_upload_int_fkey,
+      veroxa_private.durable_intake_registration_a_storage_observation_id_objec_fkey,
+      veroxa_private.durable_intake_registration_a_expected_last_transition_id__fkey,
+      veroxa_private.durable_intake_registration_a_recovery_binding_id_upload_s_fkey,
+      veroxa_private.durable_intake_registration_e_registration_admission_id_re_fkey,
+      veroxa_private.durable_intake_registration_e_supersedes_decision_id_decis_fkey,
       veroxa_private.durable_registration_admission_decision_fk,
       veroxa_private.durable_intake_admission_graph_fk,
       veroxa_private.durable_intake_exact_admission_graph_fk,
@@ -4362,13 +4463,9 @@ alter function public.veroxa_register_durable_intake_v1(uuid, text)
 revoke create, usage on schema public, veroxa_private
   from veroxa_durable_intake_rpc_owner_v1;
 
--- PostgreSQL row locks require UPDATE privilege on at least one column. Give
--- the NOLOGIN owner only the exact Auth-session read plus identity-column lock
--- prerequisite; it cannot alter expiry, user identity, factors, or revocation
--- state, and the public RPC remains non-executable until Task 38.
-grant usage on schema auth to veroxa_durable_intake_rpc_owner_v1;
-grant select, update (id) on table auth.sessions
-  to veroxa_durable_intake_rpc_owner_v1;
+-- The NOLOGIN owner intentionally receives no direct Auth schema/table ACL.
+-- Its only Auth route is the fixed postgres-owned session-lock helper above,
+-- and the public RPC remains non-executable until Task 38.
 
 -- Ownership changes must not rely on the default PUBLIC EXECUTE privilege.
 revoke all on function
@@ -4428,7 +4525,7 @@ comment on table
 comment on table veroxa_private.durable_intake_digest_evidence_v1 is
   'Append-only post-ack server full-object SHA evidence; registration never inserts or mutates it.';
 comment on function public.veroxa_register_durable_intake_v1(uuid, text) is
-  'Dormant Task 36 stored-pending Client registration RPC. It owns only the exact internal Auth-session read/identity-lock privilege, never recovery claims; Task 37 adds the separately fenced recovery boundary, and Task 38 must add exact durable-graph RLS, row-lock, table, schema, helper, and caller grants before use.';
+  'Dormant Task 36 stored-pending Client registration RPC. It reaches Auth only through one fixed postgres-owned session-lock helper, never through direct Auth ACL and never through recovery claims; Task 37 adds the separately fenced recovery boundary, and Task 38 must add exact durable-graph RLS, row-lock, table, schema, helper, and caller grants before use.';
 
 -- ACL and COMMENT changes above are owner-only on hosted non-superuser
 -- PostgreSQL. Remove the temporary SET-role bridge only after they finish.
@@ -4496,6 +4593,165 @@ begin
   end if;
 end;
 $membership$;
+
+-- Read back the exact nested Auth boundary after all ownership and ACL work.
+-- Any missing, widened, reordered, or direct path aborts this migration.
+do $auth_session_bridge_final_audit$
+declare
+  helper_oid oid := pg_catalog.to_regprocedure(
+    'veroxa_private.lock_durable_intake_auth_session_v1(uuid,uuid)'
+  );
+  rpc_oid oid := pg_catalog.to_regprocedure(
+    'public.veroxa_register_durable_intake_v1(uuid,text)'
+  );
+  owner_oid oid := (
+    select role_record.oid
+    from pg_catalog.pg_roles role_record
+    where role_record.rolname = 'veroxa_durable_intake_rpc_owner_v1'
+  );
+  postgres_oid oid := (
+    select role_record.oid
+    from pg_catalog.pg_roles role_record
+    where role_record.rolname = 'postgres'
+  );
+  helper_definition text;
+  rpc_definition text;
+begin
+  if helper_oid is null
+    or rpc_oid is null
+    or owner_oid is null
+    or postgres_oid is null then
+    raise exception 'Task 36 Auth-session bridge object missing';
+  end if;
+
+  select pg_catalog.regexp_replace(
+    pg_catalog.lower(pg_catalog.pg_get_functiondef(helper_oid)),
+    '[[:space:]]+', ' ', 'g'
+  ) into strict helper_definition;
+  select pg_catalog.lower(
+    pg_catalog.pg_get_functiondef(rpc_oid)
+  ) into strict rpc_definition;
+
+  if not exists (
+    select 1
+    from pg_catalog.pg_proc helper
+    join pg_catalog.pg_roles helper_owner
+      on helper_owner.oid = helper.proowner
+    where helper.oid = helper_oid
+      and helper_owner.oid = postgres_oid
+      and not helper_owner.rolsuper
+      and helper_owner.rolbypassrls
+      and helper.prosecdef
+      and helper.provolatile = 'v'
+      and helper.proretset
+      and pg_catalog.pg_get_function_result(helper.oid) =
+        'TABLE(session_found boolean, session_not_after timestamp with time zone)'
+      and pg_catalog.cardinality(
+        coalesce(helper.proconfig, '{}'::text[])
+      ) = 2
+      and helper.proconfig @> array[
+        'search_path=pg_catalog',
+        'row_security=on'
+      ]::text[]
+  )
+  or helper_definition not like '%from auth.sessions session_record%'
+  or helper_definition not like
+    '%session_record.id = p_auth_session_id%'
+  or helper_definition not like
+    '%session_record.user_id = p_actor_id%'
+  or helper_definition not like '%for share%'
+  or helper_definition not like
+    '%return query select false, null::timestamptz%'
+  or helper_definition like '%execute %'
+  or not pg_catalog.has_function_privilege(
+    owner_oid, helper_oid, 'EXECUTE'
+  )
+  or (
+    select pg_catalog.count(*)
+    from pg_catalog.pg_proc helper
+    cross join lateral pg_catalog.aclexplode(
+      coalesce(
+        helper.proacl,
+        pg_catalog.acldefault('f', helper.proowner)
+      )
+    ) helper_acl
+    where helper.oid = helper_oid
+      and helper_acl.privilege_type = 'EXECUTE'
+  ) <> 2
+  or not exists (
+    select 1
+    from pg_catalog.pg_proc helper
+    cross join lateral pg_catalog.aclexplode(
+      coalesce(
+        helper.proacl,
+        pg_catalog.acldefault('f', helper.proowner)
+      )
+    ) helper_acl
+    where helper.oid = helper_oid
+      and helper_acl.privilege_type = 'EXECUTE'
+      and helper_acl.grantor = postgres_oid
+      and helper_acl.grantee = owner_oid
+      and not helper_acl.is_grantable
+  )
+  or exists (
+    select 1
+    from pg_catalog.pg_proc helper
+    cross join lateral pg_catalog.aclexplode(
+      coalesce(
+        helper.proacl,
+        pg_catalog.acldefault('f', helper.proowner)
+      )
+    ) helper_acl
+    where helper.oid = helper_oid
+      and helper_acl.privilege_type = 'EXECUTE'
+      and (
+        helper_acl.grantor <> postgres_oid
+        or helper_acl.grantee not in (postgres_oid, owner_oid)
+      )
+  )
+  or pg_catalog.has_schema_privilege(owner_oid, 'auth', 'USAGE')
+  or exists (
+    select 1
+    from pg_catalog.unnest(array[
+      'SELECT', 'INSERT', 'UPDATE', 'DELETE',
+      'TRUNCATE', 'REFERENCES', 'TRIGGER'
+    ]) auth_privilege(privilege_name)
+    where pg_catalog.has_table_privilege(
+      owner_oid, 'auth.sessions', privilege_name
+    )
+  )
+  or exists (
+    select 1
+    from pg_catalog.pg_attribute auth_column
+    cross join pg_catalog.unnest(array[
+      'SELECT', 'INSERT', 'UPDATE', 'REFERENCES'
+    ]) auth_column_privilege(privilege_name)
+    where auth_column.attrelid = 'auth.sessions'::pg_catalog.regclass
+      and auth_column.attnum > 0
+      and not auth_column.attisdropped
+      and pg_catalog.has_column_privilege(
+        owner_oid,
+        'auth.sessions',
+        auth_column.attname,
+        privilege_name
+      )
+  )
+  or rpc_definition like '%auth.uid(%'
+  or rpc_definition like '%auth.jwt(%'
+  or rpc_definition like '%from auth.sessions%'
+  or pg_catalog.strpos(
+    rpc_definition, 'request.jwt.claim.sub'
+  ) = 0
+  or pg_catalog.strpos(
+    rpc_definition, 'request.jwt.claims'
+  ) = 0
+  or pg_catalog.regexp_count(
+    rpc_definition, 'lock_durable_intake_auth_session_v1'
+  ) <> 4 then
+    raise exception 'Task 36 Auth-session bridge final audit failed';
+  end if;
+end;
+$auth_session_bridge_final_audit$;
 
 reset statement_timeout;
 reset lock_timeout;

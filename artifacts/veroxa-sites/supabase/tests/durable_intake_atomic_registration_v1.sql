@@ -12,7 +12,8 @@
 --
 -- Alignment assumptions shared with the T036 migration draft:
 --   * public.veroxa_register_durable_intake_v1(uuid,text) returns jsonb;
---   * authorization is auth.uid() plus current operational Client membership;
+--   * authorization uses the canonical verified-JWT GUC projection plus
+--     current operational Client membership;
 --   * the function owner is veroxa_durable_intake_rpc_owner_v1, NOLOGIN and
 --     NOBYPASSRLS;
 --   * admission expected_upload_intent_* fields snapshot the immutable intent
@@ -26,6 +27,11 @@
 --     the final forward migration before this draft is promoted.
 
 begin;
+
+-- Canonical JSONB hashes render timestamptz values under the session timezone.
+-- Match the RPC's fixed UTC setting so hosted runner timezones cannot change
+-- an otherwise identical semantic reconstruction.
+set local timezone = 'UTC';
 
 create extension if not exists pgtap with schema extensions;
 
@@ -324,56 +330,56 @@ select ok(
   (
     with expected(constraint_name) as (
       values
-        ('durable_intake_object_bindings_v1_upload_intent_id_fkey'),
-        ('durable_intake_storage_observations_v1_object_binding_id_fkey'),
-        ('durable_intake_correlation_roots_v1_upload_intent_id_fkey'),
-        ('durable_intake_correlation_roots_v1_object_binding_id_fkey'),
-        ('durable_intake_correlation_roots_v1_storage_observation_id_fkey'),
-        ('durable_intake_rights_instructio_supersedes_instruction_id_fkey'),
-        ('durable_intake_rights_instructions_v1_object_binding_id_fkey'),
-        ('durable_intake_rights_instructions__storage_observation_id_fkey'),
-        ('durable_intake_rights_instructions_v1_correlation_root_id_fkey'),
-        ('durable_intake_association_instr_supersedes_instruction_id_fkey'),
-        ('durable_intake_association_instructions__object_binding_id_fkey'),
-        ('durable_intake_association_instruct_storage_observation_id_fkey'),
-        ('durable_intake_association_instructi_rights_instruction_id_fkey'),
-        ('durable_intake_association_instruction_correlation_root_id_fkey'),
-        ('durable_intakes_v1_upload_intent_id_fkey'),
-        ('durable_intakes_v1_object_binding_id_fkey'),
-        ('durable_intakes_v1_storage_observation_id_fkey'),
-        ('durable_intakes_v1_rights_instruction_id_fkey'),
-        ('durable_intakes_v1_association_instruction_id_fkey'),
-        ('durable_intakes_v1_correlation_root_id_fkey'),
-        ('durable_intake_processing_jobs_v1_intake_id_fkey'),
-        ('durable_intake_processing_jobs_v1_object_binding_id_fkey'),
-        ('durable_intake_processing_jobs_v1_rights_instruction_id_fkey'),
-        ('durable_intake_processing_jobs__association_instruction_id_fkey'),
-        ('durable_intake_processing_jobs_v1_correlation_root_id_fkey'),
-        ('durable_intake_receipts_v1_intake_id_fkey'),
-        ('durable_intake_receipts_v1_upload_intent_id_fkey'),
-        ('durable_intake_receipts_v1_object_binding_id_fkey'),
-        ('durable_intake_receipts_v1_storage_observation_id_fkey'),
-        ('durable_intake_receipts_v1_rights_instruction_id_fkey'),
-        ('durable_intake_receipts_v1_association_instruction_id_fkey'),
-        ('durable_intake_receipts_v1_processing_job_id_fkey'),
-        ('durable_intake_receipts_v1_correlation_root_id_fkey'),
-        ('durable_intake_audit_events_v1_correlation_root_id_fkey'),
-        ('durable_intake_audit_events_v1_causation_event_id_fkey'),
-        ('durable_intake_audit_events_v1_parent_event_id_fkey'),
-        ('durable_intake_upload_sessions_v1_upload_intent_id_fkey'),
-        ('durable_intake_upload_sessions_v1_object_binding_id_fkey'),
-        ('durable_intake_upload_sessions_v1_storage_observation_id_fkey'),
-        ('durable_intake_upload_sessions_v1_accepted_intake_id_fkey'),
-        ('durable_intake_upload_sessions_v1_accepted_receipt_id_fkey'),
+        ('durable_intake_object_binding_upload_intent_id_tenant_id_r_fkey'),
+        ('durable_intake_storage_observ_object_binding_id_tenant_id__fkey'),
+        ('durable_intake_correlation_ro_upload_intent_id_tenant_id_r_fkey'),
+        ('durable_intake_correlation_ro_object_binding_id_tenant_id__fkey'),
+        ('durable_intake_correlation_ro_storage_observation_id_tenan_fkey'),
+        ('durable_intake_rights_instruc_supersedes_instruction_id_te_fkey'),
+        ('durable_intake_rights_instruc_object_binding_id_tenant_id__fkey'),
+        ('durable_intake_rights_instruc_storage_observation_id_tenan_fkey'),
+        ('durable_intake_rights_instruc_correlation_root_id_tenant_i_fkey'),
+        ('durable_intake_association_in_supersedes_instruction_id_te_fkey'),
+        ('durable_intake_association_in_object_binding_id_tenant_id__fkey'),
+        ('durable_intake_association_in_storage_observation_id_tenan_fkey'),
+        ('durable_intake_association_in_rights_instruction_id_tenant_fkey'),
+        ('durable_intake_association_in_correlation_root_id_tenant_i_fkey'),
+        ('durable_intakes_v1_upload_intent_id_tenant_id_restaurant_i_fkey'),
+        ('durable_intakes_v1_object_binding_id_tenant_id_restaurant__fkey'),
+        ('durable_intakes_v1_storage_observation_id_tenant_id_restau_fkey'),
+        ('durable_intakes_v1_rights_instruction_id_tenant_id_restaur_fkey'),
+        ('durable_intakes_v1_association_instruction_id_tenant_id_re_fkey'),
+        ('durable_intakes_v1_correlation_root_id_tenant_id_restauran_fkey'),
+        ('durable_intake_processing_job_intake_id_tenant_id_restaura_fkey'),
+        ('durable_intake_processing_job_object_binding_id_tenant_id__fkey'),
+        ('durable_intake_processing_job_rights_instruction_id_tenant_fkey'),
+        ('durable_intake_processing_job_association_instruction_id_t_fkey'),
+        ('durable_intake_processing_job_correlation_root_id_tenant_i_fkey'),
+        ('durable_intake_receipts_v1_intake_id_tenant_id_restaurant__fkey'),
+        ('durable_intake_receipts_v1_upload_intent_id_tenant_id_rest_fkey'),
+        ('durable_intake_receipts_v1_object_binding_id_tenant_id_res_fkey'),
+        ('durable_intake_receipts_v1_storage_observation_id_tenant_i_fkey'),
+        ('durable_intake_receipts_v1_rights_instruction_id_tenant_id_fkey'),
+        ('durable_intake_receipts_v1_association_instruction_id_tena_fkey'),
+        ('durable_intake_receipts_v1_processing_job_id_tenant_id_res_fkey'),
+        ('durable_intake_receipts_v1_correlation_root_id_tenant_id_r_fkey'),
+        ('durable_intake_audit_events_v_correlation_root_id_tenant_i_fkey'),
+        ('durable_intake_audit_events_v_causation_event_id_tenant_id_fkey'),
+        ('durable_intake_audit_events_v_parent_event_id_tenant_id_re_fkey'),
+        ('durable_intake_upload_session_upload_intent_id_tenant_id_r_fkey'),
+        ('durable_intake_upload_session_object_binding_id_tenant_id__fkey'),
+        ('durable_intake_upload_session_storage_observation_id_tenan_fkey'),
+        ('durable_intake_upload_session_accepted_intake_id_tenant_id_fkey'),
+        ('durable_intake_upload_session_accepted_receipt_id_tenant_i_fkey'),
         ('durable_intake_upload_session_accepted_correlation_root_id_fkey'),
-        ('durable_intake_upload_state_transitions__upload_session_id_fkey'),
-        ('durable_intake_upload_state_transition_prior_transition_id_fkey'),
-        ('durable_intake_upload_state_transition_correlation_root_id_fkey'),
-        ('durable_intake_upload_state_transit_storage_observation_id_fkey'),
-        ('durable_intake_upload_state_transitions__transfer_claim_id_fkey'),
-        ('durable_intake_upload_state_transition_recovery_binding_id_fkey'),
-        ('durable_intake_upload_state_transition_accepted_receipt_id_fkey'),
-        ('durable_intake_upload_state_tran_empty_terminal_receipt_id_fkey'),
+        ('durable_intake_upload_state_t_upload_session_id_tenant_id__fkey'),
+        ('durable_intake_upload_state_t_prior_transition_id_upload_s_fkey'),
+        ('durable_intake_upload_state_t_correlation_root_id_tenant_i_fkey'),
+        ('durable_intake_upload_state_t_storage_observation_id_tenan_fkey'),
+        ('durable_intake_upload_state_t_transfer_claim_id_tenant_id__fkey'),
+        ('durable_intake_upload_state_t_recovery_binding_id_tenant_i_fkey'),
+        ('durable_intake_upload_state_t_accepted_receipt_id_tenant_i_fkey'),
+        ('durable_intake_upload_state_t_empty_terminal_receipt_id_te_fkey'),
         ('durable_upload_state_last_transition_fk'),
         ('durable_upload_state_transfer_claim_fk'),
         ('durable_upload_state_recovery_binding_fk'),
@@ -400,14 +406,14 @@ select ok(
         ('durable_association_predecessor_graph_fk'),
         ('durable_audit_causation_same_root_fk'),
         ('durable_audit_parent_same_root_fk'),
-        ('durable_intake_registration_admissions_v1_upload_intent_id_fkey'),
-        ('durable_intake_registration_admissions_v_upload_session_id_fkey'),
-        ('durable_intake_registration_admissions_v_object_binding_id_fkey'),
-        ('durable_intake_registration_admissi_storage_observation_id_fkey'),
-        ('durable_intake_registration_ad_expected_last_transition_id_fkey'),
-        ('durable_intake_registration_admissions_recovery_binding_id_fkey'),
-        ('durable_intake_registration_elig_registration_admission_id_fkey'),
-        ('durable_intake_registration_eligibi_supersedes_decision_id_fkey'),
+        ('durable_intake_registration_a_upload_intent_id_actor_id_te_fkey'),
+        ('durable_intake_registration_a_upload_session_id_actor_id_u_fkey'),
+        ('durable_intake_registration_a_object_binding_id_upload_int_fkey'),
+        ('durable_intake_registration_a_storage_observation_id_objec_fkey'),
+        ('durable_intake_registration_a_expected_last_transition_id__fkey'),
+        ('durable_intake_registration_a_recovery_binding_id_upload_s_fkey'),
+        ('durable_intake_registration_e_registration_admission_id_re_fkey'),
+        ('durable_intake_registration_e_supersedes_decision_id_decis_fkey'),
         ('durable_registration_admission_decision_fk'),
         ('durable_intake_admission_graph_fk'),
         ('durable_intake_exact_admission_graph_fk'),
@@ -470,8 +476,11 @@ select ok(
     join pg_catalog.pg_namespace function_namespace
       on function_namespace.oid = trigger_function.pronamespace
     cross join lateral (
-      select pg_catalog.lower(
-        pg_catalog.pg_get_functiondef(trigger_function.oid)
+      select pg_catalog.regexp_replace(
+        pg_catalog.lower(
+          pg_catalog.pg_get_functiondef(trigger_function.oid)
+        ),
+        '[[:space:]]+', ' ', 'g'
       ) as definition
     ) function_source
     where trigger_record.tgrelid =
@@ -487,9 +496,9 @@ select ok(
       and function_namespace.nspname = 'veroxa_private'
       and trigger_function.proname = 'lock_truth_restaurant_v4'
       and trigger_function.prosecdef
-      and pg_catalog.lower(
-        pg_catalog.array_to_string(trigger_function.proconfig, ',')
-      ) like '%search_path=pg_catalog%'
+      and 'search_path=""' = any (
+        coalesce(trigger_function.proconfig, '{}'::text[])
+      )
       and function_source.definition like
         '%pg_catalog.pg_advisory_xact_lock%'
       and function_source.definition like
@@ -497,7 +506,14 @@ select ok(
       and function_source.definition like '%veroxa-truth-v4:%'
       and function_source.definition like '%old.restaurant_id%'
       and function_source.definition like '%new.restaurant_id%'
-      and function_source.definition like '%order by%'
+      and function_source.definition like
+        '%first_id := case when tg_op = ''delete'' then old.restaurant_id else new.restaurant_id end;%'
+      and function_source.definition like
+        '%second_id := case when tg_op = ''update'' then old.restaurant_id else first_id end;%'
+      and function_source.definition like
+        '%if first_id is null or second_id is null then%'
+      and function_source.definition like
+        '%if first_id::text > second_id::text then%second_id::text%first_id::text%else%first_id::text%if second_id is distinct from first_id then%second_id::text%end if%end if%'
   ),
   'the inherited enabled truth writer trigger holds the exact sorted restaurant advisory lock'
 );
@@ -642,38 +658,35 @@ select ok(
       privilege_name
     )
   )
-  and
-  pg_catalog.has_schema_privilege(
+  and not pg_catalog.has_schema_privilege(
     'veroxa_durable_intake_rpc_owner_v1', 'auth', 'USAGE'
-  )
-  and pg_catalog.has_table_privilege(
-    'veroxa_durable_intake_rpc_owner_v1', 'auth.sessions', 'SELECT'
-  )
-  and pg_catalog.has_column_privilege(
-    'veroxa_durable_intake_rpc_owner_v1',
-    'auth.sessions', 'id', 'UPDATE'
   )
   and not exists (
     select 1
     from pg_catalog.unnest(array[
-      'INSERT', 'UPDATE', 'DELETE'
+      'SELECT', 'INSERT', 'UPDATE', 'DELETE',
+      'TRUNCATE', 'REFERENCES', 'TRIGGER'
     ]) as owner_privileges(privilege_name)
     where pg_catalog.has_table_privilege(
       'veroxa_durable_intake_rpc_owner_v1',
       'auth.sessions', privilege_name
     )
   )
-  and not pg_catalog.has_column_privilege(
-    'veroxa_durable_intake_rpc_owner_v1',
-    'auth.sessions', 'user_id', 'UPDATE'
-  )
-  and not pg_catalog.has_column_privilege(
-    'veroxa_durable_intake_rpc_owner_v1',
-    'auth.sessions', 'updated_at', 'UPDATE'
-  )
-  and not pg_catalog.has_column_privilege(
-    'veroxa_durable_intake_rpc_owner_v1',
-    'auth.sessions', 'not_after', 'UPDATE'
+  and not exists (
+    select 1
+    from pg_catalog.pg_attribute auth_column
+    cross join pg_catalog.unnest(array[
+      'SELECT', 'INSERT', 'UPDATE', 'REFERENCES'
+    ]) as column_privileges(privilege_name)
+    where auth_column.attrelid = 'auth.sessions'::pg_catalog.regclass
+      and auth_column.attnum > 0
+      and not auth_column.attisdropped
+      and pg_catalog.has_column_privilege(
+        'veroxa_durable_intake_rpc_owner_v1',
+        'auth.sessions',
+        auth_column.attname,
+        privilege_name
+      )
   )
   and not exists (
     select 1
@@ -686,8 +699,118 @@ select ok(
     where pg_catalog.has_table_privilege(
       role_name, 'auth.sessions', privilege_name
     )
+  )
+  and exists (
+    select 1
+    from pg_catalog.pg_proc helper
+    join pg_catalog.pg_namespace helper_namespace
+      on helper_namespace.oid = helper.pronamespace
+    join pg_catalog.pg_roles helper_owner
+      on helper_owner.oid = helper.proowner
+    cross join pg_catalog.pg_roles rpc_owner
+    cross join lateral (
+      select pg_catalog.regexp_replace(
+        pg_catalog.lower(pg_catalog.pg_get_functiondef(helper.oid)),
+        '[[:space:]]+', ' ', 'g'
+      ) as definition
+    ) helper_source
+    where helper.oid = pg_catalog.to_regprocedure(
+      'veroxa_private.lock_durable_intake_auth_session_v1(uuid,uuid)'
+    )
+      and helper_namespace.nspname = 'veroxa_private'
+      and helper_owner.rolname = 'postgres'
+      and helper.prosecdef
+      and helper.provolatile = 'v'
+      and helper.proretset
+      and pg_catalog.pg_get_function_result(helper.oid) =
+        'TABLE(session_found boolean, session_not_after timestamp with time zone)'
+      and pg_catalog.cardinality(
+        coalesce(helper.proconfig, '{}'::text[])
+      ) = 2
+      and helper.proconfig @> array[
+        'search_path=pg_catalog',
+        'row_security=on'
+      ]::text[]
+      and helper_source.definition like
+        '%from auth.sessions session_record%'
+      and helper_source.definition like
+        '%session_record.id = p_auth_session_id%'
+      and helper_source.definition like
+        '%session_record.user_id = p_actor_id%'
+      and helper_source.definition like '%for share%'
+      and helper_source.definition like
+        '%return query select false, null::timestamptz%'
+      and helper_source.definition not like '%execute %'
+      and rpc_owner.rolname = 'veroxa_durable_intake_rpc_owner_v1'
+      and pg_catalog.has_function_privilege(
+        rpc_owner.oid,
+        helper.oid,
+        'EXECUTE'
+      )
+      and (
+        select pg_catalog.count(*)
+        from pg_catalog.aclexplode(
+          coalesce(
+            helper.proacl,
+            pg_catalog.acldefault('f', helper.proowner)
+          )
+        ) helper_acl
+        where helper_acl.privilege_type = 'EXECUTE'
+      ) = 2
+      and exists (
+        select 1
+        from pg_catalog.aclexplode(
+          coalesce(
+            helper.proacl,
+            pg_catalog.acldefault('f', helper.proowner)
+          )
+        ) helper_acl
+        where helper_acl.privilege_type = 'EXECUTE'
+          and helper_acl.grantor = helper.proowner
+          and helper_acl.grantee = rpc_owner.oid
+          and not helper_acl.is_grantable
+      )
+      and not exists (
+        select 1
+        from pg_catalog.aclexplode(
+          coalesce(
+            helper.proacl,
+            pg_catalog.acldefault('f', helper.proowner)
+          )
+        ) helper_acl
+        where helper_acl.privilege_type = 'EXECUTE'
+          and (
+            helper_acl.grantor <> helper.proowner
+            or helper_acl.grantee not in (
+              helper.proowner,
+              rpc_owner.oid
+            )
+          )
+      )
+  )
+  and exists (
+    select 1
+    from pg_catalog.pg_proc rpc
+    cross join lateral (
+      select pg_catalog.lower(
+        pg_catalog.pg_get_functiondef(rpc.oid)
+      ) as definition
+    ) rpc_source
+    where rpc.oid = pg_catalog.to_regprocedure(
+      'public.veroxa_register_durable_intake_v1(uuid,text)'
+    )
+      and rpc_source.definition not like '%auth.uid(%'
+      and rpc_source.definition not like '%auth.jwt(%'
+      and rpc_source.definition like
+        '%request.jwt.claim.sub%'
+      and rpc_source.definition like
+        '%request.jwt.claims%'
+      and pg_catalog.regexp_count(
+        rpc_source.definition,
+        'lock_durable_intake_auth_session_v1'
+      ) = 4
   ),
-  'pre-Task-38 authority is dormant except the owner exact Auth-session read and identity lock privilege'
+  'pre-Task-38 authority is dormant behind one fixed postgres-owned Auth-session lock helper'
 );
 
 -- ---------------------------------------------------------------------------
@@ -699,13 +822,7 @@ declare
   target_relation record;
   target_permissions text;
 begin
-  execute 'grant usage on schema public, auth, extensions, veroxa_private to veroxa_durable_intake_rpc_owner_v1';
-  execute 'grant execute on function auth.uid() to veroxa_durable_intake_rpc_owner_v1';
-  execute 'grant execute on function auth.jwt() to veroxa_durable_intake_rpc_owner_v1';
-  execute 'grant execute on function veroxa_private.durable_intake_authority_sha256_v1(uuid, uuid, uuid, timestamptz, timestamptz, timestamptz, public.veroxa_role_v1) to veroxa_durable_intake_rpc_owner_v1';
-  execute 'grant execute on function veroxa_private.current_user_has_active_durable_intake_membership_v1(uuid, uuid, public.veroxa_role_v1) to veroxa_durable_intake_rpc_owner_v1';
-  execute 'grant execute on function veroxa_private.current_user_has_durable_intake_membership_v1(uuid, uuid, uuid, timestamptz, timestamptz, timestamptz, text, public.veroxa_role_v1) to veroxa_durable_intake_rpc_owner_v1';
-  execute 'grant execute on function veroxa_private.durable_intake_sha256_jsonb_v1(jsonb) to veroxa_durable_intake_rpc_owner_v1';
+  execute 'grant usage on schema public, extensions, veroxa_private to veroxa_durable_intake_rpc_owner_v1';
   execute 'grant execute on function extensions.gen_random_uuid() to veroxa_durable_intake_rpc_owner_v1';
   execute 'grant execute on function extensions.digest(bytea, text) to veroxa_durable_intake_rpc_owner_v1';
 
@@ -744,6 +861,7 @@ begin
         'durable_intakes_v1',
         'durable_intake_processing_jobs_v1',
         'durable_intake_receipts_v1',
+        'durable_intake_audit_events_v1',
         'durable_intake_upload_sessions_v1',
         'durable_intake_upload_state_transitions_v1',
         'durable_intake_registration_admissions_v1',
@@ -777,13 +895,23 @@ begin
       'durable_intake_registration_eligibility_decisions_v1'
     ]) then
       -- A row-lock clause requires one UPDATE-capable column. Grant only the
-      -- immutable identity column and create no UPDATE policy, so FOR UPDATE
-      -- can lock a SELECT-visible row while no mutation path is authorized.
+      -- immutable identity column plus a lock-only UPDATE policy: its USING
+      -- clause permits the rowmark and WITH CHECK false denies all mutation.
       execute pg_catalog.format(
         'grant update(id) on table %I.%I to veroxa_durable_intake_rpc_owner_v1',
         target_relation.nspname,
         target_relation.relname
       );
+      if target_relation.relrowsecurity then
+        -- PostgreSQL applies UPDATE USING policies to SELECT ... FOR UPDATE.
+        -- Expose the row lock while WITH CHECK false keeps every attempted
+        -- mutation of these immutable lock targets denied.
+        execute pg_catalog.format(
+          'create policy t036_test_rpc_owner_lock_v1 on %I.%I for update to veroxa_durable_intake_rpc_owner_v1 using (true) with check (false)',
+          target_relation.nspname,
+          target_relation.relname
+        );
+      end if;
     end if;
     if target_relation.relrowsecurity then
       if pg_catalog.strpos(target_permissions, 'select') > 0 then
@@ -814,24 +942,6 @@ begin
   execute 'grant select, update(updated_at) on table public.veroxa_restaurant_members to veroxa_durable_intake_rpc_owner_v1';
   execute 'grant select, update(updated_at) on table public.veroxa_user_profiles to veroxa_durable_intake_rpc_owner_v1';
   execute 'grant select, update(id) on table public.veroxa_restaurant_truth_fields to veroxa_durable_intake_rpc_owner_v1';
-  execute 'grant select, update(id) on table auth.sessions to veroxa_durable_intake_rpc_owner_v1';
-
-  if (
-    select relation.relrowsecurity
-    from pg_catalog.pg_class relation
-    where relation.oid = 'auth.sessions'::pg_catalog.regclass
-  ) then
-    execute $policy$
-      create policy t036_test_rpc_owner_auth_session_select_v1
-      on auth.sessions for select
-      to veroxa_durable_intake_rpc_owner_v1
-      using (id in (
-        '18000000-0000-4000-8000-000000000361'::uuid,
-        '18000000-0000-4000-8000-000000000362'::uuid,
-        '18000000-0000-4000-8000-000000000363'::uuid
-      ))
-    $policy$;
-  end if;
 
   if (
     select relation.relrowsecurity
@@ -847,6 +957,17 @@ begin
         '26000000-0000-4000-8000-000000000362'::uuid,
         '26000000-0000-4000-8000-000000000363'::uuid
       ))
+    $policy$;
+    execute $policy$
+      create policy t036_test_rpc_owner_restaurant_lock_v1
+      on public.veroxa_restaurants for update
+      to veroxa_durable_intake_rpc_owner_v1
+      using (id in (
+        '26000000-0000-4000-8000-000000000361'::uuid,
+        '26000000-0000-4000-8000-000000000362'::uuid,
+        '26000000-0000-4000-8000-000000000363'::uuid
+      ))
+      with check (false)
     $policy$;
   end if;
 
@@ -885,6 +1006,37 @@ begin
         )
       )
     $policy$;
+    execute $policy$
+      create policy t036_test_rpc_owner_membership_lock_v1
+      on public.veroxa_restaurant_members for update
+      to veroxa_durable_intake_rpc_owner_v1
+      using (
+        (restaurant_id, user_id) in (
+          values
+            (
+              '26000000-0000-4000-8000-000000000361'::uuid,
+              '16000000-0000-4000-8000-000000000361'::uuid
+            ),
+            (
+              '26000000-0000-4000-8000-000000000362'::uuid,
+              '16000000-0000-4000-8000-000000000362'::uuid
+            ),
+            (
+              '26000000-0000-4000-8000-000000000363'::uuid,
+              '16000000-0000-4000-8000-000000000363'::uuid
+            ),
+            (
+              '26000000-0000-4000-8000-000000000361'::uuid,
+              '16000000-0000-4000-8000-000000000364'::uuid
+            ),
+            (
+              '26000000-0000-4000-8000-000000000362'::uuid,
+              '16000000-0000-4000-8000-000000000365'::uuid
+            )
+        )
+      )
+      with check (false)
+    $policy$;
   end if;
 
   if (
@@ -904,6 +1056,19 @@ begin
         '16000000-0000-4000-8000-000000000365'::uuid
       ))
     $policy$;
+    execute $policy$
+      create policy t036_test_rpc_owner_profile_lock_v1
+      on public.veroxa_user_profiles for update
+      to veroxa_durable_intake_rpc_owner_v1
+      using (user_id in (
+        '16000000-0000-4000-8000-000000000361'::uuid,
+        '16000000-0000-4000-8000-000000000362'::uuid,
+        '16000000-0000-4000-8000-000000000363'::uuid,
+        '16000000-0000-4000-8000-000000000364'::uuid,
+        '16000000-0000-4000-8000-000000000365'::uuid
+      ))
+      with check (false)
+    $policy$;
   end if;
 
   if (
@@ -921,6 +1086,17 @@ begin
         '26000000-0000-4000-8000-000000000362'::uuid,
         '26000000-0000-4000-8000-000000000363'::uuid
       ))
+    $policy$;
+    execute $policy$
+      create policy t036_test_rpc_owner_truth_lock_v1
+      on public.veroxa_restaurant_truth_fields for update
+      to veroxa_durable_intake_rpc_owner_v1
+      using (restaurant_id in (
+        '26000000-0000-4000-8000-000000000361'::uuid,
+        '26000000-0000-4000-8000-000000000362'::uuid,
+        '26000000-0000-4000-8000-000000000363'::uuid
+      ))
+      with check (false)
     $policy$;
   end if;
 end
@@ -955,21 +1131,30 @@ select ok(
     'veroxa_durable_intake_rpc_owner_v1',
     'public.veroxa_restaurant_truth_fields', 'SELECT'
   )
-  and pg_catalog.has_table_privilege(
+  and not pg_catalog.has_schema_privilege(
+    'veroxa_durable_intake_rpc_owner_v1',
+    'auth', 'USAGE'
+  )
+  and not pg_catalog.has_table_privilege(
     'veroxa_durable_intake_rpc_owner_v1',
     'auth.sessions', 'SELECT'
   )
-  and pg_catalog.has_column_privilege(
+  and not pg_catalog.has_table_privilege(
     'veroxa_durable_intake_rpc_owner_v1',
-    'auth.sessions', 'id', 'UPDATE'
+    'auth.sessions', 'UPDATE'
   )
-  and not pg_catalog.has_column_privilege(
+  and not pg_catalog.has_any_column_privilege(
     'veroxa_durable_intake_rpc_owner_v1',
-    'auth.sessions', 'user_id', 'UPDATE'
+    'auth.sessions', 'SELECT'
   )
-  and not pg_catalog.has_column_privilege(
+  and not pg_catalog.has_any_column_privilege(
     'veroxa_durable_intake_rpc_owner_v1',
-    'auth.sessions', 'updated_at', 'UPDATE'
+    'auth.sessions', 'UPDATE'
+  )
+  and pg_catalog.has_function_privilege(
+    'veroxa_durable_intake_rpc_owner_v1',
+    'veroxa_private.lock_durable_intake_auth_session_v1(uuid,uuid)',
+    'EXECUTE'
   )
   and pg_catalog.has_column_privilege(
     'veroxa_durable_intake_rpc_owner_v1',
@@ -1006,15 +1191,166 @@ select ok(
     'veroxa_private.current_user_has_durable_intake_membership_v1(uuid,uuid,uuid,timestamptz,timestamptz,timestamptz,text,public.veroxa_role_v1)',
     'EXECUTE'
   ),
-  'authority locking has exact least privilege and no direct caller route'
+  'authority locking uses exact graph privileges and only the fixed Auth helper'
 );
 
 -- T038 will install the reviewed operation grant. T036 remains dormant, so the
 -- success/replay proofs temporarily expose only this RPC to authenticated and
--- remove the entire grant when the outer transaction rolls back.
+-- remove the entire grant when the outer transaction rolls back. The RPC is
+-- owner-owned, so use one audited, immediately revoked SET-only membership
+-- edge solely to issue this test grant.
+do $test_rpc_grant_membership$
+begin
+  if pg_catalog.current_setting('server_version_num')::integer >= 160000 then
+    execute
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with inherit false granted by postgres';
+    execute
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with set true granted by postgres';
+  else
+    execute
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres';
+  end if;
+end;
+$test_rpc_grant_membership$;
+
+do $test_rpc_grant_membership_audit$
+declare
+  owner_oid oid := (
+    select role_record.oid
+    from pg_catalog.pg_roles role_record
+    where role_record.rolname = 'veroxa_durable_intake_rpc_owner_v1'
+  );
+  postgres_oid oid := (
+    select role_record.oid
+    from pg_catalog.pg_roles role_record
+    where role_record.rolname = 'postgres'
+  );
+  version_number integer :=
+    pg_catalog.current_setting('server_version_num')::integer;
+begin
+  if version_number >= 160000 then
+    if (
+      select pg_catalog.count(*)
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_oid
+         or membership.member = owner_oid
+    ) <> 2
+    or not exists (
+      select 1
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_oid
+        and membership.member = postgres_oid
+        and membership.grantor = 10::oid
+        and membership.admin_option
+        and (pg_catalog.to_jsonb(membership)->>'inherit_option')::boolean
+          is false
+        and (pg_catalog.to_jsonb(membership)->>'set_option')::boolean
+          is false
+    )
+    or not exists (
+      select 1
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_oid
+        and membership.member = postgres_oid
+        and membership.grantor = postgres_oid
+        and not membership.admin_option
+        and (pg_catalog.to_jsonb(membership)->>'inherit_option')::boolean
+          is false
+        and (pg_catalog.to_jsonb(membership)->>'set_option')::boolean
+          is true
+    ) then
+      raise exception 't036_test_rpc_owner_bridge_missing';
+    end if;
+  elsif (
+    select pg_catalog.count(*)
+    from pg_catalog.pg_auth_members membership
+    where membership.roleid = owner_oid
+       or membership.member = owner_oid
+  ) <> 1
+  or not exists (
+    select 1
+    from pg_catalog.pg_auth_members membership
+    where membership.roleid = owner_oid
+      and membership.member = postgres_oid
+      and membership.grantor = postgres_oid
+      and not membership.admin_option
+  ) then
+    raise exception 't036_test_rpc_owner_bridge_missing';
+  end if;
+end;
+$test_rpc_grant_membership_audit$;
+
+set local role veroxa_durable_intake_rpc_owner_v1;
+grant execute on function
+  veroxa_private.durable_intake_sha256_jsonb_v1(jsonb)
+to postgres;
+grant execute on function
+  veroxa_private.durable_intake_authority_sha256_v1(
+    uuid, uuid, uuid, timestamptz, timestamptz, timestamptz,
+    public.veroxa_role_v1
+  )
+to postgres;
 grant execute on function
   public.veroxa_register_durable_intake_v1(uuid,text)
 to authenticated;
+reset role;
+
+do $test_rpc_grant_membership_cleanup$
+begin
+  if pg_catalog.current_setting('server_version_num')::integer >= 160000 then
+    execute
+      'revoke veroxa_durable_intake_rpc_owner_v1 from postgres granted by postgres';
+  else
+    execute
+      'revoke veroxa_durable_intake_rpc_owner_v1 from postgres';
+  end if;
+end;
+$test_rpc_grant_membership_cleanup$;
+
+do $test_rpc_grant_membership_final_audit$
+declare
+  owner_oid oid := (
+    select role_record.oid
+    from pg_catalog.pg_roles role_record
+    where role_record.rolname = 'veroxa_durable_intake_rpc_owner_v1'
+  );
+  postgres_oid oid := (
+    select role_record.oid
+    from pg_catalog.pg_roles role_record
+    where role_record.rolname = 'postgres'
+  );
+begin
+  if pg_catalog.current_setting('server_version_num')::integer >= 160000 then
+    if (
+      select pg_catalog.count(*)
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_oid
+         or membership.member = owner_oid
+    ) <> 1
+    or not exists (
+      select 1
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_oid
+        and membership.member = postgres_oid
+        and membership.grantor = 10::oid
+        and membership.admin_option
+        and (pg_catalog.to_jsonb(membership)->>'inherit_option')::boolean
+          is false
+        and (pg_catalog.to_jsonb(membership)->>'set_option')::boolean
+          is false
+    ) then
+      raise exception 't036_test_rpc_owner_bridge_leaked';
+    end if;
+  elsif exists (
+    select 1
+    from pg_catalog.pg_auth_members membership
+    where membership.roleid = owner_oid
+       or membership.member = owner_oid
+  ) then
+    raise exception 't036_test_rpc_owner_bridge_leaked';
+  end if;
+end;
+$test_rpc_grant_membership_final_audit$;
 
 -- ---------------------------------------------------------------------------
 -- Deterministic synthetic actors. The reviewed auth trigger creates matching
@@ -1564,7 +1900,8 @@ begin
       end;
       truth_confirmed_by := truth_actor_id;
     elsif p_truth_mode = 'unsupported_key' then
-      truth_field_key := 'menu.secondary';
+      truth_field_key := 'hours.regular';
+      truth_section := 'hours';
     elsif p_truth_mode = 'unconfirmed' then
       truth_status := 'unverified'::public.veroxa_truth_status_v1;
       truth_confirmed_by := null;
@@ -1584,10 +1921,18 @@ begin
     ) values (
       association_target_id, truth_restaurant_id, truth_field_key,
       truth_section,
-      pg_catalog.jsonb_build_object(
-        'kind', 'restaurant_menu',
-        'label', 'T036 restaurant-general menu'
-      ),
+      case
+        when p_truth_mode = 'unsupported_key' then
+          pg_catalog.jsonb_build_object(
+            'kind', 'hours_reference',
+            'label', 'T036 restaurant-general hours'
+          )
+        else
+          pg_catalog.jsonb_build_object(
+            'kind', 'restaurant_menu',
+            'label', 'T036 restaurant-general menu'
+          )
+      end,
       truth_status, truth_source, truth_is_current, truth_confirmed_by,
       truth_confirmed_at, null, truth_actor_id,
       fixture_now, fixture_now, 'unknown'
@@ -1832,7 +2177,7 @@ begin
   -- server-owns the capability and canonical hashes returned into the exact
   -- immutable admission snapshot inserted immediately afterward.
   if p_eligibility_mode <> 'missing' then
-    insert into veroxa_private.durable_intake_registration_eligibility_decisions_v1 (
+    insert into veroxa_private.durable_intake_registration_eligibility_decisions_v1 as inserted_decision (
       id, tenant_id, restaurant_id, actor_id, registration_admission_id,
       auth_session_id, auth_session_aal, auth_session_method_sha256,
       auth_session_issued_at, auth_session_expires_at,
@@ -1886,8 +2231,9 @@ begin
       ),
       eligibility_decision_sha256, false, false, false
     )
-    returning capability_binding_sha256, canonical_decision_sha256,
-      authority_snapshot_sha256
+    returning inserted_decision.capability_binding_sha256,
+      inserted_decision.canonical_decision_sha256,
+      inserted_decision.authority_snapshot_sha256
     into eligibility_capability_sha256, eligibility_decision_sha256,
       authority_snapshot_sha256;
 
@@ -2072,6 +2418,11 @@ language plpgsql
 set search_path = pg_catalog, pg_temp, veroxa_private
 as $function$
 begin
+  -- Drain valid deferred events inside this exception subtransaction before
+  -- changing trigger state. The deliberate FK failure below rolls this mode
+  -- change, trigger change, and invalid assignment back together.
+  set constraints all immediate;
+
   execute 'alter table veroxa_private.durable_intake_upload_sessions_v1 disable trigger durable_upload_session_cas_guard_v1';
 
   update veroxa_private.durable_intake_upload_sessions_v1 target_session
@@ -2223,6 +2574,9 @@ declare
   request_sha256 text;
 begin
   begin
+    perform pg_temp.t036_set_auth_context(
+      '16000000-0000-4000-8000-000000000361'::uuid
+    );
     admission_id := pg_temp.t036_seed_registration_case(
       'recovery-wrong-root-a',
       '26000000-0000-4000-8000-000000000361',
@@ -2502,9 +2856,14 @@ select is(
 
 select is(
   (
-    select pg_catalog.jsonb_object_length(result -> 'result')
-    from pg_temp.t036_registration_results
-    where result_key = 'success-first'
+    select (
+      select pg_catalog.count(*)::integer
+      from pg_catalog.jsonb_object_keys(
+        result_record.result -> 'result'
+      ) safe_result_field
+    )
+    from pg_temp.t036_registration_results result_record
+    where result_record.result_key = 'success-first'
   ),
   5,
   'success exposes exactly the five safe response fields'
@@ -3347,7 +3706,9 @@ select
   'success-changed-replay',
   pg_temp.t036_call_registration(
     test_case.registration_admission_id,
-    pg_temp.t036_sha256('success-a:changed-request')
+    -- A syntactically valid, deterministically different digest needs no
+    -- authenticated access to the private extensions schema.
+    pg_catalog.repeat('f', 64)
   )
 from pg_temp.t036_registration_cases test_case
 where test_case.case_key = 'success-a';
@@ -3745,7 +4106,12 @@ select ok(
     where first_result.result_key = 'auth-refresh-first'
   )
   and (
-    select pg_catalog.jsonb_object_length(result_record.result -> 'result')
+    select (
+      select pg_catalog.count(*)
+      from pg_catalog.jsonb_object_keys(
+        result_record.result -> 'result'
+      ) safe_result_field
+    )
     from pg_temp.t036_registration_results result_record
     where result_record.result_key = 'auth-refresh-replay'
   ) = 5
@@ -3805,6 +4171,31 @@ from auth.sessions auth_session
 where auth_context.auth_session_id = auth_session.id
   and auth_context.actor_id =
     '16000000-0000-4000-8000-000000000361'::uuid;
+
+-- The benign-drift proof above intentionally advanced all three current
+-- authority versions after the accepted success graph. Restore the exact
+-- synthetic versions before exercising later, already-seeded first-use cases;
+-- accepted replay remains governed by current active authority rather than by
+-- equality with its immutable historical acceptance snapshot.
+update public.veroxa_restaurants restaurant
+set updated_at = historical.authority_restaurant_updated_at
+from pg_temp.t036_success_authority_snapshot historical
+where restaurant.id =
+  '26000000-0000-4000-8000-000000000361'::uuid;
+
+update public.veroxa_restaurant_members membership
+set updated_at = historical.authority_membership_updated_at
+from pg_temp.t036_success_authority_snapshot historical
+where membership.restaurant_id =
+    '26000000-0000-4000-8000-000000000361'::uuid
+  and membership.user_id =
+    '16000000-0000-4000-8000-000000000361'::uuid;
+
+update public.veroxa_user_profiles profile
+set updated_at = historical.authority_profile_updated_at
+from pg_temp.t036_success_authority_snapshot historical
+where profile.user_id =
+  '16000000-0000-4000-8000-000000000361'::uuid;
 
 -- A committed receipt never bypasses current Auth-session validity.
 select pg_catalog.set_config(
@@ -5168,7 +5559,12 @@ select ok(
     from pg_temp.t036_registration_results stored_result
     where stored_result.result_key = 'association-candidate'
       and stored_result.result ->> 'ok' = 'true'
-      and pg_catalog.jsonb_object_length(stored_result.result -> 'result') = 5
+      and (
+        select pg_catalog.count(*)
+        from pg_catalog.jsonb_object_keys(
+          stored_result.result -> 'result'
+        ) safe_result_field
+      ) = 5
       and stored_result.result #>> '{result,semantic_result}' = 'accepted'
       and stored_result.result #>> '{result,digest_verification_state}' =
         'pending_async_verification'
@@ -5306,14 +5702,21 @@ declare
   target_truth public.veroxa_restaurant_truth_fields%rowtype;
   target_actor_id uuid;
 begin
-  select truth, admission.actor_id
-  into strict target_truth, target_actor_id
+  select truth.*
+  into strict target_truth
   from pg_temp.t036_registration_cases test_case
   join veroxa_private.durable_intake_registration_admissions_v1 admission
     on admission.id = test_case.registration_admission_id
   join public.veroxa_restaurant_truth_fields truth
     on truth.id = admission.association_target_id
    and truth.restaurant_id = admission.restaurant_id
+  where test_case.case_key = 'association-candidate-a';
+
+  select admission.actor_id
+  into strict target_actor_id
+  from pg_temp.t036_registration_cases test_case
+  join veroxa_private.durable_intake_registration_admissions_v1 admission
+    on admission.id = test_case.registration_admission_id
   where test_case.case_key = 'association-candidate-a';
 
   perform pg_catalog.pg_advisory_xact_lock(
@@ -5716,6 +6119,12 @@ select ok(
 -- Browser/request roles cannot bypass the dormant RPC or private relations
 -- ---------------------------------------------------------------------------
 
+-- Preserve these deliberately nonexistent request identities so the wrapper
+-- does not normalize them through a synthetic auth-context row before the
+-- database checks the direct RPC EXECUTE privilege.
+select pg_catalog.set_config(
+  't036.preserve_explicit_auth_claims', 'on', true
+);
 select pg_catalog.set_config(
   'request.jwt.claim.sub',
   '00000000-0000-4000-8000-000000000036',
@@ -5765,6 +6174,9 @@ select is(
   'service_role receives no accidental direct RPC execution grant'
 );
 
+select pg_catalog.set_config(
+  't036.preserve_explicit_auth_claims', 'off', true
+);
 select pg_catalog.set_config(
   'request.jwt.claim.sub',
   '16000000-0000-4000-8000-000000000361',
