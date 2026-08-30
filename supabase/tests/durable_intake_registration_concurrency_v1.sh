@@ -432,6 +432,35 @@ source_identity="$({
 [[ "${source_identity}" == 'postgres|postgres|t' ]] ||
   fail 'the local source identity or T036 RPC signature is not exact'
 
+# pg_cron is intentionally installed only in the Supabase CLI database named
+# "postgres". A disposable clone has a different database name, so restoring
+# the extension there would fail before the T036 proof can run. Bind its exact
+# source identity before the dump; the archive excludes only this platform
+# extension, and the final readback below proves the source installation did
+# not change while the disposable proof ran.
+source_pg_cron_identity_sql="
+  select extension.extname, extension.extversion,
+    extension_namespace.nspname, owner_role.rolname
+  from pg_catalog.pg_extension extension
+  join pg_catalog.pg_namespace extension_namespace
+    on extension_namespace.oid = extension.extnamespace
+  join pg_catalog.pg_roles owner_role
+    on owner_role.oid = extension.extowner
+  where extension.extname = 'pg_cron'
+"
+source_pg_cron_identity="$({
+  psql \
+    --dbname="${source_database_url}" \
+    --no-psqlrc \
+    --set=ON_ERROR_STOP=1 \
+    --tuples-only \
+    --no-align \
+    --field-separator='|' \
+    --command="${source_pg_cron_identity_sql}"
+} 2>/dev/null)" || fail 'the local source pg_cron identity is unavailable'
+[[ "${source_pg_cron_identity}" =~ ^pg_cron\|[^\|[:space:]]+\|pg_catalog\|[A-Za-z_][A-Za-z0-9_-]*$ ]] ||
+  fail 'the local source pg_cron identity is not exact'
+
 sandbox_database="veroxa_t036_${BASHPID}_$(date +%s%N)"
 [[ "${sandbox_database}" =~ ^veroxa_t036_[0-9]+_[0-9]{10,19}$ ]] ||
   fail 'generated sandbox database name failed validation'
@@ -658,6 +687,7 @@ docker exec -i \
     --no-password \
     --format=custom \
     --no-subscriptions \
+    --exclude-extension=pg_cron \
     >"${database_dump}"
 chmod 600 "${database_dump}"
 [[ -s "${database_dump}" ]] || fail 'the version-matched database dump is empty'
@@ -693,6 +723,31 @@ docker exec -i \
     --exit-on-error \
     --single-transaction \
     <"${database_dump}"
+
+sandbox_pg_cron_inventory="$({
+  psql \
+    --dbname="${sandbox_database_url}" \
+    --no-psqlrc \
+    --set=ON_ERROR_STOP=1 \
+    --tuples-only \
+    --no-align \
+    --field-separator='|' \
+    --command="
+      select
+        (
+          select pg_catalog.count(*)
+          from pg_catalog.pg_extension extension
+          where extension.extname = 'pg_cron'
+        ),
+        (
+          select pg_catalog.count(*)
+          from pg_catalog.pg_namespace namespace
+          where namespace.nspname = 'cron'
+        )
+    "
+} 2>/dev/null)" || fail 'the disposable sandbox extension inventory is unavailable'
+[[ "${sandbox_pg_cron_inventory}" == '0|0' ]] ||
+  fail 'platform-only pg_cron objects entered the disposable sandbox'
 
 export PGAPPNAME='veroxa-t036-concurrency-sandbox'
 
@@ -4268,5 +4323,18 @@ source_fingerprint_after="$({
 } 2>/dev/null)" || fail 'could not reread the local source fingerprint'
 [[ "${source_fingerprint_after}" == "${source_fingerprint}" ]] ||
   fail 'the source database changed during the sandbox proof'
+
+source_pg_cron_identity_after="$({
+  psql \
+    --dbname="${source_database_url}" \
+    --no-psqlrc \
+    --set=ON_ERROR_STOP=1 \
+    --tuples-only \
+    --no-align \
+    --field-separator='|' \
+    --command="${source_pg_cron_identity_sql}"
+} 2>/dev/null)" || fail 'could not reread the local source pg_cron identity'
+[[ "${source_pg_cron_identity_after}" == "${source_pg_cron_identity}" ]] ||
+  fail 'the source pg_cron installation changed during the sandbox proof'
 
 echo 'T036 two-session atomic registration concurrency proof passed.'
