@@ -177,7 +177,7 @@ const requiredWorkflows = {
       "denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed",
       "Verify pinned CLI and reviewed config",
       "Verify Edge functions",
-      "Apply the frozen v4 chain and six reviewed follow-ups",
+      "Apply the frozen v4 chain and seven reviewed follow-ups",
       "Run database tests",
       "Verify tests queued no outbound database request",
       "Lint database functions",
@@ -799,6 +799,83 @@ const repositoryAuthorityFailures = (
   return problems;
 };
 
+
+const supabaseForwardChainPolicyFailures = (
+  source: string,
+  migrationNames: readonly string[] = readdirSync(
+    resolve(root, "supabase/migrations"),
+  )
+    .filter(
+      (name) =>
+        /^\d{14}_[a-z0-9_]+\.sql$/u.test(name) &&
+        name >= "20260824220000_",
+    )
+    .sort(),
+): string[] => {
+  const problems: string[] = [];
+  const assignments = [
+    ...source.matchAll(
+      /^\s{10}([a-z0-9_]+_migration)="(\d{14}_[a-z0-9_]+\.sql)"$/gmu,
+    ),
+  ].map((match) => ({ variable: match[1]!, name: match[2]! }));
+  const assignedNames = assignments.map(({ name }) => name).sort();
+  const expectedNames = [...migrationNames].sort();
+  if (!same(assignedNames, expectedNames)) {
+    problems.push("reviewed Supabase follow-up migration allowlist drifted");
+  }
+  const stepMatch =
+    /      - name: Apply the frozen v4 chain and (\d+) reviewed follow-ups/u.exec(
+      source,
+    );
+  if (
+    stepMatch === null ||
+    Number(stepMatch[1]) !== expectedNames.length
+  ) {
+    problems.push("reviewed Supabase follow-up count drifted");
+  }
+  if (
+    !source.includes(
+      `-eq "$((candidate_migration_count + ${expectedNames.length}))"`,
+    )
+  ) {
+    problems.push("reviewed Supabase applied-migration count drifted");
+  }
+  for (const { variable, name } of assignments) {
+    const versionVariable = variable.replace(/_migration$/u, "_version");
+    const version = name.slice(0, 14);
+    const requiredMarkers = [
+      `${variable}="${name}"`,
+      `${versionVariable}="${version}"`,
+      `test -f "supabase/migrations/${variable}"`,
+      `mv "supabase/migrations/${variable}" '`,
+      `":(exclude)supabase/migrations/${variable}"`,
+      `test -f "$forward_hold_dir/${variable}"`,
+      `mv "$forward_hold_dir/${variable}" supabase/migrations/`,
+      `${variable}="${variable}"`,
+      `${versionVariable}="${versionVariable}"`,
+    ];
+    for (const marker of requiredMarkers) {
+      if (!source.includes(marker)) {
+        problems.push(`reviewed Supabase follow-up integration missing: ${name}`);
+        break;
+      }
+    }
+  }
+  const newest = assignments.at(-1);
+  if (
+    newest === undefined ||
+    !source.includes(
+      `tail -n 1)" \\\n            = "${newest.variable.replace(
+        /_migration$/u,
+        "_version",
+      )}"`,
+    )
+  ) {
+    problems.push("reviewed Supabase follow-up tail drifted");
+  }
+  return problems;
+};
+
 const durableIntakeErratumPolicyFailures = (
   erratumSource: string,
   historicalContractSource: string,
@@ -1054,6 +1131,29 @@ for (const problem of controllerFailures(
 for (const problem of repositoryAuthorityFailures(parsed)) {
   failures.push(`${problem}.`);
 }
+
+for (const problem of supabaseForwardChainPolicyFailures(
+  sources.get(".github/workflows/supabase-verify.yml") ?? "",
+)) {
+  failures.push(`${problem}.`);
+}
+must(
+  supabaseForwardChainPolicyFailures(
+    sources.get(".github/workflows/supabase-verify.yml") ?? "",
+    [
+      ...readdirSync(resolve(root, "supabase/migrations"))
+        .filter(
+          (name) =>
+            /^\d{14}_[a-z0-9_]+\.sql$/u.test(name) &&
+            name >= "20260824220000_",
+        )
+        .sort(),
+      "20990101000000_unintegrated_forward_migration.sql",
+    ],
+  ).length > 0,
+  "Supabase forward-chain policy accepted an unintegrated migration.",
+);
+
 for (const problem of durableIntakeErratumPolicyFailures(
   durableIntakeErratumSource,
   durableIntakeHistoricalContractSource,

@@ -61,7 +61,7 @@ jobs:
           do
             deno check --node-modules-dir=auto "$edge_entrypoint"
           done
-      - name: Apply the frozen v4 chain and six reviewed follow-ups
+      - name: Apply the frozen v4 chain and seven reviewed follow-ups
         shell: bash
         run: |
           set -euo pipefail
@@ -69,9 +69,9 @@ jobs:
           # PR #213's exact migration-1 -> migration-65 rehearsal remains the
           # reviewed historical contract. Extract and execute that immutable
           # shell block from its exact merged main commit, while temporarily
-          # holding the six ordered follow-up migrations. The guarded preview
+          # holding the seven ordered follow-up migrations. The guarded preview
           # prerequisite becomes an extra clean-chain migration before the
-          # historical upload-to-Ready migration. Then restore and apply the six
+          # historical upload-to-Ready migration. Then restore and apply the seven
           # ordered forward migrations.
           frozen_v4_commit="057ad2a2036b0a178a0da499b3823eabb51d044f"
           preview_fixture_migration="20260712213931_preview_momo_scope_fixture_v1.sql"
@@ -87,6 +87,8 @@ jobs:
           durable_intake_schema_version="20260829224011"
           durable_intake_upload_state_migration="20260830013217_durable_intake_upload_state_v1.sql"
           durable_intake_upload_state_version="20260830013217"
+          durable_intake_atomic_registration_migration="20260830024847_durable_intake_atomic_registration_v1.sql"
+          durable_intake_atomic_registration_version="20260830024847"
           frozen_workflow="$(mktemp)"
           frozen_script="$(mktemp)"
           forward_hold_dir="$(mktemp -d)"
@@ -98,6 +100,8 @@ jobs:
           test -f "supabase/migrations/$checklist_retirement_migration"
           test -f "supabase/migrations/$durable_intake_schema_migration"
           test -f "supabase/migrations/$durable_intake_upload_state_migration"
+          test -f "supabase/migrations/$durable_intake_atomic_registration_migration"
+          test -f "supabase/tests/durable_intake_atomic_registration_v1.sql"
           git fetch --no-tags --depth=1 origin "$frozen_v4_commit"
           git show "$frozen_v4_commit:.github/workflows/supabase-verify.yml" \
             > "$frozen_workflow"
@@ -177,6 +181,8 @@ jobs:
               + 'mv "supabase/migrations/$durable_intake_schema_migration" '
               + '"$forward_hold_dir/"\n'
               + 'mv "supabase/migrations/$durable_intake_upload_state_migration" '
+              + '"$forward_hold_dir/"\n'
+              + 'mv "supabase/migrations/$durable_intake_atomic_registration_migration" '
               + '"$forward_hold_dir/"\n',
               1,
           )
@@ -201,7 +207,8 @@ jobs:
               '":(exclude)supabase/migrations/$owner_correction_migration" '
               '":(exclude)supabase/migrations/$checklist_retirement_migration" '
               '":(exclude)supabase/migrations/$durable_intake_schema_migration" '
-              '":(exclude)supabase/migrations/$durable_intake_upload_state_migration"\n',
+              '":(exclude)supabase/migrations/$durable_intake_upload_state_migration" '
+              '":(exclude)supabase/migrations/$durable_intake_atomic_registration_migration"\n',
               1,
           )
 
@@ -333,12 +340,14 @@ jobs:
           test -f "$forward_hold_dir/$checklist_retirement_migration"
           test -f "$forward_hold_dir/$durable_intake_schema_migration"
           test -f "$forward_hold_dir/$durable_intake_upload_state_migration"
+          test -f "$forward_hold_dir/$durable_intake_atomic_registration_migration"
           mv "$forward_hold_dir/$legacy_lock_migration" supabase/migrations/
           mv "$forward_hold_dir/$media_followup_migration" supabase/migrations/
           mv "$forward_hold_dir/$owner_correction_migration" supabase/migrations/
           mv "$forward_hold_dir/$checklist_retirement_migration" supabase/migrations/
           mv "$forward_hold_dir/$durable_intake_schema_migration" supabase/migrations/
           mv "$forward_hold_dir/$durable_intake_upload_state_migration" supabase/migrations/
+          mv "$forward_hold_dir/$durable_intake_atomic_registration_migration" supabase/migrations/
           rmdir "$forward_hold_dir"
 
           # Migration 67 is the additive security lock; migration 68 removes the
@@ -346,8 +355,9 @@ jobs:
           # evidence-backed Momo owner authority; migration 70 retires the obsolete
           # restaurant setup checklist; migration 71 creates the private durable-intake
           # schema; migration 72 adds the canonical eight-state upload aggregate and
-          # immutable transition evidence. They apply only after every frozen v4 assertion and perform no
-          # external action.
+          # immutable transition evidence; migration 73 installs the authenticated-only
+          # atomic durable-intake registration RPC and its append-only graph evidence.
+          # They apply only after every frozen v4 assertion and perform no external action.
           supabase migration up --local --debug
           docker exec -i "$database_container" \
             psql --username postgres --dbname postgres <<'SQL'
@@ -529,11 +539,11 @@ jobs:
           $assert_production_shaped_reconciliation$;
           SQL
           expected_versions_with_followup="$(
-            printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \
+            printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \
               "$expected_versions" "$legacy_lock_version" "$media_followup_version" \
               "$owner_correction_version" "$checklist_retirement_version" \
               "$durable_intake_schema_version" "$durable_intake_upload_state_version" \
-              | sort
+              "$durable_intake_atomic_registration_version" | sort
           )"
           actual_versions_with_followup="$(
             docker exec -i "$database_container" \
@@ -542,19 +552,21 @@ jobs:
           )"
           test "$actual_versions_with_followup" = "$expected_versions_with_followup"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 1)" \
-            = "$durable_intake_upload_state_version"
+            = "$durable_intake_atomic_registration_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 2 | head -n 1)" \
-            = "$durable_intake_schema_version"
+            = "$durable_intake_upload_state_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 3 | head -n 1)" \
-            = "$checklist_retirement_version"
+            = "$durable_intake_schema_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 4 | head -n 1)" \
-            = "$owner_correction_version"
+            = "$checklist_retirement_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 5 | head -n 1)" \
-            = "$media_followup_version"
+            = "$owner_correction_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 6 | head -n 1)" \
+            = "$media_followup_version"
+          test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 7 | head -n 1)" \
             = "$legacy_lock_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | wc -l)" \
-            -eq "$((candidate_migration_count + 6))"
+            -eq "$((candidate_migration_count + 7))"
 
           # Leave the database clean for the rollback-only pgTAP fixtures. The
           # production-shaped row contained no retired checklist records, so
@@ -612,6 +624,8 @@ jobs:
           durable_intake_schema_version="$durable_intake_schema_version" \
           durable_intake_upload_state_migration="$durable_intake_upload_state_migration" \
           durable_intake_upload_state_version="$durable_intake_upload_state_version" \
+          durable_intake_atomic_registration_migration="$durable_intake_atomic_registration_migration" \
+          durable_intake_atomic_registration_version="$durable_intake_atomic_registration_version" \
           forward_hold_dir="$forward_hold_dir" \
             bash "$frozen_script"
           rm -f "$frozen_workflow" "$frozen_script"
