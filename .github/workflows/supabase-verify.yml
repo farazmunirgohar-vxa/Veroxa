@@ -61,7 +61,7 @@ jobs:
           do
             deno check --node-modules-dir=auto "$edge_entrypoint"
           done
-      - name: Apply the frozen v4 chain and four reviewed follow-ups
+      - name: Apply the frozen v4 chain and 7 reviewed follow-ups
         shell: bash
         run: |
           set -euo pipefail
@@ -69,9 +69,10 @@ jobs:
           # PR #213's exact migration-1 -> migration-65 rehearsal remains the
           # reviewed historical contract. Extract and execute that immutable
           # shell block from its exact merged main commit, while temporarily
-          # holding migrations 66 through 69. The guarded preview prerequisite becomes an
-          # extra clean-chain migration before the historical upload-to-Ready
-          # migration. Then restore and apply the four ordered forward migrations.
+          # holding the seven ordered follow-up migrations. The guarded preview
+          # prerequisite becomes an extra clean-chain migration before the
+          # historical upload-to-Ready migration. Then restore and apply the seven
+          # ordered forward migrations.
           frozen_v4_commit="057ad2a2036b0a178a0da499b3823eabb51d044f"
           preview_fixture_migration="20260712213931_preview_momo_scope_fixture_v1.sql"
           legacy_lock_migration="20260824220000_momo_ready_v4_legacy_decision_bypass_lock.sql"
@@ -82,6 +83,12 @@ jobs:
           owner_correction_version="20260825060000"
           checklist_retirement_migration="20260825225456_retire_restaurant_setup_checklist_v1.sql"
           checklist_retirement_version="20260825225456"
+          durable_intake_schema_migration="20260829224011_durable_intake_schema_v1.sql"
+          durable_intake_schema_version="20260829224011"
+          durable_intake_upload_state_migration="20260830013217_durable_intake_upload_state_v1.sql"
+          durable_intake_upload_state_version="20260830013217"
+          durable_intake_atomic_registration_migration="20260830024847_durable_intake_atomic_registration_v1.sql"
+          durable_intake_atomic_registration_version="20260830024847"
           frozen_workflow="$(mktemp)"
           frozen_script="$(mktemp)"
           forward_hold_dir="$(mktemp -d)"
@@ -91,6 +98,19 @@ jobs:
           test -f "supabase/migrations/$media_followup_migration"
           test -f "supabase/migrations/$owner_correction_migration"
           test -f "supabase/migrations/$checklist_retirement_migration"
+          test -f "supabase/migrations/$durable_intake_schema_migration"
+          test -f "supabase/migrations/$durable_intake_upload_state_migration"
+          test -f "supabase/migrations/$durable_intake_atomic_registration_migration"
+          test -f "artifacts/veroxa-sites/supabase/migrations/$durable_intake_atomic_registration_migration"
+          cmp --silent \
+            "supabase/migrations/$durable_intake_atomic_registration_migration" \
+            "artifacts/veroxa-sites/supabase/migrations/$durable_intake_atomic_registration_migration"
+          test -f "supabase/tests/durable_intake_atomic_registration_v1.sql"
+          test -f "artifacts/veroxa-sites/supabase/tests/durable_intake_atomic_registration_v1.sql"
+          cmp --silent \
+            "supabase/tests/durable_intake_atomic_registration_v1.sql" \
+            "artifacts/veroxa-sites/supabase/tests/durable_intake_atomic_registration_v1.sql"
+          test -f "supabase/tests/durable_intake_registration_concurrency_v1.sh"
           git fetch --no-tags --depth=1 origin "$frozen_v4_commit"
           git show "$frozen_v4_commit:.github/workflows/supabase-verify.yml" \
             > "$frozen_workflow"
@@ -166,6 +186,12 @@ jobs:
               + 'mv "supabase/migrations/$owner_correction_migration" '
               + '"$forward_hold_dir/"\n'
               + 'mv "supabase/migrations/$checklist_retirement_migration" '
+              + '"$forward_hold_dir/"\n'
+              + 'mv "supabase/migrations/$durable_intake_schema_migration" '
+              + '"$forward_hold_dir/"\n'
+              + 'mv "supabase/migrations/$durable_intake_upload_state_migration" '
+              + '"$forward_hold_dir/"\n'
+              + 'mv "supabase/migrations/$durable_intake_atomic_registration_migration" '
               + '"$forward_hold_dir/"\n',
               1,
           )
@@ -188,7 +214,10 @@ jobs:
               '":(exclude)supabase/migrations/$legacy_lock_migration" '
               '":(exclude)supabase/migrations/$media_followup_migration" '
               '":(exclude)supabase/migrations/$owner_correction_migration" '
-              '":(exclude)supabase/migrations/$checklist_retirement_migration"\n',
+              '":(exclude)supabase/migrations/$checklist_retirement_migration" '
+              '":(exclude)supabase/migrations/$durable_intake_schema_migration" '
+              '":(exclude)supabase/migrations/$durable_intake_upload_state_migration" '
+              '":(exclude)supabase/migrations/$durable_intake_atomic_registration_migration"\n',
               1,
           )
 
@@ -200,7 +229,8 @@ jobs:
           # actor/identity trigger that exists on live Momo data before the
           # checklist-retirement migration reconciles that row.
           docker exec -i "$database_container" \
-            psql --username postgres --dbname postgres <<'SQL'
+            psql --username postgres --dbname postgres \
+              --set=ON_ERROR_STOP=1 <<'SQL'
           begin;
           insert into public.veroxa_restaurants (
             id, name, city, state, timezone, status
@@ -318,20 +348,224 @@ jobs:
           test -f "$forward_hold_dir/$media_followup_migration"
           test -f "$forward_hold_dir/$owner_correction_migration"
           test -f "$forward_hold_dir/$checklist_retirement_migration"
+          test -f "$forward_hold_dir/$durable_intake_schema_migration"
+          test -f "$forward_hold_dir/$durable_intake_upload_state_migration"
+          test -f "$forward_hold_dir/$durable_intake_atomic_registration_migration"
           mv "$forward_hold_dir/$legacy_lock_migration" supabase/migrations/
           mv "$forward_hold_dir/$media_followup_migration" supabase/migrations/
           mv "$forward_hold_dir/$owner_correction_migration" supabase/migrations/
           mv "$forward_hold_dir/$checklist_retirement_migration" supabase/migrations/
+          mv "$forward_hold_dir/$durable_intake_schema_migration" supabase/migrations/
+          mv "$forward_hold_dir/$durable_intake_upload_state_migration" supabase/migrations/
+          mv "$forward_hold_dir/$durable_intake_atomic_registration_migration" supabase/migrations/
           rmdir "$forward_hold_dir"
 
           # Migration 67 is the additive security lock; migration 68 removes the
           # restaurant-facing technical media profile; migration 69 corrects the
           # evidence-backed Momo owner authority; migration 70 retires the obsolete
-          # restaurant setup checklist while preserving its private audit history.
+          # restaurant setup checklist; migration 71 creates the private durable-intake
+          # schema; migration 72 adds the canonical eight-state upload aggregate and
+          # immutable transition evidence; migration 73 installs the dormant,
+          # authenticated-intended Client registration RPC and its append-only graph
+          # evidence. T038 owns the later reviewed caller grant and RLS activation.
           # They apply only after every frozen v4 assertion and perform no external action.
           supabase migration up --local --debug
           docker exec -i "$database_container" \
-            psql --username postgres --dbname postgres <<'SQL'
+            psql --username postgres --dbname postgres \
+              --set=ON_ERROR_STOP=1 <<'SQL'
+          do $assert_durable_upload_state_schema$
+          declare
+            relation_name text;
+            checked_role text;
+            state_constraint text;
+            legacy_fk_count integer;
+            canonical_fk_count integer;
+            canonical_fk_mismatch_count integer;
+          begin
+            foreach relation_name in array array[
+              'durable_intake_upload_sessions_v1',
+              'durable_intake_transfer_claims_v1',
+              'durable_intake_upload_recovery_bindings_v1',
+              'durable_intake_upload_empty_receipts_v1',
+              'durable_intake_upload_state_transitions_v1'
+            ] loop
+              if not exists (
+                select 1
+                from pg_catalog.pg_class as c
+                join pg_catalog.pg_namespace as n on n.oid = c.relnamespace
+                where n.nspname = 'veroxa_private'
+                  and c.relname = relation_name
+                  and c.relkind = 'r'
+                  and c.relrowsecurity
+                  and c.relforcerowsecurity
+              ) then
+                raise exception
+                  'ci_durable_upload_state_relation_or_rls_missing:%',
+                  relation_name;
+              end if;
+
+              foreach checked_role in array array[
+                'anon', 'authenticated', 'service_role'
+              ] loop
+                if pg_catalog.has_table_privilege(
+                  checked_role,
+                  pg_catalog.format('veroxa_private.%I', relation_name),
+                  'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'
+                ) then
+                  raise exception
+                    'ci_durable_upload_state_direct_privilege_present:role=%,relation=%',
+                    checked_role,
+                    relation_name;
+                end if;
+              end loop;
+            end loop;
+
+            select pg_catalog.pg_get_constraintdef(c.oid)
+            into state_constraint
+            from pg_catalog.pg_constraint as c
+            where c.conrelid =
+              'veroxa_private.durable_intake_upload_sessions_v1'::pg_catalog.regclass
+              and c.contype = 'c'
+              and pg_catalog.pg_get_constraintdef(c.oid) like '%stored_pending_intake%'
+              and pg_catalog.pg_get_constraintdef(c.oid) like '%needs_attention%'
+            limit 1;
+
+            if state_constraint is null
+               or state_constraint not like '%reserved%'
+               or state_constraint not like '%transferring%'
+               or state_constraint not like '%reconciling%'
+               or state_constraint not like '%accepted%'
+               or state_constraint not like '%expired_empty%'
+               or state_constraint not like '%cancelled_empty%'
+               or state_constraint like '%failed%' then
+              raise exception 'ci_durable_upload_state_vocabulary_mismatch';
+            end if;
+
+            select count(*) into legacy_fk_count
+            from pg_catalog.pg_constraint as c
+            where c.contype = 'f'
+              and c.conrelid in (
+                'veroxa_private.durable_intake_object_bindings_v1'::pg_catalog.regclass,
+                'veroxa_private.durable_intake_correlation_roots_v1'::pg_catalog.regclass,
+                'veroxa_private.durable_intakes_v1'::pg_catalog.regclass,
+                'veroxa_private.durable_intake_receipts_v1'::pg_catalog.regclass
+              )
+              and c.confrelid =
+                'veroxa_private.media_upload_sessions_v1'::pg_catalog.regclass;
+
+            select count(*) into canonical_fk_count
+            from pg_catalog.pg_constraint as c
+            where c.contype = 'f'
+              and c.conrelid in (
+                'veroxa_private.durable_intake_object_bindings_v1'::pg_catalog.regclass,
+                'veroxa_private.durable_intake_correlation_roots_v1'::pg_catalog.regclass,
+                'veroxa_private.durable_intakes_v1'::pg_catalog.regclass,
+                'veroxa_private.durable_intake_receipts_v1'::pg_catalog.regclass
+              )
+              and c.confrelid =
+                'veroxa_private.durable_intake_upload_sessions_v1'::pg_catalog.regclass;
+
+            with expected_fks(constraint_name, source_relation) as (
+              values
+                (
+                  'durable_object_binding_upload_state_fk',
+                  'veroxa_private.durable_intake_object_bindings_v1'::pg_catalog.regclass::oid
+                ),
+                (
+                  'durable_correlation_upload_state_fk',
+                  'veroxa_private.durable_intake_correlation_roots_v1'::pg_catalog.regclass::oid
+                ),
+                (
+                  'durable_intake_upload_state_fk',
+                  'veroxa_private.durable_intakes_v1'::pg_catalog.regclass::oid
+                ),
+                (
+                  'durable_intake_actor_session_fk',
+                  'veroxa_private.durable_intakes_v1'::pg_catalog.regclass::oid
+                ),
+                (
+                  'durable_receipt_upload_state_fk',
+                  'veroxa_private.durable_intake_receipts_v1'::pg_catalog.regclass::oid
+                )
+            ), actual_fks(constraint_name, source_relation) as (
+              select c.conname::text, c.conrelid::oid
+              from pg_catalog.pg_constraint as c
+              where c.contype = 'f'
+                and c.conrelid in (
+                  'veroxa_private.durable_intake_object_bindings_v1'::pg_catalog.regclass,
+                  'veroxa_private.durable_intake_correlation_roots_v1'::pg_catalog.regclass,
+                  'veroxa_private.durable_intakes_v1'::pg_catalog.regclass,
+                  'veroxa_private.durable_intake_receipts_v1'::pg_catalog.regclass
+                )
+                and c.confrelid =
+                  'veroxa_private.durable_intake_upload_sessions_v1'::pg_catalog.regclass
+            ), mismatched_fks as (
+              (
+                select constraint_name, source_relation from expected_fks
+                except
+                select constraint_name, source_relation from actual_fks
+              )
+              union all
+              (
+                select constraint_name, source_relation from actual_fks
+                except
+                select constraint_name, source_relation from expected_fks
+              )
+            )
+            select count(*) into canonical_fk_mismatch_count
+            from mismatched_fks;
+
+            if legacy_fk_count <> 0
+               or canonical_fk_count <> 5
+               or canonical_fk_mismatch_count <> 0 then
+              raise exception
+                'ci_durable_upload_state_session_fk_mismatch:legacy=%,canonical=%,mismatches=%',
+                legacy_fk_count,
+                canonical_fk_count,
+                canonical_fk_mismatch_count;
+            end if;
+
+            if (
+              select count(*)
+              from pg_catalog.pg_trigger as t
+              where t.tgrelid in (
+                'veroxa_private.durable_intake_upload_state_transitions_v1'::pg_catalog.regclass,
+                'veroxa_private.durable_intake_upload_empty_receipts_v1'::pg_catalog.regclass,
+                'veroxa_private.durable_intake_upload_recovery_bindings_v1'::pg_catalog.regclass
+              )
+                and not t.tgisinternal
+                and t.tgenabled = 'O'
+            ) <> 3 then
+              raise exception 'ci_durable_upload_state_immutable_triggers_missing';
+            end if;
+
+            if exists (
+              select 1
+              from pg_catalog.pg_policies as p
+              where p.schemaname = 'veroxa_private'
+                and p.tablename in (
+                  'durable_intake_upload_sessions_v1',
+                  'durable_intake_transfer_claims_v1',
+                  'durable_intake_upload_recovery_bindings_v1',
+                  'durable_intake_upload_empty_receipts_v1',
+                  'durable_intake_upload_state_transitions_v1'
+                )
+            ) then
+              raise exception 'ci_durable_upload_state_premature_policy_present';
+            end if;
+
+            if exists (
+              select 1 from veroxa_private.media_upload_sessions_v1 as legacy
+              where legacy.state not in ('initiated', 'registered', 'expired')
+            ) then
+              raise exception 'ci_legacy_upload_state_rewritten';
+            end if;
+          end;
+          $assert_durable_upload_state_schema$;
+          SQL
+          docker exec -i "$database_container" \
+            psql --username postgres --dbname postgres \
+              --set=ON_ERROR_STOP=1 <<'SQL'
           do $assert_production_shaped_reconciliation$
           begin
             if (
@@ -372,10 +606,11 @@ jobs:
           $assert_production_shaped_reconciliation$;
           SQL
           expected_versions_with_followup="$(
-            printf '%s\n%s\n%s\n%s\n%s\n' \
+            printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \
               "$expected_versions" "$legacy_lock_version" "$media_followup_version" \
               "$owner_correction_version" "$checklist_retirement_version" \
-              | sort
+              "$durable_intake_schema_version" "$durable_intake_upload_state_version" \
+              "$durable_intake_atomic_registration_version" | sort
           )"
           actual_versions_with_followup="$(
             docker exec -i "$database_container" \
@@ -384,21 +619,28 @@ jobs:
           )"
           test "$actual_versions_with_followup" = "$expected_versions_with_followup"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 1)" \
-            = "$checklist_retirement_version"
+            = "$durable_intake_atomic_registration_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 2 | head -n 1)" \
-            = "$owner_correction_version"
+            = "$durable_intake_upload_state_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 3 | head -n 1)" \
-            = "$media_followup_version"
+            = "$durable_intake_schema_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 4 | head -n 1)" \
+            = "$checklist_retirement_version"
+          test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 5 | head -n 1)" \
+            = "$owner_correction_version"
+          test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 6 | head -n 1)" \
+            = "$media_followup_version"
+          test "$(printf '%s\n' "$actual_versions_with_followup" | tail -n 7 | head -n 1)" \
             = "$legacy_lock_version"
           test "$(printf '%s\n' "$actual_versions_with_followup" | wc -l)" \
-            -eq "$((candidate_migration_count + 4))"
+            -eq "$((candidate_migration_count + 7))"
 
           # Leave the database clean for the rollback-only pgTAP fixtures. The
           # production-shaped row contained no retired checklist records, so
           # the private retirement archives remain empty and immutable here.
           docker exec -i "$database_container" \
-            psql --username postgres --dbname postgres <<'SQL'
+            psql --username postgres --dbname postgres \
+              --set=ON_ERROR_STOP=1 <<'SQL'
           truncate table public.veroxa_restaurants cascade;
           delete from auth.users
           where id in (
@@ -446,11 +688,31 @@ jobs:
           owner_correction_version="$owner_correction_version" \
           checklist_retirement_migration="$checklist_retirement_migration" \
           checklist_retirement_version="$checklist_retirement_version" \
+          durable_intake_schema_migration="$durable_intake_schema_migration" \
+          durable_intake_schema_version="$durable_intake_schema_version" \
+          durable_intake_upload_state_migration="$durable_intake_upload_state_migration" \
+          durable_intake_upload_state_version="$durable_intake_upload_state_version" \
+          durable_intake_atomic_registration_migration="$durable_intake_atomic_registration_migration" \
+          durable_intake_atomic_registration_version="$durable_intake_atomic_registration_version" \
           forward_hold_dir="$forward_hold_dir" \
             bash "$frozen_script"
           rm -f "$frozen_workflow" "$frozen_script"
       - name: Run database tests
-        run: supabase test db
+        shell: bash
+        env:
+          VEROXA_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: |
+          set -euo pipefail
+          test -f supabase/tests/durable_intake_atomic_registration_v1.sql
+          test -f artifacts/veroxa-sites/supabase/tests/durable_intake_atomic_registration_v1.sql
+          cmp --silent \
+            supabase/tests/durable_intake_atomic_registration_v1.sql \
+            artifacts/veroxa-sites/supabase/tests/durable_intake_atomic_registration_v1.sql
+          test -f supabase/tests/durable_intake_registration_concurrency_v1.sh
+          printf 'Running exact pgTAP: supabase/tests/durable_intake_atomic_registration_v1.sql\n'
+          supabase test db supabase/tests/durable_intake_atomic_registration_v1.sql
+          supabase test db
+          bash supabase/tests/durable_intake_registration_concurrency_v1.sh
       - name: Verify tests queued no outbound database request
         shell: bash
         run: |

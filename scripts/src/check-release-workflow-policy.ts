@@ -83,6 +83,20 @@ const releaseAttestationGeneratorSource = readFileSync(
   resolve(root, "scripts/src/generate-release-attestation.ts"),
   "utf8",
 );
+const durableIntakeErratumSource = readFileSync(
+  resolve(
+    root,
+    "artifacts/veroxa/docs/release/ERR_T026_DIGEST_BOUNDARY_001.md",
+  ),
+  "utf8",
+);
+const durableIntakeHistoricalContractSource = readFileSync(
+  resolve(
+    root,
+    "artifacts/veroxa/docs/release/MOMO_UPLOAD_READY_RELIABILITY_REPAIR.md",
+  ),
+  "utf8",
+);
 const dispatchInputs = {
   pull_request_number: {
     description: "Contracted pull request number",
@@ -107,13 +121,10 @@ const requiredWorkflows = {
       checks: "read",
       contents: "read",
       issues: "read",
+      "pull-requests": "read",
     },
     topLevelKeys: ["name", "on", "permissions", "concurrency", "jobs"],
-    triggerKeys: [
-      "workflow_dispatch",
-      "pull_request",
-      "push",
-    ],
+    triggerKeys: ["workflow_dispatch", "pull_request", "push"],
     jobKeys: ["name", "runs-on", "timeout-minutes", "steps"],
     stepNames: [
       "Checkout",
@@ -166,7 +177,7 @@ const requiredWorkflows = {
       "denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed",
       "Verify pinned CLI and reviewed config",
       "Verify Edge functions",
-      "Apply the frozen v4 chain and four reviewed follow-ups",
+      "Apply the frozen v4 chain and 7 reviewed follow-ups",
       "Run database tests",
       "Verify tests queued no outbound database request",
       "Lint database functions",
@@ -178,7 +189,12 @@ const requiredWorkflows = {
     workflowName: "Veroxa Verify",
     jobKey: "verify",
     jobName: "Veroxa Verify",
-    permissions: { contents: "read", issues: "read" },
+    permissions: {
+      actions: "read",
+      contents: "read",
+      issues: "read",
+      "pull-requests": "read",
+    },
     topLevelKeys: ["name", "on", "permissions", "concurrency", "jobs"],
     triggerKeys: ["workflow_dispatch", "pull_request", "push"],
     jobKeys: ["name", "runs-on", "timeout-minutes", "steps"],
@@ -622,12 +638,8 @@ const mergeAutomationPolicyFailures = (
     );
   }
   requireValue(
-    runnerSource.includes(
-      "parseTrustedPullRequestMergeAutomationGraphql(",
-    ) &&
-      coreSource.includes(
-        "repository.nameWithOwner !== expectedRepository",
-      ) &&
+    runnerSource.includes("parseTrustedPullRequestMergeAutomationGraphql(") &&
+      coreSource.includes("repository.nameWithOwner !== expectedRepository") &&
       coreSource.includes("pull.number !== expectedPullRequestNumber") &&
       coreSource.includes('!("autoMergeRequest" in pull)') &&
       coreSource.includes('!("mergeQueue" in pull)') &&
@@ -638,9 +650,7 @@ const mergeAutomationPolicyFailures = (
     runnerSource.includes("parseTrustedRepositoryAllowsAutoMerge(") &&
       coreSource.includes("value.full_name !== expectedRepository") &&
       coreSource.includes('value.default_branch !== "main"') &&
-      coreSource.includes(
-        'typeof value.allow_auto_merge !== "boolean"',
-      ) &&
+      coreSource.includes('typeof value.allow_auto_merge !== "boolean"') &&
       coreSource.includes("return value.allow_auto_merge"),
     "live repository allow_auto_merge readback drifted",
   );
@@ -651,9 +661,7 @@ const mergeAutomationPolicyFailures = (
     "REST pull-request auto_merge presence/readback drifted",
   );
   requireValue(
-    runnerSource.includes(
-      "/rules/branches/main?per_page=100&page=${page}",
-    ) &&
+    runnerSource.includes("/rules/branches/main?per_page=100&page=${page}") &&
       runnerSource.includes("firstRulePages") &&
       runnerSource.includes("secondRulePages") &&
       runnerSource.includes(
@@ -791,6 +799,187 @@ const repositoryAuthorityFailures = (
   return problems;
 };
 
+
+const supabaseForwardChainPolicyFailures = (
+  source: string,
+  migrationNames: readonly string[] = readdirSync(
+    resolve(root, "supabase/migrations"),
+  )
+    .filter(
+      (name) =>
+        /^\d{14}_[a-z0-9_]+\.sql$/u.test(name) &&
+        name >= "20260824220000_",
+    )
+    .sort(),
+): string[] => {
+  const problems: string[] = [];
+  const requireIntegrationMarker = (marker: string, problem: string): void => {
+    if (!source.includes(marker)) problems.push(problem);
+  };
+  const assignments = [
+    ...source.matchAll(
+      /^\s{10}([a-z0-9_]+_migration)="(\d{14}_[a-z0-9_]+\.sql)"$/gmu,
+    ),
+  ]
+    .map((match) => ({ variable: match[1]!, name: match[2]! }))
+    .filter(({ name }) => name >= "20260824220000_");
+  const assignedNames = assignments.map(({ name }) => name).sort();
+  const expectedNames = [...migrationNames].sort();
+  if (!same(assignedNames, expectedNames)) {
+    problems.push("reviewed Supabase follow-up migration allowlist drifted");
+  }
+  const stepMatch =
+    /      - name: Apply the frozen v4 chain and (\d+) reviewed follow-ups/u.exec(
+      source,
+    );
+  if (
+    stepMatch === null ||
+    Number(stepMatch[1]) !== expectedNames.length
+  ) {
+    problems.push("reviewed Supabase follow-up count drifted");
+  }
+  if (
+    !source.includes(
+      `-eq "$((candidate_migration_count + ${expectedNames.length}))"`,
+    )
+  ) {
+    problems.push("reviewed Supabase applied-migration count drifted");
+  }
+  for (const { variable, name } of assignments) {
+    const versionVariable = variable.replace(/_migration$/u, "_version");
+    const version = name.slice(0, 14);
+    const requiredMarkers = [
+      `${variable}="${name}"`,
+      `${versionVariable}="${version}"`,
+      `test -f "supabase/migrations/$${variable}"`,
+      `mv "supabase/migrations/$${variable}" '`,
+      `":(exclude)supabase/migrations/$${variable}"`,
+      `test -f "$forward_hold_dir/$${variable}"`,
+      `mv "$forward_hold_dir/$${variable}" supabase/migrations/`,
+      `${variable}="$${variable}"`,
+      `${versionVariable}="$${versionVariable}"`,
+    ];
+    for (const marker of requiredMarkers) {
+      if (!source.includes(marker)) {
+        problems.push(`reviewed Supabase follow-up integration missing: ${name}`);
+        break;
+      }
+    }
+  }
+  const newest = assignments.at(-1);
+  if (
+    newest === undefined ||
+    !source.includes(
+      `tail -n 1)" \\\n            = "$${newest.variable.replace(
+        /_migration$/u,
+        "_version",
+      )}"`,
+    )
+  ) {
+    problems.push("reviewed Supabase follow-up tail drifted");
+  }
+  requireIntegrationMarker(
+    `cmp --silent \\
+            "supabase/migrations/$durable_intake_atomic_registration_migration" \\
+            "artifacts/veroxa-sites/supabase/migrations/$durable_intake_atomic_registration_migration"`,
+    "durable-intake atomic registration migration mirror comparison is missing",
+  );
+  requireIntegrationMarker(
+    `cmp --silent \\
+            "supabase/tests/durable_intake_atomic_registration_v1.sql" \\
+            "artifacts/veroxa-sites/supabase/tests/durable_intake_atomic_registration_v1.sql"`,
+    "durable-intake atomic registration Sites test mirror comparison is missing",
+  );
+  requireIntegrationMarker(
+    `cmp --silent \\
+            supabase/tests/durable_intake_atomic_registration_v1.sql \\
+            artifacts/veroxa-sites/supabase/tests/durable_intake_atomic_registration_v1.sql`,
+    "durable-intake atomic registration Sites test mirror recheck is missing",
+  );
+  requireIntegrationMarker(
+    "VEROXA_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres",
+    "durable-intake concurrency test database binding is missing",
+  );
+  requireIntegrationMarker(
+    "          supabase test db supabase/tests/durable_intake_atomic_registration_v1.sql",
+    "durable-intake exact atomic registration pgTAP execution is missing",
+  );
+  requireIntegrationMarker(
+    "          supabase test db\n",
+    "Supabase full database-test suite execution is missing",
+  );
+  requireIntegrationMarker(
+    "          bash supabase/tests/durable_intake_registration_concurrency_v1.sh",
+    "durable-intake two-session concurrency execution is missing",
+  );
+  return problems;
+};
+
+const durableIntakeErratumPolicyFailures = (
+  erratumSource: string,
+  historicalContractSource: string,
+): string[] => {
+  const problems: string[] = [];
+  const requireText = (needle: string, message: string): void => {
+    if (!erratumSource.includes(needle)) problems.push(message);
+  };
+  requireText(
+    "<!-- veroxa-source-erratum:ERR-T026-DIGEST-BOUNDARY-001 -->",
+    "durable-intake digest-boundary erratum marker is missing",
+  );
+  requireText(
+    "94a1e308ec70808b9c52e6586fc8b67ab1561bfa77a7e0aa32f5099b4f1900bc",
+    "durable-intake erratum is not bound to the exact v5 tracker",
+  );
+  requireText(
+    "214c129b8f11f4c2409e199a37b80f0dc7595b736efe24a9184776c94ff44ca3",
+    "durable-intake erratum authority digest drifted",
+  );
+  requireText(
+    "pending_async_verification",
+    "accepted receipt no longer records asynchronous digest verification pending",
+  );
+  requireText(
+    "a client-computed or browser-computed hash",
+    "client and browser digests are no longer explicitly non-authoritative",
+  );
+  requireText(
+    "first browser-independent verification stage",
+    "post-ack server digest boundary is missing",
+  );
+  requireText(
+    "The source repair does not require the still-incomplete T036 RPC",
+    "source repair circularly depends on the incomplete T036 implementation",
+  );
+  requireText(
+    "historical lines 3515 and 3540 are superseded",
+    "T032 pre-acceptance trusted-digest contradiction is not corrected",
+  );
+  requireText(
+    "Forward implementation obligations carried into T036 and later",
+    "ordered forward implementation obligations are not separated from source repair",
+  );
+  if (erratumSource.includes("pending_async_sha256")) {
+    problems.push(
+      "a second receipt-time digest-pending vocabulary was introduced",
+    );
+  }
+  if (
+    historicalContractSource.includes(
+      "veroxa-source-erratum:ERR-T026-DIGEST-BOUNDARY-001",
+    ) ||
+    historicalContractSource.includes(
+      "## ERR-T026-DIGEST-BOUNDARY-001 — receipt-time digest boundary",
+    ) ||
+    historicalContractSource.includes(
+      "## T036 v4 controlled erratum: receipt-time integrity binding",
+    )
+  ) {
+    problems.push("historical durable-intake contract was edited in place");
+  }
+  return problems;
+};
+
 must(
   same(workflowPaths, [
     ".github/workflows/ci.yml",
@@ -808,7 +997,7 @@ must(
     trustedControllerRunnerSource.includes(
       "actions/workflows/ci.yml/runs?per_page=100&page=${page}",
     ) &&
-    trustedControllerRunnerSource.includes("run.status !== \"completed\""),
+    trustedControllerRunnerSource.includes('run.status !== "completed"'),
   "predecessor CI continuity does not enumerate unfiltered history and classify terminal runs locally.",
 );
 must(
@@ -818,7 +1007,7 @@ must(
     priorCheckpointResolverSource.includes(
       "actions/workflows/ci.yml/runs?per_page=100&page=${page}",
     ) &&
-    priorCheckpointResolverSource.includes("run.status !== \"completed\""),
+    priorCheckpointResolverSource.includes('run.status !== "completed"'),
   "prior-checkpoint CI continuity does not enumerate unfiltered history and classify terminal runs locally.",
 );
 must(
@@ -852,7 +1041,9 @@ must(
     trustedControllerRunnerSource.indexOf(
       "title: `Release ledger: ${request.releaseId}`",
     ) <
-      trustedControllerRunnerSource.indexOf("await ensurePredecessorReservation("),
+      trustedControllerRunnerSource.indexOf(
+        "await ensurePredecessorReservation(",
+      ),
   "successor reservation can precede the canonical bot issue claim.",
 );
 must(
@@ -903,9 +1094,10 @@ must(
   ) &&
     trustedControllerRunnerSource.indexOf(
       "await repairExactControllerLedgerLocks();",
-    ) < trustedControllerRunnerSource.indexOf(
-      'if (process.env.VEROXA_CONTROLLER_MODE === "repair_locks")',
-    ) &&
+    ) <
+      trustedControllerRunnerSource.indexOf(
+        'if (process.env.VEROXA_CONTROLLER_MODE === "repair_locks")',
+      ) &&
     trustedControllerRunnerSource.includes(
       "deriveTrustedReleaseInitializationIdentity",
     ) &&
@@ -948,9 +1140,7 @@ must(
   hostedLedgerCheckerSource.includes(
     "isCompletedNonSkippedWorkflowRun(runResponse.data)",
   ) &&
-    hostedLedgerCheckerSource.includes(
-      'executeStep?.status !== "completed"',
-    ),
+    hostedLedgerCheckerSource.includes('executeStep?.status !== "completed"'),
   "hosted successor verification does not require a terminal non-skipped genesis-origin run.",
 );
 for (const problem of mergeAutomationPolicyFailures(
@@ -980,6 +1170,109 @@ for (const problem of controllerFailures(
 for (const problem of repositoryAuthorityFailures(parsed)) {
   failures.push(`${problem}.`);
 }
+
+const supabaseWorkflowSource =
+  sources.get(".github/workflows/supabase-verify.yml") ?? "";
+for (const problem of supabaseForwardChainPolicyFailures(
+  supabaseWorkflowSource,
+)) {
+  failures.push(`${problem}.`);
+}
+must(
+  supabaseForwardChainPolicyFailures(
+    supabaseWorkflowSource,
+    [
+      ...readdirSync(resolve(root, "supabase/migrations"))
+        .filter(
+          (name) =>
+            /^\d{14}_[a-z0-9_]+\.sql$/u.test(name) &&
+            name >= "20260824220000_",
+        )
+        .sort(),
+      "20990101000000_unintegrated_forward_migration.sql",
+    ],
+  ).length > 0,
+  "Supabase forward-chain policy accepted an unintegrated migration.",
+);
+must(
+  supabaseForwardChainPolicyFailures(
+    supabaseWorkflowSource.replaceAll(
+      "artifacts/veroxa-sites/supabase/migrations/$durable_intake_atomic_registration_migration",
+      "artifacts/veroxa-sites/supabase/migrations/missing_atomic_registration_mirror.sql",
+    ),
+  ).length > 0,
+  "Supabase forward-chain policy accepted a missing atomic registration migration mirror.",
+);
+must(
+  supabaseForwardChainPolicyFailures(
+    supabaseWorkflowSource.replaceAll(
+      "artifacts/veroxa-sites/supabase/tests/durable_intake_atomic_registration_v1.sql",
+      "artifacts/veroxa-sites/supabase/tests/missing_durable_intake_atomic_registration_v1.sql",
+    ),
+  ).length > 0,
+  "Supabase forward-chain policy accepted a missing atomic registration test mirror.",
+);
+must(
+  supabaseForwardChainPolicyFailures(
+    supabaseWorkflowSource.replace(
+      "          supabase test db supabase/tests/durable_intake_atomic_registration_v1.sql",
+      "          printf 'pgTAP execution removed\\n'",
+    ),
+  ).length > 0,
+  "Supabase forward-chain policy accepted missing pgTAP execution.",
+);
+must(
+  supabaseForwardChainPolicyFailures(
+    supabaseWorkflowSource.replace(
+      "          supabase test db\n",
+      "          printf 'full database suite execution removed\\n'\n",
+    ),
+  ).length > 0,
+  "Supabase forward-chain policy accepted missing full database-test suite execution.",
+);
+must(
+  supabaseForwardChainPolicyFailures(
+    supabaseWorkflowSource.replace(
+      "          bash supabase/tests/durable_intake_registration_concurrency_v1.sh",
+      "          printf 'concurrency execution removed\\n'",
+    ),
+  ).length > 0,
+  "Supabase forward-chain policy accepted missing concurrency execution.",
+);
+
+for (const problem of durableIntakeErratumPolicyFailures(
+  durableIntakeErratumSource,
+  durableIntakeHistoricalContractSource,
+)) {
+  failures.push(`${problem}.`);
+}
+must(
+  durableIntakeErratumPolicyFailures(
+    durableIntakeErratumSource.replaceAll(
+      "pending_async_verification",
+      "verified_before_acceptance",
+    ),
+    durableIntakeHistoricalContractSource,
+  ).length > 0,
+  "durable-intake erratum policy accepted a pre-ack digest state.",
+);
+must(
+  durableIntakeErratumPolicyFailures(
+    durableIntakeErratumSource,
+    `${durableIntakeHistoricalContractSource}\n## T036 v4 controlled erratum: receipt-time integrity binding`,
+  ).length > 0,
+  "durable-intake erratum policy accepted an in-place historical edit.",
+);
+must(
+  durableIntakeErratumPolicyFailures(
+    durableIntakeErratumSource.replace(
+      "The source repair does not require the still-incomplete T036 RPC",
+      "The source repair requires the still-incomplete T036 RPC",
+    ),
+    durableIntakeHistoricalContractSource,
+  ).length > 0,
+  "durable-intake erratum policy accepted a circular T036 prerequisite.",
+);
 must(
   hostedAttestationGeneratorSource.includes(
     'const liveCheckoutCommit = git("rev-parse", "HEAD")',
@@ -1135,6 +1428,27 @@ expectReject("a merge_group workflow trigger", (fixture) => {
   };
   return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
 });
+expectReject("CI missing private pull-request read authority", (fixture) => {
+  const path = ".github/workflows/ci.yml";
+  delete objectAt(fixture[path]!.permissions)["pull-requests"];
+  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+});
+expectReject(
+  "Veroxa Verify missing private Actions read authority",
+  (fixture) => {
+    const path = ".github/workflows/veroxa-verify.yml";
+    delete objectAt(fixture[path]!.permissions).actions;
+    return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+  },
+);
+expectReject(
+  "Veroxa Verify missing private pull-request read authority",
+  (fixture) => {
+    const path = ".github/workflows/veroxa-verify.yml";
+    delete objectAt(fixture[path]!.permissions)["pull-requests"];
+    return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+  },
+);
 expectReject("an extra verification job", (fixture) => {
   const path = ".github/workflows/veroxa-verify.yml";
   objectAt(fixture[path]!.jobs).bypass = structuredClone(

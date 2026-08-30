@@ -37,6 +37,7 @@ import {
   parseSuccessorPredecessorReservationComment,
   parseSuccessorReleaseDraft,
   reconcileSuccessorPredecessorReservations,
+  renderSuccessorReleaseLedgerBody,
   renderSuccessorPredecessorReservationComment,
   trustedSuccessorLedgerHeader,
 } from "./successor-release-initialization";
@@ -101,7 +102,42 @@ const currentContract = parseReleaseContract(
     ),
   ),
 );
-const owner = currentContract.mutableStateAuthority.repository.split("/")[0]!;
+const legacyFixtureContract = structuredClone(currentContract);
+delete legacyFixtureContract.initialization;
+legacyFixtureContract.schemaVersion = 1;
+legacyFixtureContract.releaseId = "release-controller-v1-20260826";
+legacyFixtureContract.createdAt = "2026-08-26T00:00:00Z";
+legacyFixtureContract.mutableStateAuthority = {
+  ...legacyFixtureContract.mutableStateAuthority,
+  issueNumber: 222,
+  url: "https://github.com/farazmunirgohar-vxa/Veroxa/issues/222",
+  durableCheckpointHighWater: {
+    runId: 1,
+    runAttempt: 1,
+    checkRunId: 1,
+    artifactId: 1,
+    artifactName:
+      `veroxa-release-checkpoint-v1-${legacyFixtureContract.releaseId}-` +
+      `${"1".repeat(40)}-1-1`,
+    artifactDigest: `sha256:${"a".repeat(64)}`,
+    headSha: "1".repeat(40),
+    contractSha256: "b".repeat(64),
+    eventCount: 1,
+    finalCommentId: 7000,
+    finalEventSha256: "c".repeat(64),
+  },
+};
+legacyFixtureContract.connectedSystems.github = {
+  ...legacyFixtureContract.connectedSystems.github,
+  pullRequestNumber: 223,
+  sourceBranch: "fix/release-controller-v1-20260826",
+};
+legacyFixtureContract.controllerAuthority = {
+  ...legacyFixtureContract.controllerAuthority,
+  bootstrapOwnerEventsAllowedThroughMerge: true,
+};
+const owner =
+  legacyFixtureContract.mutableStateAuthority.repository.split("/")[0]!;
 const candidate = "1".repeat(40);
 const replacement = "d".repeat(40);
 const checkpointMaterializationHead = "e".repeat(40);
@@ -129,17 +165,17 @@ const controllerUrl =
   "https://github.com/farazmunirgohar-vxa/Veroxa/actions/runs/9000/attempts/1";
 const issueBody =
   `<!-- ${releaseLedgerMarker} -->\n` +
-  `Release ID: \`${currentContract.releaseId}\``;
+  `Release ID: \`${legacyFixtureContract.releaseId}\``;
 const evidence = (kind: string, description: string): ReleaseEvidence => ({
   kind,
-  url: currentContract.mutableStateAuthority.url,
+  url: legacyFixtureContract.mutableStateAuthority.url,
   description,
   digest: null,
 });
 const genesis: ReleaseTransitionEvent = {
   schemaVersion: 1,
   recordKind: "veroxa_release_transition",
-  releaseId: currentContract.releaseId,
+  releaseId: legacyFixtureContract.releaseId,
   sequence: 0,
   from: null,
   to: "planned",
@@ -187,7 +223,7 @@ const ownerComment = (
   createdAt: event.occurredAt,
   updatedAt: event.occurredAt,
   authorLogin: owner,
-  authorId: currentContract.controllerAuthority.dispatcherId,
+  authorId: legacyFixtureContract.controllerAuthority.dispatcherId,
   authorType: "User",
 });
 const botComment = (
@@ -198,9 +234,9 @@ const botComment = (
   body: formatReleaseEventComment(event),
   createdAt: event.occurredAt,
   updatedAt: event.occurredAt,
-  authorLogin: currentContract.controllerAuthority.commentAuthorLogin,
-  authorId: currentContract.controllerAuthority.commentAuthorId,
-  authorType: currentContract.controllerAuthority.commentAuthorType,
+  authorLogin: legacyFixtureContract.controllerAuthority.commentAuthorLogin,
+  authorId: legacyFixtureContract.controllerAuthority.commentAuthorId,
+  authorType: legacyFixtureContract.controllerAuthority.commentAuthorType,
 });
 const comments = [
   ownerComment(genesis, 7000),
@@ -208,9 +244,9 @@ const comments = [
   ownerComment(reviewed, 7002),
 ];
 const contract = {
-  ...currentContract,
+  ...legacyFixtureContract,
   mutableStateAuthority: {
-    ...currentContract.mutableStateAuthority,
+    ...legacyFixtureContract.mutableStateAuthority,
     genesisCommentId: 7000,
     genesisEventSha256: releaseEventSha256(genesis),
     issueBodySha256: createHash("sha256")
@@ -220,7 +256,12 @@ const contract = {
       eventCount: 1,
       finalCommentId: 7000,
       finalEventSha256: releaseEventSha256(genesis),
-      checkpointContinuityStartedAt: currentContract.createdAt,
+      checkpointContinuityStartedAt: legacyFixtureContract.createdAt,
+    },
+    durableCheckpointHighWater: {
+      ...legacyFixtureContract.mutableStateAuthority
+        .durableCheckpointHighWater!,
+      finalEventSha256: releaseEventSha256(genesis),
     },
   },
 };
@@ -361,12 +402,12 @@ const canonicalOwnerComment = {
       "<!-- veroxa-controller-request:v1\n" + `${JSON.stringify(request)}\n-->`,
     user: {
       login: owner,
-      id: currentContract.controllerAuthority.dispatcherId,
+      id: contract.controllerAuthority.dispatcherId,
     },
   },
   sender: {
     login: owner,
-    id: currentContract.controllerAuthority.dispatcherId,
+    id: contract.controllerAuthority.dispatcherId,
   },
 };
 expectAccept("exact owner controller comment envelope", () => {
@@ -540,6 +581,24 @@ function expectReject(name: string, action: () => unknown): void {
     rejected = true;
   }
   if (!rejected) throw new Error(`trusted controller fixture ${name} passed.`);
+}
+function expectRejectMessage(
+  name: string,
+  expectedMessage: string,
+  action: () => unknown,
+): void {
+  try {
+    action();
+  } catch (error) {
+    if (error instanceof Error && error.message.includes(expectedMessage)) {
+      return;
+    }
+    throw new Error(
+      `trusted controller fixture ${name} failed for the wrong reason.`,
+      { cause: error },
+    );
+  }
+  throw new Error(`trusted controller fixture ${name} passed.`);
 }
 function expectAccept(name: string, action: () => unknown): void {
   try {
@@ -1013,17 +1072,17 @@ const rejectedIdenticalCompareFixtures = [
 ];
 
 if (
-  !isOneTimeControllerInstallRelease(currentContract) ||
+  !isOneTimeControllerInstallRelease(contract) ||
   isOneTimeControllerInstallRelease({
-    ...currentContract,
+    ...contract,
     schemaVersion: 2,
   }) ||
   isOneTimeControllerInstallRelease({
-    ...currentContract,
+    ...contract,
     connectedSystems: {
-      ...currentContract.connectedSystems,
+      ...contract.connectedSystems,
       github: {
-        ...currentContract.connectedSystems.github,
+        ...contract.connectedSystems.github,
         pullRequestNumber: 224,
       },
     },
@@ -2465,11 +2524,11 @@ const closedPredecessorTail = createReleaseLedgerTailCommitment(
   closedPredecessorState,
 );
 const successorSeed = parseReleaseContract({
-  ...currentContract,
+  ...contract,
   schemaVersion: 2,
   releaseId: "successor-release-controller-v2-20260826",
   mutableStateAuthority: {
-    ...currentContract.mutableStateAuthority,
+    ...contract.mutableStateAuthority,
     issueNumber: 0,
     url: "https://github.com/farazmunirgohar-vxa/Veroxa/issues/0",
     issueBodySha256: "0".repeat(64),
@@ -2479,20 +2538,20 @@ const successorSeed = parseReleaseContract({
       eventCount: 0,
       finalCommentId: 0,
       finalEventSha256: "0".repeat(64),
-      checkpointContinuityStartedAt: currentContract.createdAt,
+      checkpointContinuityStartedAt: contract.createdAt,
     },
     durableCheckpointHighWater: null,
   },
   connectedSystems: {
-    ...currentContract.connectedSystems,
+    ...contract.connectedSystems,
     github: {
-      ...currentContract.connectedSystems.github,
+      ...contract.connectedSystems.github,
       pullRequestNumber: 224,
       sourceBranch: "fix/successor-release-controller-v2-20260826",
     },
   },
   controllerAuthority: {
-    ...currentContract.controllerAuthority,
+    ...contract.controllerAuthority,
     bootstrapOwnerEventsAllowedThroughMerge: false,
   },
   initialization: {
@@ -2936,24 +2995,11 @@ expectReject("duplicate predecessor reservations", () =>
     predecessorReservation,
   ),
 );
-const successorIssueBody = [
-  `<!-- ${releaseLedgerMarker} -->`,
-  `<!-- veroxa-successor-release-initialization:v1 ${initializationPlan.initializationKey} -->`,
-  successorPredecessorMarker,
-  "",
-  "# Release ledger",
-  "",
-  `- Release ID: \`${successorSeed.releaseId}\``,
-  `- Outcome: ${successorSeed.outcome}`,
-  "- Contract: `artifacts/veroxa/docs/release/CURRENT_RELEASE.json`",
-  "- Transition protocol: append-only structured issue comments",
-  "",
-  "This body is immutable release context. Mutable release state exists only in controller-authored transition comments.",
-  "",
-  "## Acceptance criteria",
-  "",
-  ...successorSeed.acceptanceCriteria.map((criterion) => `- ${criterion}`),
-].join("\n");
+const successorIssueBody = renderSuccessorReleaseLedgerBody(
+  initializationPlan.draft,
+  initializationPlan.initializationKey,
+  initializationPlan.predecessorTailSha256,
+);
 const successorGenesis: ReleaseTransitionEvent = {
   schemaVersion: 1,
   recordKind: "veroxa_release_transition",
@@ -3066,6 +3112,51 @@ const materializedSuccessorState = validateReleaseLedger(
   materializedSuccessorSeed,
   materializedSuccessorIssue,
   materializedSuccessorComments,
+);
+expectRejectMessage(
+  "materialized successor rejects an owner-created ledger",
+  "a v2 release ledger issue must be created by the pinned controller bot.",
+  () =>
+    validateReleaseLedger(
+      materializedSuccessorSeed,
+      {
+        ...materializedSuccessorIssue,
+        authorLogin: owner,
+        authorId: materializedSuccessorSeed.controllerAuthority.dispatcherId,
+        authorType: "User",
+      },
+      materializedSuccessorComments,
+    ),
+);
+expectRejectMessage(
+  "materialized successor rejects an owner-authored genesis",
+  "release event 0 requires the pinned post-merge controller identity.",
+  () =>
+    validateReleaseLedger(
+      materializedSuccessorSeed,
+      materializedSuccessorIssue,
+      [ownerComment(successorGenesis, 8124)],
+    ),
+);
+const mutatedSuccessorIssueBody = `${successorIssueBody}\nmutation`;
+const reboundSuccessorBodyContract = parseReleaseContract({
+  ...materializedSuccessorSeed,
+  mutableStateAuthority: {
+    ...materializedSuccessorSeed.mutableStateAuthority,
+    issueBodySha256: createHash("sha256")
+      .update(mutatedSuccessorIssueBody, "utf8")
+      .digest("hex"),
+  },
+});
+expectRejectMessage(
+  "materialized successor rejects a rebound noncanonical issue body",
+  "materialized successor contract does not bind its exact controller-rendered ledger issue.",
+  () =>
+    validateReleaseLedger(
+      reboundSuccessorBodyContract,
+      { ...materializedSuccessorIssue, body: mutatedSuccessorIssueBody },
+      materializedSuccessorComments,
+    ),
 );
 expectAccept("materialized successor binds its exact closed predecessor", () =>
   validateSuccessorPredecessorLineage(
@@ -3411,7 +3502,9 @@ const replacementBlockerDraft: ReleaseTransitionEvent = {
   evidence: [
     {
       kind: "failure_record",
-      url: materializedSuccessorIssue.url,
+      url:
+        `https://github.com/${successorSeed.mutableStateAuthority.repository}/commit/` +
+        checkpointMaterializationHead,
       description:
         "Checkpoint materialization replaced the accepted candidate head.",
       digest: null,
@@ -3451,6 +3544,41 @@ expectAccept(
       replacementBlockerDraft.occurredAt,
     );
   },
+);
+const unboundReplacementBlockerDraft: ReleaseTransitionEvent = {
+  ...replacementBlockerDraft,
+  evidence: [
+    {
+      ...replacementBlockerDraft.evidence[0]!,
+      url: materializedSuccessorIssue.url,
+    },
+  ],
+};
+const unboundReplacementBlockerRequest = finalizeRequest({
+  schemaVersion: 1,
+  recordKind: "veroxa_trusted_release_request",
+  operation: "append_event",
+  releaseId: initializedSuccessor.releaseId,
+  pullRequestNumber: 224,
+  expectedCandidateHead: checkpointMaterializationHead,
+  expectedBaseHead: base,
+  expectedLedgerTail: initialBuiltTail,
+  checkpoint: null,
+  event: unboundReplacementBlockerDraft,
+}) as TrustedAppendRequest;
+expectReject(
+  "replacement blocker must bind the exact intended head",
+  () =>
+    validateTrustedAppendRequest(
+      unboundReplacementBlockerRequest,
+      initializedSuccessorSnapshot,
+      materializeTrustedAppendEvent(
+        unboundReplacementBlockerRequest,
+        controllerUrl,
+        unboundReplacementBlockerDraft.occurredAt,
+      ),
+      unboundReplacementBlockerDraft.occurredAt,
+    ),
 );
 expectReject(
   "replacement blocker cannot bind an arbitrary stale candidate",

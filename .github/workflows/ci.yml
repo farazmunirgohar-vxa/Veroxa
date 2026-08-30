@@ -33,6 +33,7 @@ permissions:
   checks: read
   contents: read
   issues: read
+  pull-requests: read
 
 concurrency:
   group: veroxa-release-controller-${{ github.repository }}

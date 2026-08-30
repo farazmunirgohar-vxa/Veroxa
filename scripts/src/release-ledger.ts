@@ -156,6 +156,33 @@ export const stableJson = (value: unknown): string =>
 export const releaseEventSha256 = (event: ReleaseTransitionEvent): string =>
   createHash("sha256").update(stableJson(event)).digest("hex");
 
+export function releaseEventCandidateMatchesExpectedHead(
+  repository: string,
+  expectedCandidateHead: string,
+  event: ReleaseTransitionEvent,
+  priorState: Pick<
+    ValidatedReleaseLedger,
+    "currentGate" | "candidateHead"
+  >,
+): boolean {
+  if (!commitPattern.test(expectedCandidateHead)) return false;
+  if (event.candidateHead === expectedCandidateHead) return true;
+  const failureRecords = event.evidence.filter(
+    (item) => item.kind === "failure_record",
+  );
+  return (
+    event.status === "BLOCKED" &&
+    event.blocker !== null &&
+    event.from === priorState.currentGate &&
+    event.to === priorState.currentGate &&
+    priorState.candidateHead !== null &&
+    event.candidateHead === priorState.candidateHead &&
+    failureRecords.length === 1 &&
+    failureRecords[0]?.url ===
+      `https://github.com/${repository}/commit/${expectedCandidateHead}`
+  );
+}
+
 export function controllerOperationEvidence(
   contract: ReleaseContract,
   event: ReleaseTransitionEvent,
@@ -720,14 +747,15 @@ export function assertExactReleaseLedgerIssueIdentity(
   }
 }
 
-export function validateReleaseLedger(
+const validateReleaseLedgerInternal = (
   contract: ReleaseContract,
   issue: GithubIssueSnapshot,
   comments: readonly GithubIssueCommentSnapshot[],
   expectedCandidateHead: string | null = null,
   expectedTail: ReleaseLedgerTailCommitment | null = null,
   requiredPrefixTail: ReleaseLedgerTailCommitment | null = null,
-): ValidatedReleaseLedger {
+  allowHistoricalPrefixBeforeDurableAnchor = false,
+): ValidatedReleaseLedger => {
   const authority = contract.mutableStateAuthority;
   const expectedOwner = authority.repository.split("/")[0];
   assertExactReleaseLedgerIssueIdentity(contract, issue);
@@ -1004,11 +1032,16 @@ export function validateReleaseLedger(
 
   if (!previousEvent || !previousHash)
     throw new Error("release ledger did not derive a current state.");
-  assertPrefixAnchor(
-    points,
-    authority.durablePrefixAnchor,
-    "contract durable prefix anchor",
-  );
+  const isHistoricalPrefixBeforeDurableAnchor =
+    allowHistoricalPrefixBeforeDurableAnchor &&
+    points.length < authority.durablePrefixAnchor.eventCount;
+  if (!isHistoricalPrefixBeforeDurableAnchor) {
+    assertPrefixAnchor(
+      points,
+      authority.durablePrefixAnchor,
+      "contract durable prefix anchor",
+    );
+  }
   if (requiredPrefixTail) {
     assertTailPrefix(contract, points, requiredPrefixTail);
   }
@@ -1053,6 +1086,48 @@ export function validateReleaseLedger(
     }
   }
   return state;
+};
+
+export function validateReleaseLedger(
+  contract: ReleaseContract,
+  issue: GithubIssueSnapshot,
+  comments: readonly GithubIssueCommentSnapshot[],
+  expectedCandidateHead: string | null = null,
+  expectedTail: ReleaseLedgerTailCommitment | null = null,
+  requiredPrefixTail: ReleaseLedgerTailCommitment | null = null,
+): ValidatedReleaseLedger {
+  return validateReleaseLedgerInternal(
+    contract,
+    issue,
+    comments,
+    expectedCandidateHead,
+    expectedTail,
+    requiredPrefixTail,
+    false,
+  );
+}
+
+/**
+ * Reconstruct a controller intent's historical predecessor tail. This export
+ * is solely for immutable controller-intent provenance replay, never current
+ * or full-ledger validation. The current durable anchor may sit beyond this
+ * deliberately truncated prefix; once the supplied prefix reaches the anchor,
+ * the normal exact anchor check remains mandatory.
+ */
+export function validateHistoricalReleaseLedgerPrefix(
+  contract: ReleaseContract,
+  issue: GithubIssueSnapshot,
+  comments: readonly GithubIssueCommentSnapshot[],
+): ValidatedReleaseLedger {
+  return validateReleaseLedgerInternal(
+    contract,
+    issue,
+    comments,
+    null,
+    null,
+    null,
+    true,
+  );
 }
 
 export const nextReleaseStage = (stage: ReleaseStage): ReleaseStage | null => {

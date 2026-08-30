@@ -28,6 +28,7 @@ import {
   formatReleaseEventComment,
   parseReleaseEventComment,
   parseReleaseLedgerTailCommitment,
+  releaseEventCandidateMatchesExpectedHead,
   releaseEventSha256,
   stableJson,
   validateReleaseLedger,
@@ -1193,23 +1194,22 @@ export function validateTrustedAppendRequest(
   }
   // A source commit can legitimately replace the PR head while the ledger is
   // still pinned to its last accepted candidate. The first response must be a
-  // same-gate blocker that retains that old candidate; only its following
-  // WORKING recovery may bind the replacement head. Keep this exception
-  // deliberately narrow so it cannot become a general stale-head append.
-  const retainsPinnedCandidateInBlocker =
-    event.status === "BLOCKED" &&
-    event.from === state.currentGate &&
-    event.to === state.currentGate &&
-    state.candidateHead !== null &&
-    event.candidateHead === state.candidateHead;
+  // same-gate blocker that retains that old candidate and binds the exact
+  // replacement commit in typed failure evidence; only its following WORKING
+  // recovery may bind the replacement head.
+  const candidateMatchesExpectedHead =
+    releaseEventCandidateMatchesExpectedHead(
+      snapshot.contract.mutableStateAuthority.repository,
+      request.expectedCandidateHead,
+      event,
+      state,
+    );
   if (
     event.releaseId !== request.releaseId ||
     event.sequence !== state.eventCount ||
     event.from !== state.currentGate ||
     event.previousEventSha256 !== state.lastEventSha256 ||
-    (event.candidateHead !== null &&
-      event.candidateHead !== request.expectedCandidateHead &&
-      !retainsPinnedCandidateInBlocker) ||
+    (event.candidateHead !== null && !candidateMatchesExpectedHead) ||
     Number.isNaN(Date.parse(commentCreatedAt)) ||
     Math.abs(Date.parse(event.occurredAt) - Date.parse(commentCreatedAt)) >
       60_000

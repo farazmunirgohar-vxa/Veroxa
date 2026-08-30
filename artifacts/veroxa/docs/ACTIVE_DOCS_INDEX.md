@@ -7,7 +7,7 @@ all repository snapshots.
 
 1. `release/CURRENT_RELEASE.json` — immutable release identity, acceptance
    criteria, connected systems, and safety contract.
-2. GitHub issue #222 — the sole mutable gate ledger; current state is derived
+2. GitHub issue #229 — the sole mutable gate ledger; current state is derived
    only from its immutable hash-chained transition comments.
 3. `CURRENT_STATE.json` — compact, dated connected-state snapshot.
 4. `CURRENT_MILESTONE.md` — current human-readable outcome and release

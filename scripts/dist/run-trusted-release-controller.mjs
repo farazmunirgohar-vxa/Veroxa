@@ -830,6 +830,14 @@ var stableJsonValue2 = (value) => {
 };
 var stableJson2 = (value) => JSON.stringify(stableJsonValue2(value));
 var releaseEventSha256 = (event) => createHash2("sha256").update(stableJson2(event)).digest("hex");
+function releaseEventCandidateMatchesExpectedHead(repository2, expectedCandidateHead, event, priorState) {
+  if (!commitPattern.test(expectedCandidateHead)) return false;
+  if (event.candidateHead === expectedCandidateHead) return true;
+  const failureRecords = event.evidence.filter(
+    (item) => item.kind === "failure_record"
+  );
+  return event.status === "BLOCKED" && event.blocker !== null && event.from === priorState.currentGate && event.to === priorState.currentGate && priorState.candidateHead !== null && event.candidateHead === priorState.candidateHead && failureRecords.length === 1 && failureRecords[0]?.url === `https://github.com/${repository2}/commit/${expectedCandidateHead}`;
+}
 function controllerOperationEvidence(contract, event) {
   const matching = event.evidence.filter(
     (item) => item.kind === contract.controllerAuthority.provenanceEvidenceKind
@@ -1288,7 +1296,7 @@ function assertExactReleaseLedgerIssueIdentity(contract, issue) {
     );
   }
 }
-function validateReleaseLedger(contract, issue, comments, expectedCandidateHead = null, expectedTail = null, requiredPrefixTail = null) {
+var validateReleaseLedgerInternal = (contract, issue, comments, expectedCandidateHead = null, expectedTail = null, requiredPrefixTail = null, allowHistoricalPrefixBeforeDurableAnchor = false) => {
   const authority = contract.mutableStateAuthority;
   const expectedOwner = authority.repository.split("/")[0];
   assertExactReleaseLedgerIssueIdentity(contract, issue);
@@ -1502,11 +1510,14 @@ function validateReleaseLedger(contract, issue, comments, expectedCandidateHead 
   }
   if (!previousEvent || !previousHash)
     throw new Error("release ledger did not derive a current state.");
-  assertPrefixAnchor(
-    points,
-    authority.durablePrefixAnchor,
-    "contract durable prefix anchor"
-  );
+  const isHistoricalPrefixBeforeDurableAnchor = allowHistoricalPrefixBeforeDurableAnchor && points.length < authority.durablePrefixAnchor.eventCount;
+  if (!isHistoricalPrefixBeforeDurableAnchor) {
+    assertPrefixAnchor(
+      points,
+      authority.durablePrefixAnchor,
+      "contract durable prefix anchor"
+    );
+  }
   if (requiredPrefixTail) {
     assertTailPrefix(contract, points, requiredPrefixTail);
   }
@@ -1548,6 +1559,17 @@ function validateReleaseLedger(contract, issue, comments, expectedCandidateHead 
     }
   }
   return state;
+};
+function validateReleaseLedger(contract, issue, comments, expectedCandidateHead = null, expectedTail = null, requiredPrefixTail = null) {
+  return validateReleaseLedgerInternal(
+    contract,
+    issue,
+    comments,
+    expectedCandidateHead,
+    expectedTail,
+    requiredPrefixTail,
+    false
+  );
 }
 
 // scripts/src/successor-release-initialization.ts
@@ -3802,8 +3824,13 @@ function validateTrustedAppendRequest(request2, snapshot2, event = request2.even
   } else {
     assertPostmergePullRequest(request2, snapshot2, state.mergeCommit);
   }
-  const retainsPinnedCandidateInBlocker = event.status === "BLOCKED" && event.from === state.currentGate && event.to === state.currentGate && state.candidateHead !== null && event.candidateHead === state.candidateHead;
-  if (event.releaseId !== request2.releaseId || event.sequence !== state.eventCount || event.from !== state.currentGate || event.previousEventSha256 !== state.lastEventSha256 || event.candidateHead !== null && event.candidateHead !== request2.expectedCandidateHead && !retainsPinnedCandidateInBlocker || Number.isNaN(Date.parse(commentCreatedAt)) || Math.abs(Date.parse(event.occurredAt) - Date.parse(commentCreatedAt)) > 6e4) {
+  const candidateMatchesExpectedHead = releaseEventCandidateMatchesExpectedHead(
+    snapshot2.contract.mutableStateAuthority.repository,
+    request2.expectedCandidateHead,
+    event,
+    state
+  );
+  if (event.releaseId !== request2.releaseId || event.sequence !== state.eventCount || event.from !== state.currentGate || event.previousEventSha256 !== state.lastEventSha256 || event.candidateHead !== null && !candidateMatchesExpectedHead || Number.isNaN(Date.parse(commentCreatedAt)) || Math.abs(Date.parse(event.occurredAt) - Date.parse(commentCreatedAt)) > 6e4) {
     throw new Error(
       "trusted append event does not extend the exact live ledger tail and phase identity."
     );

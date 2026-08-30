@@ -18,8 +18,10 @@ import {
 import {
   createReleaseLedgerTailCommitment,
   formatReleaseEventComment,
+  releaseEventCandidateMatchesExpectedHead,
   releaseEventSha256,
   releaseLedgerMarker,
+  validateHistoricalReleaseLedgerPrefix,
   validateReleaseLedger,
   type GithubIssueCommentSnapshot,
   type GithubIssueSnapshot,
@@ -200,17 +202,6 @@ try {
     );
   }
   if (isObject(releaseContractValue)) {
-    const v1WithInitialization = structuredClone(releaseContractValue);
-    v1WithInitialization.initialization = {
-      schemaVersion: 1,
-      recordKind: "veroxa_release_initialization",
-      state: "seed_pending",
-    };
-    if (validate(v1WithInitialization)) {
-      failures.push(
-        "canonical JSON Schema accepts a v1 contract with a v2 initialization record.",
-      );
-    }
     const materializedSeed = structuredClone(releaseContractValue);
     materializedSeed.schemaVersion = 2;
     const controller = isObject(materializedSeed.controllerAuthority)
@@ -289,23 +280,73 @@ try {
         "canonical JSON Schema accepts an initialized v2 contract without a durable high-water.",
       );
     }
-    const liveAuthority = isObject(releaseContractValue.mutableStateAuthority)
-      ? releaseContractValue.mutableStateAuthority
+    const fixtureHead = "1".repeat(40);
+    const legacyHighWater = {
+      runId: 1,
+      runAttempt: 1,
+      checkRunId: 1,
+      artifactId: 1,
+      artifactName:
+        `veroxa-release-checkpoint-v1-${String(materializedSeed.releaseId)}-` +
+        `${fixtureHead}-1-1`,
+      artifactDigest: `sha256:${"a".repeat(64)}`,
+      headSha: fixtureHead,
+      contractSha256: "b".repeat(64),
+      eventCount: 1,
+      finalCommentId: 1,
+      finalEventSha256: "c".repeat(64),
+    };
+    const validV1Contract = structuredClone(materializedSeed);
+    validV1Contract.schemaVersion = 1;
+    delete validV1Contract.initialization;
+    const v1Controller = isObject(validV1Contract.controllerAuthority)
+      ? validV1Contract.controllerAuthority
       : {};
-    const liveHighWater = isObject(
-      liveAuthority.durableCheckpointHighWater,
-    )
-      ? liveAuthority.durableCheckpointHighWater
+    v1Controller.bootstrapOwnerEventsAllowedThroughMerge = true;
+    validV1Contract.controllerAuthority = v1Controller;
+    const validV1Authority = isObject(validV1Contract.mutableStateAuthority)
+      ? validV1Contract.mutableStateAuthority
       : {};
-    const v1SplitHighWater = structuredClone(releaseContractValue);
-    const v1SplitAuthority = isObject(
-      v1SplitHighWater.mutableStateAuthority,
-    )
+    validV1Authority.durableCheckpointHighWater = legacyHighWater;
+    validV1Contract.mutableStateAuthority = validV1Authority;
+    if (!validate(validV1Contract)) {
+      failures.push(
+        `canonical JSON Schema rejects a complete v1 fixture: ${ajv.errorsText(validate.errors, { separator: "; " })}`,
+      );
+    }
+    try {
+      parseReleaseContract(validV1Contract);
+    } catch (error) {
+      failures.push(
+        `runtime parser rejects a complete v1 fixture: ${String(error)}`,
+      );
+    }
+    const v1WithInitialization = structuredClone(validV1Contract);
+    v1WithInitialization.initialization = {
+      schemaVersion: 1,
+      recordKind: "veroxa_release_initialization",
+      state: "seed_pending",
+    };
+    if (validate(v1WithInitialization)) {
+      failures.push(
+        "canonical JSON Schema accepts a v1 contract with a v2 initialization record.",
+      );
+    }
+    try {
+      parseReleaseContract(v1WithInitialization);
+      failures.push(
+        "runtime parser accepts a v1 contract with a v2 initialization record.",
+      );
+    } catch {
+      // Expected.
+    }
+    const v1SplitHighWater = structuredClone(validV1Contract);
+    const v1SplitAuthority = isObject(v1SplitHighWater.mutableStateAuthority)
       ? v1SplitHighWater.mutableStateAuthority
       : {};
-    const v1SplitPin = structuredClone(liveHighWater);
-    const legacyHead =
-      typeof v1SplitPin.headSha === "string" ? v1SplitPin.headSha : "";
+    const v1SplitPin: Record<string, unknown> =
+      structuredClone(legacyHighWater);
+    const legacyHead = legacyHighWater.headSha;
     delete v1SplitPin.headSha;
     v1SplitPin.workflowHeadSha = legacyHead;
     v1SplitPin.releaseCandidateHeadSha = legacyHead;
@@ -355,7 +396,7 @@ try {
     )
       ? initializedV2Legacy.mutableStateAuthority
       : {};
-    initializedV2LegacyAuthority.durableCheckpointHighWater = liveHighWater;
+    initializedV2LegacyAuthority.durableCheckpointHighWater = legacyHighWater;
     initializedV2Legacy.mutableStateAuthority = initializedV2LegacyAuthority;
     if (validate(initializedV2Legacy)) {
       failures.push(
@@ -800,10 +841,14 @@ if (contract) {
     blocker: null,
   };
   const issueBody = `<!-- ${releaseLedgerMarker} -->\nRelease ID: \`${contract.releaseId}\``;
+  const legacyContract = structuredClone(contract);
+  delete legacyContract.initialization;
   const testContract = {
-    ...contract,
+    ...legacyContract,
+    schemaVersion: 1 as const,
     controllerAuthority: {
       ...contract.controllerAuthority,
+      bootstrapOwnerEventsAllowedThroughMerge: true,
       controllerRequiredAfterMerge: false,
     },
     mutableStateAuthority: {
@@ -818,6 +863,21 @@ if (contract) {
         finalCommentId: 9000,
         finalEventSha256: releaseEventSha256(genesis),
         checkpointContinuityStartedAt: contract.createdAt,
+      },
+      durableCheckpointHighWater: {
+        runId: 1,
+        runAttempt: 1,
+        checkRunId: 1,
+        artifactId: 1,
+        artifactName:
+          `veroxa-release-checkpoint-v1-${contract.releaseId}-` +
+          `${candidate}-1-1`,
+        artifactDigest: `sha256:${"a".repeat(64)}`,
+        headSha: candidate,
+        contractSha256: "b".repeat(64),
+        eventCount: 1,
+        finalCommentId: 9000,
+        finalEventSha256: releaseEventSha256(genesis),
       },
     },
   };
@@ -847,6 +907,126 @@ if (contract) {
     rawComment(built, 9001, built.occurredAt),
     rawComment(reviewed, 9002, reviewed.occurredAt),
   ];
+  const anchoredTestContract = structuredClone(testContract);
+  anchoredTestContract.mutableStateAuthority.durablePrefixAnchor = {
+    eventCount: 2,
+    finalCommentId: 9001,
+    finalEventSha256: releaseEventSha256(built),
+    checkpointContinuityStartedAt: contract.createdAt,
+  };
+  anchoredTestContract.mutableStateAuthority.durableCheckpointHighWater = {
+    ...anchoredTestContract.mutableStateAuthority.durableCheckpointHighWater!,
+    eventCount: 2,
+    finalCommentId: 9001,
+    finalEventSha256: releaseEventSha256(built),
+  };
+  let strictHistoricalPrefixRejected = false;
+  try {
+    validateReleaseLedger(
+      anchoredTestContract,
+      issue,
+      validComments.slice(0, 1),
+    );
+  } catch {
+    strictHistoricalPrefixRejected = true;
+  }
+  must(
+    strictHistoricalPrefixRejected,
+    "Strict ledger validation accepted a prefix before its durable anchor.",
+  );
+  try {
+    const historicalPrefix = validateHistoricalReleaseLedgerPrefix(
+      anchoredTestContract,
+      issue,
+      validComments.slice(0, 1),
+    );
+    must(
+      historicalPrefix.eventCount === 1 &&
+        historicalPrefix.lastEventSha256 === releaseEventSha256(genesis),
+      "Historical ledger-prefix validation derived the wrong predecessor tail.",
+    );
+  } catch (error) {
+    failures.push(
+      `Historical prefix before a durable anchor was rejected: ${String(error)}`,
+    );
+  }
+  const wrongAnchoredTestContract = structuredClone(anchoredTestContract);
+  wrongAnchoredTestContract.mutableStateAuthority.durablePrefixAnchor = {
+    ...wrongAnchoredTestContract.mutableStateAuthority.durablePrefixAnchor,
+    finalCommentId: 9999,
+  };
+  let reachedWrongAnchorRejected = false;
+  try {
+    validateHistoricalReleaseLedgerPrefix(
+      wrongAnchoredTestContract,
+      issue,
+      validComments.slice(0, 2),
+    );
+  } catch {
+    reachedWrongAnchorRejected = true;
+  }
+  must(
+    reachedWrongAnchorRejected,
+    "Historical ledger-prefix validation bypassed an anchor it had reached.",
+  );
+  try {
+    const reachedAnchor = validateHistoricalReleaseLedgerPrefix(
+      anchoredTestContract,
+      issue,
+      validComments.slice(0, 2),
+    );
+    must(
+      reachedAnchor.eventCount === 2 &&
+        reachedAnchor.lastEventSha256 === releaseEventSha256(built),
+      "Historical ledger-prefix validation derived the wrong reached anchor.",
+    );
+  } catch (error) {
+    failures.push(
+      `Historical prefix rejected its exact reached anchor: ${String(error)}`,
+    );
+  }
+  const wrongHashAnchoredTestContract = structuredClone(anchoredTestContract);
+  wrongHashAnchoredTestContract.mutableStateAuthority.durablePrefixAnchor = {
+    ...wrongHashAnchoredTestContract.mutableStateAuthority.durablePrefixAnchor,
+    finalEventSha256: "f".repeat(64),
+  };
+  let reachedWrongAnchorHashRejected = false;
+  try {
+    validateHistoricalReleaseLedgerPrefix(
+      wrongHashAnchoredTestContract,
+      issue,
+      validComments.slice(0, 2),
+    );
+  } catch {
+    reachedWrongAnchorHashRejected = true;
+  }
+  must(
+    reachedWrongAnchorHashRejected,
+    "Historical ledger-prefix validation bypassed a reached anchor hash mismatch.",
+  );
+  const tamperedHistoricalComments = [
+    {
+      ...validComments[0]!,
+      body: validComments[0]!.body.replace(
+        '"status": "WORKING"',
+        '"status": "BLOCKED"',
+      ),
+    },
+  ];
+  let tamperedHistoricalPrefixRejected = false;
+  try {
+    validateHistoricalReleaseLedgerPrefix(
+      anchoredTestContract,
+      issue,
+      tamperedHistoricalComments,
+    );
+  } catch {
+    tamperedHistoricalPrefixRejected = true;
+  }
+  must(
+    tamperedHistoricalPrefixRejected,
+    "Historical ledger-prefix validation accepted a tampered event.",
+  );
   let validTail: ReturnType<typeof createReleaseLedgerTailCommitment> | null =
     null;
   try {
@@ -1036,6 +1216,87 @@ if (contract) {
       nextSafeAction: "Repair the fixture and bind the replacement evidence.",
     },
   };
+  const replacementHead = "d".repeat(40);
+  const pinnedCandidateReplacementBlocker: ReleaseTransitionEvent = {
+    ...builtBlocked,
+    evidence: [
+      {
+        kind: "failure_record",
+        url:
+          `https://github.com/${testContract.mutableStateAuthority.repository}/commit/` +
+          replacementHead,
+        description: "Exact replacement candidate fixture.",
+        digest: null,
+      },
+    ],
+  };
+  const builtPrefixState = {
+    currentGate: "built" as const,
+    candidateHead: candidate,
+  };
+  must(
+    releaseEventCandidateMatchesExpectedHead(
+      testContract.mutableStateAuthority.repository,
+      replacementHead,
+      pinnedCandidateReplacementBlocker,
+      builtPrefixState,
+    ),
+    "Pinned-candidate replacement blocker did not bind its exact intended head.",
+  );
+  must(
+    !releaseEventCandidateMatchesExpectedHead(
+      testContract.mutableStateAuthority.repository,
+      replacementHead,
+      {
+        ...pinnedCandidateReplacementBlocker,
+        evidence: [
+          evidence(
+            "failure_record",
+            "Unbound replacement candidate fixture.",
+          ),
+        ],
+      },
+      builtPrefixState,
+    ),
+    "Pinned-candidate replacement blocker accepted unbound failure evidence.",
+  );
+  must(
+    !releaseEventCandidateMatchesExpectedHead(
+      testContract.mutableStateAuthority.repository,
+      replacementHead,
+      {
+        ...pinnedCandidateReplacementBlocker,
+        status: "WORKING",
+        blocker: null,
+      },
+      builtPrefixState,
+    ),
+    "Working recovery retained the old candidate instead of the intended head.",
+  );
+  must(
+    !releaseEventCandidateMatchesExpectedHead(
+      testContract.mutableStateAuthority.repository,
+      replacementHead,
+      {
+        ...pinnedCandidateReplacementBlocker,
+        evidence: [
+          ...pinnedCandidateReplacementBlocker.evidence,
+          ...pinnedCandidateReplacementBlocker.evidence,
+        ],
+      },
+      builtPrefixState,
+    ),
+    "Pinned-candidate replacement blocker accepted duplicate failure records.",
+  );
+  must(
+    releaseEventCandidateMatchesExpectedHead(
+      testContract.mutableStateAuthority.repository,
+      candidate,
+      built,
+      { currentGate: "planned", candidateHead: null },
+    ),
+    "Normal release event did not bind its exact intended candidate.",
+  );
   const directReviewAfterBlocked: ReleaseTransitionEvent = {
     ...reviewed,
     sequence: 3,
@@ -1714,6 +1975,8 @@ if (contract) {
   const liveMainDescendant = "e".repeat(40);
   const postmergeTail = {
     ...ledgerTail,
+    releaseId: "release-controller-v1-20260826",
+    issueNumber: 222,
     eventCount: 12,
     finalCommentId: 5420576281,
     finalEventSha256: "f".repeat(64),
@@ -1754,6 +2017,8 @@ if (contract) {
     ...checkpointFixture,
     release: {
       ...checkpointFixture.release,
+      releaseId: "release-controller-v1-20260826",
+      ledger: "https://github.com/farazmunirgohar-vxa/Veroxa/issues/222",
       ledgerTail: postmergeTail,
     },
     git: {
@@ -1791,7 +2056,35 @@ if (contract) {
   });
   expectCheckpointReject("PR-224 moved-main checkpoint", {
     ...oneTimeCheckpoint,
-    admission: { ...oneTimeAdmission, pullRequestNumber: 224 },
+    admission: {
+      ...oneTimeAdmission,
+      pullRequestNumber: 224,
+      postmergeBinding: {
+        ...oneTimeAdmission.postmergeBinding,
+        pullRequestNumber: 224,
+      },
+    },
+  });
+  expectCheckpointReject("non-controller release moved-main checkpoint", {
+    ...oneTimeCheckpoint,
+    release: {
+      ...oneTimeCheckpoint.release,
+      releaseId: "different-release-v1",
+      ledger: "https://github.com/farazmunirgohar-vxa/Veroxa/issues/223",
+      ledgerTail: {
+        ...postmergeTail,
+        releaseId: "different-release-v1",
+        issueNumber: 223,
+      },
+    },
+    admission: {
+      ...oneTimeAdmission,
+      postmergeBinding: {
+        ...oneTimeAdmission.postmergeBinding,
+        releaseId: "different-release-v1",
+        issueNumber: 223,
+      },
+    },
   });
   expectCheckpointReject("moved-main descendant drift", {
     ...oneTimeCheckpoint,
