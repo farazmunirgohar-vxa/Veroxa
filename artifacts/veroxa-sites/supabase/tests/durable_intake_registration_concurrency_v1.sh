@@ -35,8 +35,7 @@ fail() {
 }
 
 for required_command in \
-  createdb date dropdb grep mktemp pg_dump pg_restore psql python3 rm rmdir sed \
-  sleep
+  chmod createdb date docker dropdb grep mktemp psql python3 rm rmdir sed sleep
 do
   command -v "${required_command}" >/dev/null ||
     fail "required command is unavailable: ${required_command}"
@@ -76,8 +75,72 @@ if unquote(value.path.lstrip("/")) != "postgres":
     raise SystemExit("VEROXA_TEST_DATABASE_URL must name the local postgres database")
 PY
 
+# The Supabase CLI database is PostgreSQL 17, while a hosted runner may expose
+# an older host pg_dump/pg_restore. Resolve exactly the one running CLI database
+# container and use its version-matched archive binaries. This also keeps the
+# clone path independent of mutable runner packages or outbound package fetches.
+mapfile -t database_containers < <(
+  docker ps --filter 'name=supabase_db_' --format '{{.ID}}'
+)
+[[ "${#database_containers[@]}" -eq 1 ]] ||
+  fail 'exactly one local Supabase database container is required'
+readonly database_container_id="${database_containers[0]}"
+[[ "${database_container_id}" =~ ^[0-9a-f]{12,64}$ ]] ||
+  fail 'the local Supabase database container identity is malformed'
+
+database_container_readback="$(
+  docker inspect \
+    --format '{{.Name}}|{{.State.Running}}' \
+    "${database_container_id}"
+)" || fail 'the local Supabase database container is unavailable'
+[[ "${database_container_readback}" =~ ^/supabase_db_[A-Za-z0-9_.-]+\|true$ ]] ||
+  fail 'the local Supabase database container readback is not exact'
+
+database_container_ports="$(
+  docker port "${database_container_id}" 5432/tcp
+)" || fail 'the local Supabase database port mapping is unavailable'
+grep -Eq '(^|:)54322$' <<<"${database_container_ports}" ||
+  fail 'the local Supabase database container is not bound to CLI port 54322'
+
 export PGCONNECT_TIMEOUT=5
 export PGAPPNAME='veroxa-t036-concurrency-source-readonly'
+
+source_server_version_num="$({
+  psql \
+    --dbname="${source_database_url}" \
+    --no-psqlrc \
+    --set=ON_ERROR_STOP=1 \
+    --tuples-only \
+    --no-align \
+    --command='show server_version_num'
+} 2>/dev/null)" || fail 'the local Supabase server version is unavailable'
+source_server_version_num="$(
+  sed 's/[[:space:]]//g' <<<"${source_server_version_num}"
+)"
+[[ "${source_server_version_num}" =~ ^[0-9]{6}$ ]] ||
+  fail 'the local Supabase server version is malformed'
+readonly source_server_major="$((10#${source_server_version_num} / 10000))"
+
+container_pg_dump_version="$(
+  docker exec -i "${database_container_id}" pg_dump --version
+)" || fail 'the container-local pg_dump is unavailable'
+[[ "${container_pg_dump_version}" =~ ^pg_dump\ \(PostgreSQL\)\ ([0-9]+)(\.[0-9]+)*$ ]] ||
+  fail 'the container-local pg_dump version is malformed'
+readonly container_pg_dump_major="${BASH_REMATCH[1]}"
+
+container_pg_restore_version="$(
+  docker exec -i "${database_container_id}" pg_restore --version
+)" || fail 'the container-local pg_restore is unavailable'
+[[ "${container_pg_restore_version}" =~ ^pg_restore\ \(PostgreSQL\)\ ([0-9]+)(\.[0-9]+)*$ ]] ||
+  fail 'the container-local pg_restore version is malformed'
+readonly container_pg_restore_major="${BASH_REMATCH[1]}"
+
+[[ "${source_server_major}" == '17' ]] ||
+  fail 'the local Supabase server is not PostgreSQL 17'
+[[ "${container_pg_dump_major}" == "${source_server_major}" ]] ||
+  fail 'container-local pg_dump does not match the source server major version'
+[[ "${container_pg_restore_major}" == "${source_server_major}" ]] ||
+  fail 'container-local pg_restore does not match the source server major version'
 
 source_identity_sql="
   select current_database(), current_user,
@@ -585,12 +648,19 @@ sandbox_created=1
 # loopback-only URL, and no reserved-role membership is created or changed.
 # Subscriptions are intentionally excluded so restoring a test sandbox can
 # never initiate a provider or other outbound database connection.
-PGAPPNAME='veroxa-t036-concurrency-dump' \
+docker exec -i \
+  --env PGAPPNAME='veroxa-t036-concurrency-dump' \
+  --env PGOPTIONS='-c default_transaction_read_only=on' \
+  "${database_container_id}" \
   pg_dump \
-    --dbname="${source_database_url}" \
+    --username=postgres \
+    --dbname=postgres \
+    --no-password \
     --format=custom \
     --no-subscriptions \
-    --file="${database_dump}"
+    >"${database_dump}"
+chmod 600 "${database_dump}"
+[[ -s "${database_dump}" ]] || fail 'the version-matched database dump is empty'
 restore_identity="$({
   PGAPPNAME='veroxa-t036-concurrency-restore-identity' \
     psql \
@@ -613,12 +683,16 @@ restore_identity="$({
 # One transaction makes every restored owner, ACL, RLS policy, event trigger,
 # and data row all-or-nothing. The privileged URL is never used against the
 # source database and is discarded with this process.
-PGAPPNAME='veroxa-t036-concurrency-restore' \
+docker exec -i \
+  --env PGAPPNAME='veroxa-t036-concurrency-restore' \
+  "${database_container_id}" \
   pg_restore \
-    --dbname="${sandbox_restore_database_url}" \
+    --username=supabase_admin \
+    --dbname="${sandbox_database}" \
+    --no-password \
     --exit-on-error \
     --single-transaction \
-    "${database_dump}"
+    <"${database_dump}"
 
 export PGAPPNAME='veroxa-t036-concurrency-sandbox'
 
