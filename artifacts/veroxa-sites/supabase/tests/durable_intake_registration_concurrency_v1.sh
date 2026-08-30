@@ -437,10 +437,9 @@ source_identity="$({
 # the extension there would fail before the T036 proof can run. Bind its exact
 # source identity before the dump; the clone pipeline excludes only this
 # platform extension and its dedicated cron schema boundary. The exact TOC
-# comparison below proves that the schema selector removes only the cron
-# schema ACL and its three scoped default ACLs, while the final readback proves
-# the source extension, schema, and ACL inventory did not change during the
-# disposable proof.
+# exact use-list below removes only its three scoped default ACLs, while the
+# final readback proves the source extension, schema, and ACL inventory did not
+# change during the disposable proof.
 source_pg_cron_identity_sql="
   select extension.extname, extension.extversion,
     extension_namespace.nspname, owner_role.rolname,
@@ -619,7 +618,10 @@ readonly session_database_url="${session_url_parts[0]}"
 run_directory="$(mktemp -d "${TMPDIR:-/tmp}/veroxa-t036-concurrency.XXXXXXXX")"
 readonly database_dump="${run_directory}/database.dump"
 readonly database_toc="${run_directory}/database.toc"
-readonly database_cron_filtered_toc="${run_directory}/database-cron-filtered.toc"
+readonly database_restore_toc="${run_directory}/database-restore.toc"
+readonly container_restore_toc="/tmp/${sandbox_database}.restore.list"
+[[ "${container_restore_toc}" =~ ^/tmp/veroxa_t036_[0-9]+_[0-9]{10,19}\.restore\.list$ ]] ||
+  fail 'the container restore-list path is malformed'
 readonly first_result="${run_directory}/first.json"
 readonly first_error="${run_directory}/first.err"
 readonly second_result="${run_directory}/second.json"
@@ -647,10 +649,20 @@ sandbox_created=0
 authority_sandbox_created=0
 truth_sandbox_created=0
 session_sandbox_created=0
+container_restore_toc_created=0
 cleanup() {
   local original_status=$?
   local cleanup_status=0
   trap - EXIT INT TERM
+
+  if [[ "${container_restore_toc_created}" == '1' ]]; then
+    if [[ "${container_restore_toc}" =~ ^/tmp/veroxa_t036_[0-9]+_[0-9]{10,19}\.restore\.list$ ]]; then
+      docker exec -i "${database_container_id}" \
+        rm -f -- "${container_restore_toc}" >/dev/null 2>&1 || cleanup_status=1
+    else
+      cleanup_status=1
+    fi
+  fi
 
   if [[ "${session_sandbox_created}" == '1' ]]; then
     if [[ "${session_database}" =~ ^veroxa_t036_session_[0-9]+_[0-9]{10,19}$ ]]; then
@@ -705,7 +717,7 @@ cleanup() {
   fi
 
   rm -f \
-    "${database_dump}" "${database_toc}" "${database_cron_filtered_toc}" \
+    "${database_dump}" "${database_toc}" "${database_restore_toc}" \
     "${first_result}" "${first_error}" \
     "${second_result}" "${second_error}" \
     "${conflict_result}" "${conflict_error}" \
@@ -760,52 +772,82 @@ docker exec -i \
 chmod 600 "${database_dump}"
 [[ -s "${database_dump}" ]] || fail 'the version-matched database dump is empty'
 
-# Use the exact version-matched restore selector against one immutable archive.
-# Compare its complete TOC before and after excluding cron, and refuse the
-# restore unless the entire delta is exactly the source-fingerprinted cron
-# schema ACL plus its three platform default-ACL entries. This proves the
-# schema selector cannot silently discard an unrelated application relation,
-# function, type, ACL, or other object.
+# Derive an exact use-list from the complete version-matched TOC. PostgreSQL's
+# schema-exclusion selector deliberately suppresses otherwise unrelated ACL
+# entries whose dependency cannot be selected safely, so it is too broad for
+# this proof. Comment out only the three source-fingerprinted cron DEFAULT ACL
+# entries, then prove that the active use-list differs by exactly those three
+# entries and nothing else.
 docker exec -i \
   "${database_container_id}" \
   pg_restore --list \
   <"${database_dump}" \
   >"${database_toc}"
-docker exec -i \
-  "${database_container_id}" \
-  pg_restore --list --exclude-schema=cron \
-  <"${database_dump}" \
-  >"${database_cron_filtered_toc}"
-chmod 600 "${database_toc}" "${database_cron_filtered_toc}"
-[[ -s "${database_toc}" && -s "${database_cron_filtered_toc}" ]] ||
+chmod 600 "${database_toc}"
+[[ -s "${database_toc}" ]] ||
   fail 'the version-matched archive TOC readback is empty'
 
-python3 - "${database_toc}" "${database_cron_filtered_toc}" <<'PY'
+python3 - "${database_toc}" "${database_restore_toc}" <<'PY'
 from collections import Counter
 from pathlib import Path
 import re
 import sys
 
 
+default_acl_pattern = re.compile(
+    r"[0-9]+ [0-9]+ DEFAULT ACL cron "
+    r"DEFAULT PRIVILEGES FOR (TABLES|FUNCTIONS|SEQUENCES) supabase_admin"
+)
+expected_classes = {"TABLES", "FUNCTIONS", "SEQUENCES"}
+
+
+def parse_entry(raw_line: str) -> str | None:
+    line = raw_line.strip()
+    if not line or line.startswith(";"):
+        return None
+    dump_id, separator, entry = line.partition(";")
+    if separator != ";" or not dump_id.isdigit() or not entry.startswith(" "):
+        raise SystemExit("the version-matched archive TOC is malformed")
+    return entry.strip()
+
+
 def read_entries(path: str) -> Counter[str]:
     entries: Counter[str] = Counter()
     for raw_line in Path(path).read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith(";"):
+        entry = parse_entry(raw_line)
+        if entry is None:
             continue
-        dump_id, separator, entry = line.partition(";")
-        if separator != ";" or not dump_id.isdigit() or not entry.startswith(" "):
-            raise SystemExit("the version-matched archive TOC is malformed")
-        entries[entry.strip()] += 1
+        entries[entry] += 1
     if not entries:
         raise SystemExit("the version-matched archive TOC has no entries")
     return entries
 
 
-complete = read_entries(sys.argv[1])
-filtered = read_entries(sys.argv[2])
-added = filtered - complete
-removed = complete - filtered
+source_path = Path(sys.argv[1])
+restore_path = Path(sys.argv[2])
+source_lines = source_path.read_text(encoding="utf-8").splitlines(keepends=True)
+restore_lines: list[str] = []
+commented_classes: set[str] = set()
+for raw_line in source_lines:
+    entry = parse_entry(raw_line)
+    match = default_acl_pattern.fullmatch(entry) if entry is not None else None
+    if match is None:
+        restore_lines.append(raw_line)
+        continue
+    acl_class = match.group(1)
+    if acl_class in commented_classes:
+        raise SystemExit("the cron DEFAULT ACL use-list entry is duplicated")
+    commented_classes.add(acl_class)
+    restore_lines.append(";" + raw_line)
+
+if commented_classes != expected_classes:
+    raise SystemExit("the exact cron DEFAULT ACL use-list entries are unavailable")
+restore_path.write_text("".join(restore_lines), encoding="utf-8")
+
+complete = read_entries(str(source_path))
+selected = read_entries(str(restore_path))
+added = selected - complete
+removed = complete - selected
 
 
 def fail_delta(message: str) -> None:
@@ -829,36 +871,57 @@ def fail_delta(message: str) -> None:
     raise SystemExit(message)
 
 
-if added or sum(removed.values()) != 4:
-    fail_delta("the cron archive selector changed an unexpected TOC entry")
+if added or sum(removed.values()) != 3:
+    fail_delta("the exact restore use-list changed an unexpected TOC entry")
 
-expected_classes = {"TABLES", "FUNCTIONS", "SEQUENCES"}
 observed_classes: set[str] = set()
-schema_acl_pattern = re.compile(
-    r"0 0 ACL - SCHEMA cron supabase_admin"
-)
-default_acl_pattern = re.compile(
-    r"[0-9]+ [0-9]+ DEFAULT ACL cron "
-    r"DEFAULT PRIVILEGES FOR (TABLES|FUNCTIONS|SEQUENCES) supabase_admin"
-)
-schema_acl_seen = False
 for entry, count in removed.items():
     if count != 1:
-        fail_delta("the cron archive selector delta is not exact")
-    if schema_acl_pattern.fullmatch(entry) is not None:
-        if schema_acl_seen:
-            fail_delta("the cron schema ACL selector delta is duplicated")
-        schema_acl_seen = True
-        continue
+        fail_delta("the exact restore use-list delta is not exact")
     match = default_acl_pattern.fullmatch(entry)
     if match is None:
-        fail_delta("the cron archive selector delta is not exact")
+        fail_delta("the exact restore use-list delta is not exact")
     observed_classes.add(match.group(1))
-if not schema_acl_seen:
-    fail_delta("the cron schema ACL selector delta is missing")
 if observed_classes != expected_classes:
-    fail_delta("the cron archive selector did not remove the exact ACL classes")
+    fail_delta("the restore use-list did not remove the exact ACL classes")
 PY
+chmod 600 "${database_restore_toc}"
+[[ -s "${database_restore_toc}" ]] ||
+  fail 'the exact restore use-list is empty'
+
+database_restore_toc_sha256="$({
+  python3 - "${database_restore_toc}" <<'PY'
+from hashlib import sha256
+from pathlib import Path
+import sys
+
+
+print(sha256(Path(sys.argv[1]).read_bytes()).hexdigest())
+PY
+})" || fail 'could not hash the exact restore use-list'
+[[ "${database_restore_toc_sha256}" =~ ^[0-9a-f]{64}$ ]] ||
+  fail 'the exact restore use-list hash is malformed'
+
+docker exec -i "${database_container_id}" \
+  test ! -e "${container_restore_toc}" ||
+  fail 'the container-local restore use-list path is not fresh'
+container_restore_toc_created=1
+docker cp \
+  "${database_restore_toc}" \
+  "${database_container_id}:${container_restore_toc}" >/dev/null ||
+  fail 'could not copy the exact restore use-list into the database container'
+docker exec -i "${database_container_id}" \
+  chmod 600 "${container_restore_toc}" ||
+  fail 'could not protect the container-local restore use-list'
+container_restore_toc_readback="$({
+  docker exec -i "${database_container_id}" \
+    sha256sum -- "${container_restore_toc}"
+})" || fail 'could not hash the container-local restore use-list'
+[[ "${container_restore_toc_readback}" =~ ^([0-9a-f]{64})[[:space:]]+(/tmp/veroxa_t036_[0-9]+_[0-9]{10,19}\.restore\.list)$ ]] ||
+  fail 'the container-local restore use-list readback is malformed'
+[[ "${BASH_REMATCH[1]}" == "${database_restore_toc_sha256}" &&
+  "${BASH_REMATCH[2]}" == "${container_restore_toc}" ]] ||
+  fail 'the container-local restore use-list readback is not exact'
 restore_identity="$({
   PGAPPNAME='veroxa-t036-concurrency-restore-identity' \
     psql \
@@ -888,7 +951,7 @@ docker exec -i \
     --username=supabase_admin \
     --dbname="${sandbox_database}" \
     --no-password \
-    --exclude-schema=cron \
+    --use-list="${container_restore_toc}" \
     --exit-on-error \
     --single-transaction \
     <"${database_dump}"
