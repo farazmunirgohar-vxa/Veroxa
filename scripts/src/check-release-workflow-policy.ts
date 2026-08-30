@@ -1062,7 +1062,7 @@ for (const problem of durableIntakeErratumPolicyFailures(
 }
 must(
   durableIntakeErratumPolicyFailures(
-    durableIntakeErratumSource.replace(
+    durableIntakeErratumSource.replaceAll(
       "pending_async_verification",
       "verified_before_acceptance",
     ),
