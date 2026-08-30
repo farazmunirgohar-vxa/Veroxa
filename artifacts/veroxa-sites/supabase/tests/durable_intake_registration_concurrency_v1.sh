@@ -3235,6 +3235,220 @@ PGAPPNAME='veroxa-t036-truth-drop' \
     "${truth_database}"
 truth_sandbox_created=0
 
+# The production RPC intentionally fails lock waits after five seconds. This
+# disposable concurrency sandbox holds the winning transaction for 12.2 seconds
+# solely to expose all lock edges, so widen only this cloned function's lock
+# budget. Exact proconfig and role-membership readbacks prevent configuration
+# drift; the production migration and source database remain untouched.
+PGAPPNAME='veroxa-t036-rpc-lock-budget-override' \
+  psql \
+    --dbname="${sandbox_database_url}" \
+    --no-psqlrc \
+    --set=ON_ERROR_STOP=1 <<'SQL'
+begin;
+
+do $rpc_grant_membership$
+begin
+  if pg_catalog.current_setting('server_version_num')::integer >= 160000 then
+    execute
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with inherit false granted by postgres';
+    execute
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with set true granted by postgres';
+  else
+    execute
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres';
+  end if;
+end;
+$rpc_grant_membership$;
+
+do $rpc_grant_membership_audit$
+declare
+  owner_oid oid := (
+    select role_record.oid
+    from pg_catalog.pg_roles role_record
+    where role_record.rolname = 'veroxa_durable_intake_rpc_owner_v1'
+  );
+  postgres_oid oid := (
+    select role_record.oid
+    from pg_catalog.pg_roles role_record
+    where role_record.rolname = 'postgres'
+  );
+  version_number integer :=
+    pg_catalog.current_setting('server_version_num')::integer;
+begin
+  if version_number >= 160000 then
+    if (
+      select pg_catalog.count(*)
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_oid
+         or membership.member = owner_oid
+    ) <> 2
+    or not exists (
+      select 1
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_oid
+        and membership.member = postgres_oid
+        and membership.grantor = 10::oid
+        and membership.admin_option
+        and (pg_catalog.to_jsonb(membership)->>'inherit_option')::boolean
+          is false
+        and (pg_catalog.to_jsonb(membership)->>'set_option')::boolean
+          is false
+    )
+    or not exists (
+      select 1
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_oid
+        and membership.member = postgres_oid
+        and membership.grantor = postgres_oid
+        and not membership.admin_option
+        and (pg_catalog.to_jsonb(membership)->>'inherit_option')::boolean
+          is false
+        and (pg_catalog.to_jsonb(membership)->>'set_option')::boolean
+          is true
+    ) then
+      raise exception 't036_concurrency_rpc_owner_bridge_not_exact';
+    end if;
+  elsif (
+    select pg_catalog.count(*)
+    from pg_catalog.pg_auth_members membership
+    where membership.roleid = owner_oid
+       or membership.member = owner_oid
+  ) <> 1
+  or not exists (
+    select 1
+    from pg_catalog.pg_auth_members membership
+    where membership.roleid = owner_oid
+      and membership.member = postgres_oid
+      and membership.grantor = postgres_oid
+      and not membership.admin_option
+  ) then
+    raise exception 't036_concurrency_rpc_owner_bridge_not_exact';
+  end if;
+end;
+$rpc_grant_membership_audit$;
+
+do $t036_rpc_lock_config_override_before$
+declare
+  normalized_config text[];
+begin
+  select pg_catalog.array_agg(
+    pg_catalog.lower(config_setting.setting)
+    order by pg_catalog.lower(config_setting.setting)
+  )
+  into normalized_config
+  from pg_catalog.pg_proc rpc
+  cross join lateral pg_catalog.unnest(
+    coalesce(rpc.proconfig, '{}'::text[])
+  ) config_setting(setting)
+  where rpc.oid = pg_catalog.to_regprocedure(
+    'public.veroxa_register_durable_intake_v1(uuid,text)'
+  );
+
+  if normalized_config is distinct from array[
+    'lock_timeout=5s',
+    'search_path=pg_catalog',
+    'statement_timeout=30s',
+    'timezone=utc'
+  ]::text[] then
+    raise exception 't036_concurrency_rpc_override_original_config_mismatch';
+  end if;
+end;
+$t036_rpc_lock_config_override_before$;
+
+set local role veroxa_durable_intake_rpc_owner_v1;
+alter function public.veroxa_register_durable_intake_v1(uuid, text)
+  set lock_timeout = '25s';
+reset role;
+
+do $t036_rpc_lock_config_override_after$
+declare
+  normalized_config text[];
+begin
+  select pg_catalog.array_agg(
+    pg_catalog.lower(config_setting.setting)
+    order by pg_catalog.lower(config_setting.setting)
+  )
+  into normalized_config
+  from pg_catalog.pg_proc rpc
+  cross join lateral pg_catalog.unnest(
+    coalesce(rpc.proconfig, '{}'::text[])
+  ) config_setting(setting)
+  where rpc.oid = pg_catalog.to_regprocedure(
+    'public.veroxa_register_durable_intake_v1(uuid,text)'
+  );
+
+  if normalized_config is distinct from array[
+    'lock_timeout=25s',
+    'search_path=pg_catalog',
+    'statement_timeout=30s',
+    'timezone=utc'
+  ]::text[] then
+    raise exception 't036_concurrency_rpc_override_readback_mismatch';
+  end if;
+end;
+$t036_rpc_lock_config_override_after$;
+
+do $rpc_grant_membership_cleanup$
+begin
+  if pg_catalog.current_setting('server_version_num')::integer >= 160000 then
+    execute
+      'revoke veroxa_durable_intake_rpc_owner_v1 from postgres granted by postgres';
+  else
+    execute
+      'revoke veroxa_durable_intake_rpc_owner_v1 from postgres';
+  end if;
+end;
+$rpc_grant_membership_cleanup$;
+
+do $rpc_grant_membership_final_audit$
+declare
+  owner_oid oid := (
+    select role_record.oid
+    from pg_catalog.pg_roles role_record
+    where role_record.rolname = 'veroxa_durable_intake_rpc_owner_v1'
+  );
+  postgres_oid oid := (
+    select role_record.oid
+    from pg_catalog.pg_roles role_record
+    where role_record.rolname = 'postgres'
+  );
+begin
+  if pg_catalog.current_setting('server_version_num')::integer >= 160000 then
+    if (
+      select pg_catalog.count(*)
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_oid
+         or membership.member = owner_oid
+    ) <> 1
+    or not exists (
+      select 1
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_oid
+        and membership.member = postgres_oid
+        and membership.grantor = 10::oid
+        and membership.admin_option
+        and (pg_catalog.to_jsonb(membership)->>'inherit_option')::boolean
+          is false
+        and (pg_catalog.to_jsonb(membership)->>'set_option')::boolean
+          is false
+    ) then
+      raise exception 't036_concurrency_rpc_owner_bridge_leaked';
+    end if;
+  elsif exists (
+    select 1
+    from pg_catalog.pg_auth_members membership
+    where membership.roleid = owner_oid
+       or membership.member = owner_oid
+  ) then
+    raise exception 't036_concurrency_rpc_owner_bridge_leaked';
+  end if;
+end;
+$rpc_grant_membership_final_audit$;
+
+commit;
+SQL
+
 gate_at="$({
   psql \
     --dbname="${sandbox_database_url}" \
@@ -3270,9 +3484,9 @@ run_registration() {
       --set=registration_request_sha256="${registration_request_sha256}" \
       --set=gate_at="${gate_at}" >"${output_path}" 2>"${error_path}" <<'SQL'
 \o /dev/null
-set statement_timeout = '20s';
-set lock_timeout = '15s';
-set idle_in_transaction_session_timeout = '20s';
+set statement_timeout = '30s';
+set lock_timeout = '25s';
+set idle_in_transaction_session_timeout = '30s';
 set role authenticated;
 select pg_catalog.set_config(
   'request.jwt.claims',
@@ -3743,11 +3957,23 @@ set -e
 if [[ "${first_status}" -ne 0 || "${second_status}" -ne 0 ||
   "${session_revoker_status}" -ne 0 ||
   "${revoker_status}" -ne 0 || "${truth_revoker_status}" -ne 0 ]]; then
-  sed -n '1,80p' "${first_error}" >&2
-  sed -n '1,80p' "${second_error}" >&2
-  sed -n '1,80p' "${session_revoker_error}" >&2
-  sed -n '1,80p' "${revoker_error}" >&2
-  sed -n '1,80p' "${truth_revoker_error}" >&2
+  {
+    printf 'registration_first_status=%s\n' "${first_status}"
+    printf 'registration_second_status=%s\n' "${second_status}"
+    printf 'session_revoker_status=%s\n' "${session_revoker_status}"
+    printf 'authority_revoker_status=%s\n' "${revoker_status}"
+    printf 'truth_revoker_status=%s\n' "${truth_revoker_status}"
+    printf '%s\n' 'registration_first_error:'
+    sed -n '1,80p' "${first_error}"
+    printf '%s\n' 'registration_second_error:'
+    sed -n '1,80p' "${second_error}"
+    printf '%s\n' 'session_revoker_error:'
+    sed -n '1,80p' "${session_revoker_error}"
+    printf '%s\n' 'authority_revoker_error:'
+    sed -n '1,80p' "${revoker_error}"
+    printf '%s\n' 'truth_revoker_error:'
+    sed -n '1,80p' "${truth_revoker_error}"
+  } >&2
   fail 'a registration, authority, or truth-lock concurrency session failed'
 fi
 [[ ! -s "${first_error}" && ! -s "${second_error}" &&
@@ -3766,6 +3992,217 @@ grep -Fxq 'authority_revoker_rolled_back' "${revoker_result}" ||
   fail 'the authority mutation did not complete and roll back exactly once'
 grep -Fxq 'truth_revoker_rolled_back' "${truth_revoker_result}" ||
   fail 'the truth writer did not complete and roll back exactly once'
+
+# Restore the cloned RPC's exact production lock budget before any later
+# replay or conflict proof, then verify no temporary SET-role bridge remains.
+PGAPPNAME='veroxa-t036-rpc-lock-budget-restore' \
+  psql \
+    --dbname="${sandbox_database_url}" \
+    --no-psqlrc \
+    --set=ON_ERROR_STOP=1 <<'SQL'
+begin;
+
+do $rpc_grant_membership$
+begin
+  if pg_catalog.current_setting('server_version_num')::integer >= 160000 then
+    execute
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with inherit false granted by postgres';
+    execute
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with set true granted by postgres';
+  else
+    execute
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres';
+  end if;
+end;
+$rpc_grant_membership$;
+
+do $rpc_grant_membership_audit$
+declare
+  owner_oid oid := (
+    select role_record.oid
+    from pg_catalog.pg_roles role_record
+    where role_record.rolname = 'veroxa_durable_intake_rpc_owner_v1'
+  );
+  postgres_oid oid := (
+    select role_record.oid
+    from pg_catalog.pg_roles role_record
+    where role_record.rolname = 'postgres'
+  );
+  version_number integer :=
+    pg_catalog.current_setting('server_version_num')::integer;
+begin
+  if version_number >= 160000 then
+    if (
+      select pg_catalog.count(*)
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_oid
+         or membership.member = owner_oid
+    ) <> 2
+    or not exists (
+      select 1
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_oid
+        and membership.member = postgres_oid
+        and membership.grantor = 10::oid
+        and membership.admin_option
+        and (pg_catalog.to_jsonb(membership)->>'inherit_option')::boolean
+          is false
+        and (pg_catalog.to_jsonb(membership)->>'set_option')::boolean
+          is false
+    )
+    or not exists (
+      select 1
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_oid
+        and membership.member = postgres_oid
+        and membership.grantor = postgres_oid
+        and not membership.admin_option
+        and (pg_catalog.to_jsonb(membership)->>'inherit_option')::boolean
+          is false
+        and (pg_catalog.to_jsonb(membership)->>'set_option')::boolean
+          is true
+    ) then
+      raise exception 't036_concurrency_rpc_owner_bridge_not_exact';
+    end if;
+  elsif (
+    select pg_catalog.count(*)
+    from pg_catalog.pg_auth_members membership
+    where membership.roleid = owner_oid
+       or membership.member = owner_oid
+  ) <> 1
+  or not exists (
+    select 1
+    from pg_catalog.pg_auth_members membership
+    where membership.roleid = owner_oid
+      and membership.member = postgres_oid
+      and membership.grantor = postgres_oid
+      and not membership.admin_option
+  ) then
+    raise exception 't036_concurrency_rpc_owner_bridge_not_exact';
+  end if;
+end;
+$rpc_grant_membership_audit$;
+
+do $t036_rpc_lock_config_restore_before$
+declare
+  normalized_config text[];
+begin
+  select pg_catalog.array_agg(
+    pg_catalog.lower(config_setting.setting)
+    order by pg_catalog.lower(config_setting.setting)
+  )
+  into normalized_config
+  from pg_catalog.pg_proc rpc
+  cross join lateral pg_catalog.unnest(
+    coalesce(rpc.proconfig, '{}'::text[])
+  ) config_setting(setting)
+  where rpc.oid = pg_catalog.to_regprocedure(
+    'public.veroxa_register_durable_intake_v1(uuid,text)'
+  );
+
+  if normalized_config is distinct from array[
+    'lock_timeout=25s',
+    'search_path=pg_catalog',
+    'statement_timeout=30s',
+    'timezone=utc'
+  ]::text[] then
+    raise exception 't036_concurrency_rpc_restore_original_config_mismatch';
+  end if;
+end;
+$t036_rpc_lock_config_restore_before$;
+
+set local role veroxa_durable_intake_rpc_owner_v1;
+alter function public.veroxa_register_durable_intake_v1(uuid, text)
+  set lock_timeout = '5s';
+reset role;
+
+do $t036_rpc_lock_config_restore_after$
+declare
+  normalized_config text[];
+begin
+  select pg_catalog.array_agg(
+    pg_catalog.lower(config_setting.setting)
+    order by pg_catalog.lower(config_setting.setting)
+  )
+  into normalized_config
+  from pg_catalog.pg_proc rpc
+  cross join lateral pg_catalog.unnest(
+    coalesce(rpc.proconfig, '{}'::text[])
+  ) config_setting(setting)
+  where rpc.oid = pg_catalog.to_regprocedure(
+    'public.veroxa_register_durable_intake_v1(uuid,text)'
+  );
+
+  if normalized_config is distinct from array[
+    'lock_timeout=5s',
+    'search_path=pg_catalog',
+    'statement_timeout=30s',
+    'timezone=utc'
+  ]::text[] then
+    raise exception 't036_concurrency_rpc_restore_readback_mismatch';
+  end if;
+end;
+$t036_rpc_lock_config_restore_after$;
+
+do $rpc_grant_membership_cleanup$
+begin
+  if pg_catalog.current_setting('server_version_num')::integer >= 160000 then
+    execute
+      'revoke veroxa_durable_intake_rpc_owner_v1 from postgres granted by postgres';
+  else
+    execute
+      'revoke veroxa_durable_intake_rpc_owner_v1 from postgres';
+  end if;
+end;
+$rpc_grant_membership_cleanup$;
+
+do $rpc_grant_membership_final_audit$
+declare
+  owner_oid oid := (
+    select role_record.oid
+    from pg_catalog.pg_roles role_record
+    where role_record.rolname = 'veroxa_durable_intake_rpc_owner_v1'
+  );
+  postgres_oid oid := (
+    select role_record.oid
+    from pg_catalog.pg_roles role_record
+    where role_record.rolname = 'postgres'
+  );
+begin
+  if pg_catalog.current_setting('server_version_num')::integer >= 160000 then
+    if (
+      select pg_catalog.count(*)
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_oid
+         or membership.member = owner_oid
+    ) <> 1
+    or not exists (
+      select 1
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_oid
+        and membership.member = postgres_oid
+        and membership.grantor = 10::oid
+        and membership.admin_option
+        and (pg_catalog.to_jsonb(membership)->>'inherit_option')::boolean
+          is false
+        and (pg_catalog.to_jsonb(membership)->>'set_option')::boolean
+          is false
+    ) then
+      raise exception 't036_concurrency_rpc_owner_bridge_leaked';
+    end if;
+  elsif exists (
+    select 1
+    from pg_catalog.pg_auth_members membership
+    where membership.roleid = owner_oid
+       or membership.member = owner_oid
+  ) then
+    raise exception 't036_concurrency_rpc_owner_bridge_leaked';
+  end if;
+end;
+$rpc_grant_membership_final_audit$;
+
+commit;
+SQL
 
 psql \
   --dbname="${sandbox_database_url}" \
