@@ -1437,9 +1437,15 @@ select pg_catalog.set_config(
   true
 );
 
+-- Bind all fixture chronology fields to one database-clock instant. PostgreSQL
+-- column defaults use transaction-start time, so mixing them with a later
+-- clock_timestamp() would deliberately construct an ineligible truth row.
+select pg_catalog.clock_timestamp() as truth_fixture_at
+\gset
 insert into public.veroxa_restaurant_truth_fields (
   id, restaurant_id, field_key, section, value_json, status, source,
-  is_current, owner_confirmed_by, owner_confirmed_at, supersedes_id, created_by
+  is_current, owner_confirmed_by, owner_confirmed_at, supersedes_id, created_by,
+  created_at, updated_at
 ) values (
   :'association_truth_id'::uuid,
   :'tenant_id'::uuid,
@@ -1450,9 +1456,11 @@ insert into public.veroxa_restaurant_truth_fields (
   'owner',
   true,
   :'truth_confirmer_id'::uuid,
-  pg_catalog.clock_timestamp(),
+  :'truth_fixture_at'::timestamptz,
   null,
-  :'truth_confirmer_id'::uuid
+  :'truth_confirmer_id'::uuid,
+  :'truth_fixture_at'::timestamptz,
+  :'truth_fixture_at'::timestamptz
 );
 
 -- This unrelated same-restaurant row is the inherited-trigger lock probe. The
@@ -1461,7 +1469,8 @@ insert into public.veroxa_restaurant_truth_fields (
 -- aa_veroxa_truth_restaurant_lock_v4, not the RPC's menu-row SHARE lock.
 insert into public.veroxa_restaurant_truth_fields (
   id, restaurant_id, field_key, section, value_json, status, source,
-  is_current, owner_confirmed_by, owner_confirmed_at, supersedes_id, created_by
+  is_current, owner_confirmed_by, owner_confirmed_at, supersedes_id, created_by,
+  created_at, updated_at
 ) values (
   :'association_truth_probe_id'::uuid,
   :'tenant_id'::uuid,
@@ -1472,10 +1481,34 @@ insert into public.veroxa_restaurant_truth_fields (
   'owner',
   true,
   :'truth_confirmer_id'::uuid,
-  pg_catalog.clock_timestamp(),
+  :'truth_fixture_at'::timestamptz,
   null,
-  :'truth_confirmer_id'::uuid
+  :'truth_confirmer_id'::uuid,
+  :'truth_fixture_at'::timestamptz,
+  :'truth_fixture_at'::timestamptz
 );
+
+-- Prove both independent truth fixtures have exact, eligible chronology before
+-- any registration or concurrent writer can observe them.
+select
+  pg_catalog.count(*) = 2
+  and pg_catalog.bool_and(
+    truth.owner_confirmed_at = :'truth_fixture_at'::timestamptz
+    and truth.created_at = :'truth_fixture_at'::timestamptz
+    and truth.updated_at = :'truth_fixture_at'::timestamptz
+    and truth.owner_confirmed_at <= pg_catalog.clock_timestamp()
+  ) as truth_fixture_timestamps_exact
+from public.veroxa_restaurant_truth_fields truth
+where truth.restaurant_id = :'tenant_id'::uuid
+  and truth.id in (
+    :'association_truth_id'::uuid,
+    :'association_truth_probe_id'::uuid
+  )
+\gset
+\if :truth_fixture_timestamps_exact
+\else
+  \quit 3
+\endif
 
 -- Restore the setup session before creating the remaining synthetic graph.
 select pg_catalog.set_config('request.jwt.claim.sub', '', true);
@@ -2937,14 +2970,14 @@ select public.veroxa_register_durable_intake_v1(
 \endif
 SQL
 
-grep -Fxq 'authority_sqlstate=42501' "${authority_result}" || {
-  sed -n '1,80p' "${authority_result}" >&2
-  fail 'authority-first registration did not return sanitized SQLSTATE 42501'
-}
 grep -Eq '^ERROR: +durable_intake_registration_unavailable$' \
   "${authority_error}" || {
   sed -n '1,80p' "${authority_error}" >&2
   fail 'authority-first registration exposed a non-sanitized failure'
+}
+grep -Fxq 'authority_sqlstate=42501' "${authority_result}" || {
+  sed -n '1,80p' "${authority_result}" >&2
+  fail 'authority-first registration did not return sanitized SQLSTATE 42501'
 }
 
 authority_zero_graph="$({
@@ -3045,9 +3078,13 @@ where id = :'association_truth_id'::uuid
   and is_current
   and owner_confirmed_by = :'truth_confirmer_id'::uuid;
 \o
+with truth_revision_clock as materialized (
+  select pg_catalog.clock_timestamp() as recorded_at
+)
 insert into public.veroxa_restaurant_truth_fields (
   id, restaurant_id, field_key, section, value_json, status, source,
-  is_current, owner_confirmed_by, owner_confirmed_at, supersedes_id, created_by
+  is_current, owner_confirmed_by, owner_confirmed_at, supersedes_id, created_by,
+  created_at, updated_at
 )
 select
   :'association_truth_successor_id'::uuid,
@@ -3059,10 +3096,13 @@ select
   'owner',
   true,
   old_truth.owner_confirmed_by,
-  pg_catalog.clock_timestamp(),
+  truth_revision_clock.recorded_at,
   old_truth.id,
-  :'truth_confirmer_id'::uuid
+  :'truth_confirmer_id'::uuid,
+  truth_revision_clock.recorded_at,
+  truth_revision_clock.recorded_at
 from public.veroxa_restaurant_truth_fields old_truth
+cross join truth_revision_clock
 where old_truth.id = :'association_truth_id'::uuid
   and old_truth.restaurant_id = :'tenant_id'::uuid
   and not old_truth.is_current
@@ -3157,8 +3197,27 @@ select
   and (select pg_catalog.count(*) from veroxa_private.durable_intake_upload_state_transitions_v1 where to_state = 'accepted') = 0
   and (select state from veroxa_private.durable_intake_upload_sessions_v1 where id = :'upload_session_id'::uuid) = 'stored_pending_intake'
   and (select state_version from veroxa_private.durable_intake_upload_sessions_v1 where id = :'upload_session_id'::uuid) = 2
-  and (select not is_current and status = 'superseded' from public.veroxa_restaurant_truth_fields where id = :'association_truth_id'::uuid)
-  and (select is_current and status = 'owner_confirmed' and source = 'owner' and evidence_class = 'unknown' from public.veroxa_restaurant_truth_fields where id = :'association_truth_successor_id'::uuid)
+  and (
+    select
+      not is_current
+      and status = 'superseded'
+      and owner_confirmed_at <= updated_at
+      and updated_at <= pg_catalog.clock_timestamp()
+    from public.veroxa_restaurant_truth_fields
+    where id = :'association_truth_id'::uuid
+  )
+  and (
+    select
+      is_current
+      and status = 'owner_confirmed'
+      and source = 'owner'
+      and evidence_class = 'unknown'
+      and owner_confirmed_at = created_at
+      and owner_confirmed_at = updated_at
+      and owner_confirmed_at <= pg_catalog.clock_timestamp()
+    from public.veroxa_restaurant_truth_fields
+    where id = :'association_truth_successor_id'::uuid
+  )
   and not exists (
     select 1
     from public.veroxa_momo_evidence_authorities
@@ -3445,12 +3504,12 @@ with retired as (
     and source = 'owner'
     and is_current
     and owner_confirmed_by = :'truth_confirmer_id'::uuid
-  returning *
+  returning *, pg_catalog.clock_timestamp() as truth_revision_at
 ), inserted as (
   insert into public.veroxa_restaurant_truth_fields (
     id, restaurant_id, field_key, section, value_json, status, source,
     is_current, owner_confirmed_by, owner_confirmed_at, supersedes_id,
-    created_by
+    created_by, created_at, updated_at
   )
   select
     :'association_truth_successor_id'::uuid,
@@ -3462,9 +3521,11 @@ with retired as (
     'owner',
     true,
     retired.owner_confirmed_by,
-    pg_catalog.clock_timestamp(),
+    retired.truth_revision_at,
     retired.id,
-    :'truth_confirmer_id'::uuid
+    :'truth_confirmer_id'::uuid,
+    retired.truth_revision_at,
+    retired.truth_revision_at
   from retired
   returning id
 )
@@ -4002,6 +4063,9 @@ begin
     and truth.status = 'owner_confirmed'
     and truth.source = 'owner'
     and truth.is_current
+    and truth.owner_confirmed_at = truth.created_at
+    and truth.owner_confirmed_at = truth.updated_at
+    and truth.owner_confirmed_at <= pg_catalog.clock_timestamp()
     and truth.owner_confirmed_by = pg_catalog.current_setting(
       'veroxa.t036_truth_confirmer_id'
     )::uuid
@@ -4028,6 +4092,9 @@ begin
         and trigger_probe.status = 'owner_confirmed'
         and trigger_probe.source = 'owner'
         and trigger_probe.is_current
+        and trigger_probe.owner_confirmed_at = trigger_probe.created_at
+        and trigger_probe.owner_confirmed_at = trigger_probe.updated_at
+        and trigger_probe.owner_confirmed_at <= pg_catalog.clock_timestamp()
     )
     and association.state = 'active_candidate'
     and association.transition_reason = 'atomic_registration'
