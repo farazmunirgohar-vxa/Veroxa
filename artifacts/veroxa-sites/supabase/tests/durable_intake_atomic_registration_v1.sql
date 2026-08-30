@@ -85,14 +85,40 @@ select ok(
       and not role_record.rolcreatedb
       and not role_record.rolinherit
       and not role_record.rolreplication
-      and not exists (
-        select 1
-        from pg_catalog.pg_auth_members role_membership
-        where role_membership.member = role_record.oid
-           or role_membership.roleid = role_record.oid
-      )
+      and case
+        when pg_catalog.current_setting('server_version_num')::integer >= 160000
+        then (
+          select pg_catalog.count(*) = 1
+            and pg_catalog.coalesce(
+              pg_catalog.bool_and(
+                role_membership.roleid = role_record.oid
+                and role_membership.member = (
+                  select migrator_role.oid
+                  from pg_catalog.pg_roles migrator_role
+                  where migrator_role.rolname = 'postgres'
+                )
+                and role_membership.grantor = 10::oid
+                and role_membership.admin_option
+                and (pg_catalog.to_jsonb(role_membership)->>'inherit_option')::boolean
+                  is false
+                and (pg_catalog.to_jsonb(role_membership)->>'set_option')::boolean
+                  is false
+              ),
+              false
+            )
+          from pg_catalog.pg_auth_members role_membership
+          where role_membership.member = role_record.oid
+             or role_membership.roleid = role_record.oid
+        )
+        else not exists (
+          select 1
+          from pg_catalog.pg_auth_members role_membership
+          where role_membership.member = role_record.oid
+             or role_membership.roleid = role_record.oid
+        )
+      end
   ),
-  'the dedicated owner is NOLOGIN, NOINHERIT, isolated, and unprivileged'
+  'the owner is inert and has only the unavoidable PG16+ creator-admin record'
 );
 
 select ok(

@@ -24,6 +24,8 @@ revoke all on schema veroxa_private from public, anon, authenticated;
 do $role$
 declare
   owner_role_oid oid;
+  migrator_role_oid oid;
+  owner_membership_is_safe boolean;
 begin
   -- Supabase migrations are required to execute after the CLI has stepped
   -- down to its canonical `postgres` migrator. Bind the temporary ownership
@@ -31,14 +33,16 @@ begin
   -- and its PostgreSQL image can terminate the database connection when a
   -- role-membership GRANT targets CURRENT_USER. Failing closed here also
   -- prevents an unexpected session role from acquiring the NOLOGIN owner.
+  select role_record.oid into migrator_role_oid
+  from pg_catalog.pg_roles role_record
+  where role_record.rolname = 'postgres'
+    and not role_record.rolsuper
+    and role_record.rolcreaterole;
+
   if current_user <> 'postgres'
-    or (
-      select role_record.oid
-      from pg_catalog.pg_roles role_record
-      where role_record.rolname = 'postgres'
-    ) is distinct from 10::oid then
+    or migrator_role_oid is null then
     raise exception
-      'Task 36 requires the canonical demoted bootstrap postgres migration role';
+      'Task 36 requires the canonical non-superuser postgres migration role';
   end if;
 
   select role_record.oid into owner_role_oid
@@ -50,6 +54,41 @@ begin
       nologin noinherit nosuperuser nocreatedb nocreaterole
       noreplication nobypassrls;
   else
+    -- PostgreSQL 16+ records one automatic creator-admin edge when a
+    -- non-superuser CREATEROLE principal creates a role. Its bootstrap grantor
+    -- (OID 10), NOINHERIT, and SET FALSE options make it non-assumable and
+    -- confer no runtime privilege. A hosted reset can preserve that cluster
+    -- record with the owner role, so accept exactly that unavoidable edge and
+    -- reject every other membership. PostgreSQL 15 must remain membership-free.
+    select case
+      when pg_catalog.current_setting('server_version_num')::integer >= 160000
+      then (
+        select pg_catalog.count(*) = 1
+          and pg_catalog.coalesce(
+            pg_catalog.bool_and(
+              membership.roleid = owner_role_oid
+              and membership.member = migrator_role_oid
+              and membership.grantor = 10::oid
+              and membership.admin_option
+              and (pg_catalog.to_jsonb(membership)->>'inherit_option')::boolean
+                is false
+              and (pg_catalog.to_jsonb(membership)->>'set_option')::boolean
+                is false
+            ),
+            false
+          )
+        from pg_catalog.pg_auth_members membership
+        where membership.roleid = owner_role_oid
+           or membership.member = owner_role_oid
+      )
+      else not exists (
+        select 1
+        from pg_catalog.pg_auth_members membership
+        where membership.roleid = owner_role_oid
+           or membership.member = owner_role_oid
+      )
+    end into strict owner_membership_is_safe;
+
     -- A clean role can survive a hosted reset independently of transactional
     -- database DDL. Reuse only that exact inert shape; fail on attributes,
     -- settings, memberships, ownership, or direct privileges that could widen
@@ -69,12 +108,7 @@ begin
           or role_record.rolconnlimit <> -1
           or role_record.rolconfig is not null
         )
-    ) or exists (
-      select 1
-      from pg_catalog.pg_auth_members membership
-      where membership.roleid = owner_role_oid
-         or membership.member = owner_role_oid
-    ) or exists (
+    ) or not owner_membership_is_safe or exists (
       select 1
       from pg_catalog.pg_db_role_setting role_setting
       where role_setting.setrole = owner_role_oid
@@ -4202,10 +4236,90 @@ end;
 $function$;
 
 -- Assign the dedicated owner without leaving it schema-creation authority.
--- Hosted Supabase `postgres` is intentionally not a superuser. Make its
--- required SET-ROLE relationship explicit only for these ownership changes;
--- the grant and every implicit creator membership are removed below.
-grant veroxa_durable_intake_rpc_owner_v1 to postgres;
+-- Hosted Supabase `postgres` is intentionally not a superuser. PostgreSQL 16+
+-- gives its automatic creator-admin edge SET FALSE, so add a separate,
+-- temporary SET-capable grant for only these ownership changes. Keep the newer
+-- option syntax inside dynamic SQL so PostgreSQL 15 can still parse this file.
+do $ownership_bridge$
+begin
+  if pg_catalog.current_setting('server_version_num')::integer >= 160000 then
+    execute
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with inherit false';
+    execute
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with set true';
+  else
+    execute 'grant veroxa_durable_intake_rpc_owner_v1 to postgres';
+  end if;
+end;
+$ownership_bridge$;
+
+-- On PostgreSQL 16+, the two one-option GRANTs explicitly harden INHERIT false
+-- and SET true on the same current-grantor edge; omitted ADMIN remains false.
+-- Verify that exact temporary edge before any ownership change. PostgreSQL 15
+-- has one bounded bridge row.
+do $ownership_bridge_audit$
+declare
+  owner_role_oid oid;
+  migrator_role_oid oid;
+  ownership_bridge_is_safe boolean;
+begin
+  select role_record.oid into strict owner_role_oid
+  from pg_catalog.pg_roles role_record
+  where role_record.rolname = 'veroxa_durable_intake_rpc_owner_v1';
+
+  select role_record.oid into strict migrator_role_oid
+  from pg_catalog.pg_roles role_record
+  where role_record.rolname = 'postgres';
+
+  select case
+    when pg_catalog.current_setting('server_version_num')::integer >= 160000
+    then (
+      select pg_catalog.count(*) = 2
+        and pg_catalog.count(*) filter (
+          where membership.roleid = owner_role_oid
+            and membership.member = migrator_role_oid
+            and membership.grantor = 10::oid
+            and membership.admin_option
+            and (pg_catalog.to_jsonb(membership)->>'inherit_option')::boolean
+              is false
+            and (pg_catalog.to_jsonb(membership)->>'set_option')::boolean
+              is false
+        ) = 1
+        and pg_catalog.count(*) filter (
+          where membership.roleid = owner_role_oid
+            and membership.member = migrator_role_oid
+            and membership.grantor = migrator_role_oid
+            and not membership.admin_option
+            and (pg_catalog.to_jsonb(membership)->>'inherit_option')::boolean
+              is false
+            and (pg_catalog.to_jsonb(membership)->>'set_option')::boolean
+              is true
+        ) = 1
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_role_oid
+         or membership.member = owner_role_oid
+    )
+    else (
+      select pg_catalog.count(*) = 1
+        and pg_catalog.coalesce(
+          pg_catalog.bool_and(
+            membership.roleid = owner_role_oid
+            and membership.member = migrator_role_oid
+            and not membership.admin_option
+          ),
+          false
+        )
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_role_oid
+         or membership.member = owner_role_oid
+    )
+  end into strict ownership_bridge_is_safe;
+
+  if not ownership_bridge_is_safe then
+    raise exception 'Task 36 refuses unsafe temporary RPC owner bridge';
+  end if;
+end;
+$ownership_bridge_audit$;
 
 grant usage, create on schema public, veroxa_private
   to veroxa_durable_intake_rpc_owner_v1;
@@ -4313,24 +4427,55 @@ comment on function public.veroxa_register_durable_intake_v1(uuid, text) is
   'Dormant Task 36 stored-pending Client registration RPC. It owns only the exact internal Auth-session read/identity-lock privilege, never recovery claims; Task 37 adds the separately fenced recovery boundary, and Task 38 must add exact durable-graph RLS, row-lock, table, schema, helper, and caller grants before use.';
 
 -- ACL and COMMENT changes above are owner-only on hosted non-superuser
--- PostgreSQL. Remove the temporary SET-role bridge only after they finish,
--- then fail closed unless the new dedicated role has no members whatsoever.
+-- PostgreSQL. Remove the temporary SET-role bridge only after they finish.
+-- PostgreSQL 16+ retains only its unavoidable, non-inheriting, SET-false
+-- creator-admin catalog edge; PostgreSQL 15 must retain no membership.
 revoke veroxa_durable_intake_rpc_owner_v1 from postgres;
 
 do $membership$
 declare
   owner_role_oid oid;
+  migrator_role_oid oid;
+  owner_membership_is_safe boolean;
 begin
   select role_record.oid into strict owner_role_oid
   from pg_catalog.pg_roles role_record
   where role_record.rolname = 'veroxa_durable_intake_rpc_owner_v1';
 
-  if exists (
-    select 1
-    from pg_catalog.pg_auth_members membership
-    where membership.roleid = owner_role_oid
-       or membership.member = owner_role_oid
-  ) then
+  select role_record.oid into strict migrator_role_oid
+  from pg_catalog.pg_roles role_record
+  where role_record.rolname = 'postgres';
+
+  select case
+    when pg_catalog.current_setting('server_version_num')::integer >= 160000
+    then (
+      select pg_catalog.count(*) = 1
+        and pg_catalog.coalesce(
+          pg_catalog.bool_and(
+            membership.roleid = owner_role_oid
+            and membership.member = migrator_role_oid
+            and membership.grantor = 10::oid
+            and membership.admin_option
+            and (pg_catalog.to_jsonb(membership)->>'inherit_option')::boolean
+              is false
+            and (pg_catalog.to_jsonb(membership)->>'set_option')::boolean
+              is false
+          ),
+          false
+        )
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_role_oid
+         or membership.member = owner_role_oid
+    )
+    else not exists (
+      select 1
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_role_oid
+         or membership.member = owner_role_oid
+    )
+  end into strict owner_membership_is_safe;
+
+  if not owner_membership_is_safe then
     raise exception
       'Task 36 refuses residual RPC owner role membership';
   end if;

@@ -128,12 +128,38 @@ source_identity_sql="
               'UPDATE'
             )
         )
-        and not exists (
-          select 1
-          from pg_catalog.pg_auth_members role_membership
-          where role_membership.roleid = owner_role.oid
-             or role_membership.member = owner_role.oid
-        )
+        and case
+          when pg_catalog.current_setting('server_version_num')::integer >= 160000
+          then (
+            select pg_catalog.count(*) = 1
+              and pg_catalog.coalesce(
+                pg_catalog.bool_and(
+                  role_membership.roleid = owner_role.oid
+                  and role_membership.member = (
+                    select migrator_role.oid
+                    from pg_catalog.pg_roles migrator_role
+                    where migrator_role.rolname = 'postgres'
+                  )
+                  and role_membership.grantor = 10::oid
+                  and role_membership.admin_option
+                  and (pg_catalog.to_jsonb(role_membership)->>'inherit_option')::boolean
+                    is false
+                  and (pg_catalog.to_jsonb(role_membership)->>'set_option')::boolean
+                    is false
+                ),
+                false
+              )
+            from pg_catalog.pg_auth_members role_membership
+            where role_membership.roleid = owner_role.oid
+               or role_membership.member = owner_role.oid
+          )
+          else not exists (
+            select 1
+            from pg_catalog.pg_auth_members role_membership
+            where role_membership.roleid = owner_role.oid
+               or role_membership.member = owner_role.oid
+          )
+        end
         and (
           select pg_catalog.count(*)
           from pg_catalog.pg_proc owned_procedure
