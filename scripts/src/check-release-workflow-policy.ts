@@ -813,6 +813,9 @@ const supabaseForwardChainPolicyFailures = (
     .sort(),
 ): string[] => {
   const problems: string[] = [];
+  const requireIntegrationMarker = (marker: string, problem: string): void => {
+    if (!source.includes(marker)) problems.push(problem);
+  };
   const assignments = [
     ...source.matchAll(
       /^\s{10}([a-z0-9_]+_migration)="(\d{14}_[a-z0-9_]+\.sql)"$/gmu,
@@ -844,31 +847,71 @@ const supabaseForwardChainPolicyFailures = (
   }
   for (const { variable, name } of assignments) {
     const versionVariable = variable.replace(/_migration$/u, "_version");
-    const variableReferences = source.split(`$${variable}`).length - 1;
+    const version = name.slice(0, 14);
     const requiredMarkers = [
       `${variable}="${name}"`,
-      `${versionVariable}="${name.slice(0, 14)}"`,
+      `${versionVariable}="${version}"`,
       `test -f "supabase/migrations/$${variable}"`,
+      `mv "supabase/migrations/$${variable}" '`,
       `":(exclude)supabase/migrations/$${variable}"`,
       `test -f "$forward_hold_dir/$${variable}"`,
       `mv "$forward_hold_dir/$${variable}" supabase/migrations/`,
+      `${variable}="$${variable}"`,
+      `${versionVariable}="$${versionVariable}"`,
     ];
-    if (
-      variableReferences < 6 ||
-      requiredMarkers.some((marker) => !source.includes(marker))
-    ) {
-      problems.push(`reviewed Supabase follow-up integration missing: ${name}`);
+    for (const marker of requiredMarkers) {
+      if (!source.includes(marker)) {
+        problems.push(`reviewed Supabase follow-up integration missing: ${name}`);
+        break;
+      }
     }
   }
   const newest = assignments.at(-1);
   if (
     newest === undefined ||
     !source.includes(
-      `= "$${newest.variable.replace(/_migration$/u, "_version")}"`,
+      `tail -n 1)" \\\n            = "$${newest.variable.replace(
+        /_migration$/u,
+        "_version",
+      )}"`,
     )
   ) {
     problems.push("reviewed Supabase follow-up tail drifted");
   }
+  requireIntegrationMarker(
+    `cmp --silent \\
+            "supabase/migrations/$durable_intake_atomic_registration_migration" \\
+            "artifacts/veroxa-sites/supabase/migrations/$durable_intake_atomic_registration_migration"`,
+    "durable-intake atomic registration migration mirror comparison is missing",
+  );
+  requireIntegrationMarker(
+    `cmp --silent \\
+            "supabase/tests/durable_intake_atomic_registration_v1.sql" \\
+            "artifacts/veroxa-sites/supabase/tests/durable_intake_atomic_registration_v1.sql"`,
+    "durable-intake atomic registration Sites test mirror comparison is missing",
+  );
+  requireIntegrationMarker(
+    `cmp --silent \\
+            supabase/tests/durable_intake_atomic_registration_v1.sql \\
+            artifacts/veroxa-sites/supabase/tests/durable_intake_atomic_registration_v1.sql`,
+    "durable-intake atomic registration Sites test mirror recheck is missing",
+  );
+  requireIntegrationMarker(
+    "VEROXA_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres",
+    "durable-intake concurrency test database binding is missing",
+  );
+  requireIntegrationMarker(
+    "          supabase test db supabase/tests/durable_intake_atomic_registration_v1.sql",
+    "durable-intake exact atomic registration pgTAP execution is missing",
+  );
+  requireIntegrationMarker(
+    "          supabase test db\n",
+    "Supabase full database-test suite execution is missing",
+  );
+  requireIntegrationMarker(
+    "          bash supabase/tests/durable_intake_registration_concurrency_v1.sh",
+    "durable-intake two-session concurrency execution is missing",
+  );
   return problems;
 };
 
@@ -1128,14 +1171,16 @@ for (const problem of repositoryAuthorityFailures(parsed)) {
   failures.push(`${problem}.`);
 }
 
+const supabaseWorkflowSource =
+  sources.get(".github/workflows/supabase-verify.yml") ?? "";
 for (const problem of supabaseForwardChainPolicyFailures(
-  sources.get(".github/workflows/supabase-verify.yml") ?? "",
+  supabaseWorkflowSource,
 )) {
   failures.push(`${problem}.`);
 }
 must(
   supabaseForwardChainPolicyFailures(
-    sources.get(".github/workflows/supabase-verify.yml") ?? "",
+    supabaseWorkflowSource,
     [
       ...readdirSync(resolve(root, "supabase/migrations"))
         .filter(
@@ -1148,6 +1193,51 @@ must(
     ],
   ).length > 0,
   "Supabase forward-chain policy accepted an unintegrated migration.",
+);
+must(
+  supabaseForwardChainPolicyFailures(
+    supabaseWorkflowSource.replaceAll(
+      "artifacts/veroxa-sites/supabase/migrations/$durable_intake_atomic_registration_migration",
+      "artifacts/veroxa-sites/supabase/migrations/missing_atomic_registration_mirror.sql",
+    ),
+  ).length > 0,
+  "Supabase forward-chain policy accepted a missing atomic registration migration mirror.",
+);
+must(
+  supabaseForwardChainPolicyFailures(
+    supabaseWorkflowSource.replaceAll(
+      "artifacts/veroxa-sites/supabase/tests/durable_intake_atomic_registration_v1.sql",
+      "artifacts/veroxa-sites/supabase/tests/missing_durable_intake_atomic_registration_v1.sql",
+    ),
+  ).length > 0,
+  "Supabase forward-chain policy accepted a missing atomic registration test mirror.",
+);
+must(
+  supabaseForwardChainPolicyFailures(
+    supabaseWorkflowSource.replace(
+      "          supabase test db supabase/tests/durable_intake_atomic_registration_v1.sql",
+      "          printf 'pgTAP execution removed\\n'",
+    ),
+  ).length > 0,
+  "Supabase forward-chain policy accepted missing pgTAP execution.",
+);
+must(
+  supabaseForwardChainPolicyFailures(
+    supabaseWorkflowSource.replace(
+      "          supabase test db\n",
+      "          printf 'full database suite execution removed\\n'\n",
+    ),
+  ).length > 0,
+  "Supabase forward-chain policy accepted missing full database-test suite execution.",
+);
+must(
+  supabaseForwardChainPolicyFailures(
+    supabaseWorkflowSource.replace(
+      "          bash supabase/tests/durable_intake_registration_concurrency_v1.sh",
+      "          printf 'concurrency execution removed\\n'",
+    ),
+  ).length > 0,
+  "Supabase forward-chain policy accepted missing concurrency execution.",
 );
 
 for (const problem of durableIntakeErratumPolicyFailures(

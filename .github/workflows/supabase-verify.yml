@@ -101,7 +101,16 @@ jobs:
           test -f "supabase/migrations/$durable_intake_schema_migration"
           test -f "supabase/migrations/$durable_intake_upload_state_migration"
           test -f "supabase/migrations/$durable_intake_atomic_registration_migration"
+          test -f "artifacts/veroxa-sites/supabase/migrations/$durable_intake_atomic_registration_migration"
+          cmp --silent \
+            "supabase/migrations/$durable_intake_atomic_registration_migration" \
+            "artifacts/veroxa-sites/supabase/migrations/$durable_intake_atomic_registration_migration"
           test -f "supabase/tests/durable_intake_atomic_registration_v1.sql"
+          test -f "artifacts/veroxa-sites/supabase/tests/durable_intake_atomic_registration_v1.sql"
+          cmp --silent \
+            "supabase/tests/durable_intake_atomic_registration_v1.sql" \
+            "artifacts/veroxa-sites/supabase/tests/durable_intake_atomic_registration_v1.sql"
+          test -f "supabase/tests/durable_intake_registration_concurrency_v1.sh"
           git fetch --no-tags --depth=1 origin "$frozen_v4_commit"
           git show "$frozen_v4_commit:.github/workflows/supabase-verify.yml" \
             > "$frozen_workflow"
@@ -355,8 +364,9 @@ jobs:
           # evidence-backed Momo owner authority; migration 70 retires the obsolete
           # restaurant setup checklist; migration 71 creates the private durable-intake
           # schema; migration 72 adds the canonical eight-state upload aggregate and
-          # immutable transition evidence; migration 73 installs the authenticated-only
-          # atomic durable-intake registration RPC and its append-only graph evidence.
+          # immutable transition evidence; migration 73 installs the dormant,
+          # authenticated-intended Client registration RPC and its append-only graph
+          # evidence. T038 owns the later reviewed caller grant and RLS activation.
           # They apply only after every frozen v4 assertion and perform no external action.
           supabase migration up --local --debug
           docker exec -i "$database_container" \
@@ -630,7 +640,21 @@ jobs:
             bash "$frozen_script"
           rm -f "$frozen_workflow" "$frozen_script"
       - name: Run database tests
-        run: supabase test db
+        shell: bash
+        env:
+          VEROXA_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: |
+          set -euo pipefail
+          test -f supabase/tests/durable_intake_atomic_registration_v1.sql
+          test -f artifacts/veroxa-sites/supabase/tests/durable_intake_atomic_registration_v1.sql
+          cmp --silent \
+            supabase/tests/durable_intake_atomic_registration_v1.sql \
+            artifacts/veroxa-sites/supabase/tests/durable_intake_atomic_registration_v1.sql
+          test -f supabase/tests/durable_intake_registration_concurrency_v1.sh
+          printf 'Running exact pgTAP: supabase/tests/durable_intake_atomic_registration_v1.sql\n'
+          supabase test db supabase/tests/durable_intake_atomic_registration_v1.sql
+          supabase test db
+          bash supabase/tests/durable_intake_registration_concurrency_v1.sh
       - name: Verify tests queued no outbound database request
         shell: bash
         run: |
