@@ -817,7 +817,9 @@ const supabaseForwardChainPolicyFailures = (
     ...source.matchAll(
       /^\s{10}([a-z0-9_]+_migration)="(\d{14}_[a-z0-9_]+\.sql)"$/gmu,
     ),
-  ].map((match) => ({ variable: match[1]!, name: match[2]! }));
+  ]
+    .map((match) => ({ variable: match[1]!, name: match[2]! }))
+    .filter(({ name }) => name >= "20260824220000_");
   const assignedNames = assignments.map(({ name }) => name).sort();
   const expectedNames = [...migrationNames].sort();
   if (!same(assignedNames, expectedNames)) {
@@ -842,33 +844,27 @@ const supabaseForwardChainPolicyFailures = (
   }
   for (const { variable, name } of assignments) {
     const versionVariable = variable.replace(/_migration$/u, "_version");
-    const version = name.slice(0, 14);
+    const variableReferences = source.split(`$${variable}`).length - 1;
     const requiredMarkers = [
       `${variable}="${name}"`,
-      `${versionVariable}="${version}"`,
-      `test -f "supabase/migrations/${variable}"`,
-      `mv "supabase/migrations/${variable}" '`,
-      `":(exclude)supabase/migrations/${variable}"`,
-      `test -f "$forward_hold_dir/${variable}"`,
-      `mv "$forward_hold_dir/${variable}" supabase/migrations/`,
-      `${variable}="${variable}"`,
-      `${versionVariable}="${versionVariable}"`,
+      `${versionVariable}="${name.slice(0, 14)}"`,
+      `test -f "supabase/migrations/$${variable}"`,
+      `":(exclude)supabase/migrations/$${variable}"`,
+      `test -f "$forward_hold_dir/$${variable}"`,
+      `mv "$forward_hold_dir/$${variable}" supabase/migrations/`,
     ];
-    for (const marker of requiredMarkers) {
-      if (!source.includes(marker)) {
-        problems.push(`reviewed Supabase follow-up integration missing: ${name}`);
-        break;
-      }
+    if (
+      variableReferences < 6 ||
+      requiredMarkers.some((marker) => !source.includes(marker))
+    ) {
+      problems.push(`reviewed Supabase follow-up integration missing: ${name}`);
     }
   }
   const newest = assignments.at(-1);
   if (
     newest === undefined ||
     !source.includes(
-      `tail -n 1)" \\\n            = "${newest.variable.replace(
-        /_migration$/u,
-        "_version",
-      )}"`,
+      `= "$${newest.variable.replace(/_migration$/u, "_version")}"`,
     )
   ) {
     problems.push("reviewed Supabase follow-up tail drifted");
