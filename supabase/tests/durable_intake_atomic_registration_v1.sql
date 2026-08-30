@@ -1752,6 +1752,9 @@ declare
   truth_is_current boolean := true;
   truth_confirmed_by uuid := p_actor_id;
   truth_confirmed_at timestamptz := fixture_now;
+  prior_request_jwt_claim_sub text;
+  prior_request_jwt_claim_role text;
+  prior_request_jwt_claims text;
   eligibility_decision_id uuid := extensions.gen_random_uuid();
   eligibility_successor_id uuid := extensions.gen_random_uuid();
   eligibility_decision_key uuid := extensions.gen_random_uuid();
@@ -1907,56 +1910,106 @@ begin
     end if;
 
     association_truth_snapshot_id := association_target_id;
-    insert into public.veroxa_restaurant_truth_fields (
-      id, restaurant_id, field_key, section, value_json, status, source,
-      is_current, owner_confirmed_by, owner_confirmed_at, supersedes_id,
-      created_by, created_at, updated_at, evidence_class
-    ) values (
-      association_target_id, truth_restaurant_id, truth_field_key,
-      truth_section,
-      case
-        when p_truth_mode = 'unsupported_key' then
-          pg_catalog.jsonb_build_object(
-            'kind', 'hours_reference',
-            'label', 'T036 restaurant-general hours'
-          )
-        else
-          pg_catalog.jsonb_build_object(
-            'kind', 'restaurant_menu',
-            'label', 'T036 restaurant-general menu'
-          )
-      end,
-      truth_status, truth_source, truth_is_current, truth_confirmed_by,
-      truth_confirmed_at, null, truth_actor_id,
-      fixture_now, fixture_now, 'unknown'
-    )
-    returning * into truth_record;
+    prior_request_jwt_claim_sub := pg_catalog.current_setting(
+      'request.jwt.claim.sub', true
+    );
+    prior_request_jwt_claim_role := pg_catalog.current_setting(
+      'request.jwt.claim.role', true
+    );
+    prior_request_jwt_claims := pg_catalog.current_setting(
+      'request.jwt.claims', true
+    );
 
-    if p_truth_mode in ('noncurrent', 'superseded') then
-      update public.veroxa_restaurant_truth_fields target_truth
-      set is_current = false,
-          status = 'superseded'::public.veroxa_truth_status_v1
-      where target_truth.id = association_target_id
-      returning * into truth_record;
-    end if;
+    begin
+      -- The inherited audit trigger requires created_by to be the current
+      -- authenticated actor. Exercise that contract rather than bypassing it,
+      -- then restore the fixture caller's exact auth context below.
+      perform pg_temp.t036_set_auth_context(truth_actor_id);
 
-    if p_truth_mode = 'superseded' then
       insert into public.veroxa_restaurant_truth_fields (
         id, restaurant_id, field_key, section, value_json, status, source,
         is_current, owner_confirmed_by, owner_confirmed_at, supersedes_id,
-        created_by
+        created_by, created_at, updated_at, evidence_class
       ) values (
-        truth_successor_id, truth_restaurant_id, truth_field_key,
+        association_target_id, truth_restaurant_id, truth_field_key,
         truth_section,
-        pg_catalog.jsonb_build_object(
-          'kind', 'restaurant_menu',
-          'label', 'T036 restaurant-general successor menu'
-        ),
-        'owner_confirmed'::public.veroxa_truth_status_v1,
-        'owner', true, truth_confirmed_by, pg_catalog.clock_timestamp(),
-        association_target_id, truth_actor_id
+        case
+          when p_truth_mode = 'unsupported_key' then
+            pg_catalog.jsonb_build_object(
+              'kind', 'hours_reference',
+              'label', 'T036 restaurant-general hours'
+            )
+          else
+            pg_catalog.jsonb_build_object(
+              'kind', 'restaurant_menu',
+              'label', 'T036 restaurant-general menu'
+            )
+        end,
+        truth_status, truth_source, truth_is_current, truth_confirmed_by,
+        truth_confirmed_at, null, truth_actor_id,
+        fixture_now, fixture_now, 'unknown'
+      )
+      returning * into truth_record;
+
+      if p_truth_mode in ('noncurrent', 'superseded') then
+        update public.veroxa_restaurant_truth_fields target_truth
+        set is_current = false,
+            status = 'superseded'::public.veroxa_truth_status_v1
+        where target_truth.id = association_target_id
+        returning * into truth_record;
+      end if;
+
+      if p_truth_mode = 'superseded' then
+        insert into public.veroxa_restaurant_truth_fields (
+          id, restaurant_id, field_key, section, value_json, status, source,
+          is_current, owner_confirmed_by, owner_confirmed_at, supersedes_id,
+          created_by
+        ) values (
+          truth_successor_id, truth_restaurant_id, truth_field_key,
+          truth_section,
+          pg_catalog.jsonb_build_object(
+            'kind', 'restaurant_menu',
+            'label', 'T036 restaurant-general successor menu'
+          ),
+          'owner_confirmed'::public.veroxa_truth_status_v1,
+          'owner', true, truth_confirmed_by, pg_catalog.clock_timestamp(),
+          association_target_id, truth_actor_id
+        );
+      end if;
+    exception when others then
+      perform pg_catalog.set_config(
+        'request.jwt.claim.sub',
+        coalesce(prior_request_jwt_claim_sub, ''),
+        true
       );
-    end if;
+      perform pg_catalog.set_config(
+        'request.jwt.claim.role',
+        coalesce(prior_request_jwt_claim_role, ''),
+        true
+      );
+      perform pg_catalog.set_config(
+        'request.jwt.claims',
+        coalesce(prior_request_jwt_claims, ''),
+        true
+      );
+      raise;
+    end;
+
+    perform pg_catalog.set_config(
+      'request.jwt.claim.sub',
+      coalesce(prior_request_jwt_claim_sub, ''),
+      true
+    );
+    perform pg_catalog.set_config(
+      'request.jwt.claim.role',
+      coalesce(prior_request_jwt_claim_role, ''),
+      true
+    );
+    perform pg_catalog.set_config(
+      'request.jwt.claims',
+      coalesce(prior_request_jwt_claims, ''),
+      true
+    );
 
     association_truth_snapshot_sha256 :=
       veroxa_private.durable_intake_sha256_jsonb_v1(
@@ -5694,6 +5747,9 @@ do $truth_supersession$
 declare
   target_truth public.veroxa_restaurant_truth_fields%rowtype;
   target_actor_id uuid;
+  prior_request_jwt_claim_sub text;
+  prior_request_jwt_claim_role text;
+  prior_request_jwt_claims text;
 begin
   select truth.*
   into strict target_truth
@@ -5712,33 +5768,79 @@ begin
     on admission.id = test_case.registration_admission_id
   where test_case.case_key = 'association-candidate-a';
 
-  perform pg_catalog.pg_advisory_xact_lock(
-    pg_catalog.hashtextextended(
-      'veroxa-truth-v4:' || target_truth.restaurant_id::text,
-      0
-    )
+  prior_request_jwt_claim_sub := pg_catalog.current_setting(
+    'request.jwt.claim.sub', true
+  );
+  prior_request_jwt_claim_role := pg_catalog.current_setting(
+    'request.jwt.claim.role', true
+  );
+  prior_request_jwt_claims := pg_catalog.current_setting(
+    'request.jwt.claims', true
   );
 
-  update public.veroxa_restaurant_truth_fields truth
-  set is_current = false,
-      status = 'superseded'::public.veroxa_truth_status_v1
-  where truth.id = target_truth.id;
+  begin
+    perform pg_temp.t036_set_auth_context(target_actor_id);
+    perform pg_catalog.pg_advisory_xact_lock(
+      pg_catalog.hashtextextended(
+        'veroxa-truth-v4:' || target_truth.restaurant_id::text,
+        0
+      )
+    );
 
-  insert into public.veroxa_restaurant_truth_fields (
-    id, restaurant_id, field_key, section, value_json, status, source,
-    is_current, owner_confirmed_by, owner_confirmed_at, supersedes_id,
-    created_by
-  ) values (
-    extensions.gen_random_uuid(), target_truth.restaurant_id,
-    target_truth.field_key, target_truth.section,
-    pg_catalog.jsonb_build_object(
-      'kind', 'restaurant_menu',
-      'label', 'T036 restaurant-general successor after lost acknowledgement'
-    ),
-    'owner_confirmed'::public.veroxa_truth_status_v1,
-    'owner', true, target_truth.owner_confirmed_by,
-    pg_catalog.clock_timestamp(),
-    target_truth.id, target_actor_id
+    update public.veroxa_restaurant_truth_fields truth
+    set is_current = false,
+        status = 'superseded'::public.veroxa_truth_status_v1
+    where truth.id = target_truth.id;
+
+    insert into public.veroxa_restaurant_truth_fields (
+      id, restaurant_id, field_key, section, value_json, status, source,
+      is_current, owner_confirmed_by, owner_confirmed_at, supersedes_id,
+      created_by
+    ) values (
+      extensions.gen_random_uuid(), target_truth.restaurant_id,
+      target_truth.field_key, target_truth.section,
+      pg_catalog.jsonb_build_object(
+        'kind', 'restaurant_menu',
+        'label', 'T036 restaurant-general successor after lost acknowledgement'
+      ),
+      'owner_confirmed'::public.veroxa_truth_status_v1,
+      'owner', true, target_truth.owner_confirmed_by,
+      pg_catalog.clock_timestamp(),
+      target_truth.id, target_actor_id
+    );
+  exception when others then
+    perform pg_catalog.set_config(
+      'request.jwt.claim.sub',
+      coalesce(prior_request_jwt_claim_sub, ''),
+      true
+    );
+    perform pg_catalog.set_config(
+      'request.jwt.claim.role',
+      coalesce(prior_request_jwt_claim_role, ''),
+      true
+    );
+    perform pg_catalog.set_config(
+      'request.jwt.claims',
+      coalesce(prior_request_jwt_claims, ''),
+      true
+    );
+    raise;
+  end;
+
+  perform pg_catalog.set_config(
+    'request.jwt.claim.sub',
+    coalesce(prior_request_jwt_claim_sub, ''),
+    true
+  );
+  perform pg_catalog.set_config(
+    'request.jwt.claim.role',
+    coalesce(prior_request_jwt_claim_role, ''),
+    true
+  );
+  perform pg_catalog.set_config(
+    'request.jwt.claims',
+    coalesce(prior_request_jwt_claims, ''),
+    true
   );
 end
 $truth_supersession$;

@@ -850,6 +850,12 @@ psql \
   --set=registration_request_sha256="${registration_request_sha256}" <<'SQL'
 begin;
 
+-- Test-only prerequisite for SECURITY DEFINER fixture triggers. The migration
+-- intentionally revokes this owner role's schema USAGE; the disposable
+-- concurrency database restores it before any fixture trigger executes.
+grant usage on schema public, extensions, veroxa_private
+to veroxa_durable_intake_rpc_owner_v1;
+
 insert into public.veroxa_restaurants (
   id, name, city, state, timezone, status
 ) values (
@@ -973,6 +979,21 @@ where restaurant.id = :'tenant_id'::uuid
 -- restaurant-general truth. The registration actor's current Client authority
 -- is independently locked and revalidated; the canonical current truth row is
 -- the association boundary, and its legacy evidence label is audit-only.
+select pg_catalog.set_config(
+  'request.jwt.claim.sub', :'truth_confirmer_id', true
+);
+select pg_catalog.set_config(
+  'request.jwt.claim.role', 'authenticated', true
+);
+select pg_catalog.set_config(
+  'request.jwt.claims',
+  pg_catalog.jsonb_build_object(
+    'sub', :'truth_confirmer_id',
+    'role', 'authenticated'
+  )::text,
+  true
+);
+
 insert into public.veroxa_restaurant_truth_fields (
   id, restaurant_id, field_key, section, value_json, status, source,
   is_current, owner_confirmed_by, owner_confirmed_at, supersedes_id, created_by
@@ -1012,6 +1033,11 @@ insert into public.veroxa_restaurant_truth_fields (
   null,
   :'truth_confirmer_id'::uuid
 );
+
+-- Restore the setup session before creating the remaining synthetic graph.
+select pg_catalog.set_config('request.jwt.claim.sub', '', true);
+select pg_catalog.set_config('request.jwt.claim.role', '', true);
+select pg_catalog.set_config('request.jwt.claims', '', true);
 
 with truth_snapshot as (
   select
@@ -1757,9 +1783,6 @@ psql \
   --set=actor_id="${actor_id}" \
   --set=auth_session_id="${auth_session_id}" \
   --set=tenant_id="${tenant_id}" <<'SQL'
-grant usage on schema public, extensions, veroxa_private
-to veroxa_durable_intake_rpc_owner_v1;
-
 grant execute on function extensions.gen_random_uuid()
 to veroxa_durable_intake_rpc_owner_v1;
 grant execute on function extensions.digest(bytea, text)
@@ -2402,6 +2425,20 @@ truth_mutation_id="$({
 begin;
 set local statement_timeout = '10s';
 set local lock_timeout = '5s';
+select pg_catalog.set_config(
+  'request.jwt.claim.sub', :'truth_confirmer_id', true
+);
+select pg_catalog.set_config(
+  'request.jwt.claim.role', 'authenticated', true
+);
+select pg_catalog.set_config(
+  'request.jwt.claims',
+  pg_catalog.jsonb_build_object(
+    'sub', :'truth_confirmer_id',
+    'role', 'authenticated'
+  )::text,
+  true
+);
 select pg_catalog.pg_advisory_xact_lock(
   pg_catalog.hashtextextended(
     'veroxa-truth-v4:' || (
@@ -2774,6 +2811,20 @@ PGAPPNAME='veroxa-t036-concurrency-truth-revoker' \
 begin;
 set local statement_timeout = '15s';
 set local lock_timeout = '10s';
+select pg_catalog.set_config(
+  'request.jwt.claim.sub', :'truth_confirmer_id', true
+);
+select pg_catalog.set_config(
+  'request.jwt.claim.role', 'authenticated', true
+);
+select pg_catalog.set_config(
+  'request.jwt.claims',
+  pg_catalog.jsonb_build_object(
+    'sub', :'truth_confirmer_id',
+    'role', 'authenticated'
+  )::text,
+  true
+);
 -- Do not take an advisory lock manually here. This first write touches a
 -- different row than the RPC's menu target, so only the inherited restaurant
 -- lock trigger can serialize it behind the registering transaction.
