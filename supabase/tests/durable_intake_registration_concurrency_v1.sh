@@ -3335,24 +3335,59 @@ for _ in {1..100}; do
         --tuples-only \
         --no-align \
         --command="
-          select pg_catalog.count(*) = 2
-            and pg_catalog.count(*) filter (
-              where wait_event_type = 'Lock'
-            ) >= 1
-          from pg_catalog.pg_stat_activity
-          where datname = '${sandbox_database}'
-            and application_name in (
-              'veroxa-t036-concurrency-first',
-              'veroxa-t036-concurrency-second'
-            )
-            and state = 'active'
+          with registration_session as materialized (
+            select
+              registration_actor.pid,
+              registration_actor.wait_event_type,
+              registration_actor.wait_event
+            from pg_catalog.pg_stat_activity registration_actor
+            where registration_actor.datname = '${sandbox_database}'
+              and registration_actor.application_name in (
+                'veroxa-t036-concurrency-first',
+                'veroxa-t036-concurrency-second'
+              )
+              and registration_actor.state = 'active'
+          ), sleeping_holder as materialized (
+            select registration_actor.pid
+            from registration_session registration_actor
+            where registration_actor.wait_event_type = 'Timeout'
+              and registration_actor.wait_event = 'PgSleep'
+              and exists (
+                select 1
+                from pg_catalog.pg_locks held_lock
+                join pg_catalog.pg_database held_database
+                  on held_database.oid = held_lock.database
+                where held_lock.pid = registration_actor.pid
+                  and held_lock.locktype = 'advisory'
+                  and held_lock.mode = 'ExclusiveLock'
+                  and held_lock.granted
+                  and held_database.datname = '${sandbox_database}'
+              )
+          ), waiting_peer as materialized (
+            select registration_actor.pid
+            from registration_session registration_actor
+            where registration_actor.wait_event_type = 'Lock'
+              and exists (
+                select 1
+                from pg_catalog.unnest(
+                  pg_catalog.pg_blocking_pids(registration_actor.pid)
+                ) blocker_pid(pid)
+                join sleeping_holder holder
+                  on holder.pid = blocker_pid.pid
+              )
+          )
+          select
+            (select pg_catalog.count(*) from registration_session) = 2
+            and (select pg_catalog.count(*) from sleeping_holder) = 1
+            and (select pg_catalog.count(*) from waiting_peer) = 1
         "
-  } 2>/dev/null)" || fail 'could not observe the concurrent registration sessions'
+  } 2>/dev/null)" ||
+    fail 'could not observe the exact root-hold concurrency barrier'
   [[ "${lock_witness}" == 't' ]] && break
   sleep 0.1
 done
 [[ "${lock_witness}" == 't' ]] ||
-  fail 'the peer registration never entered an observed same-key lock wait'
+  fail 'the registrations never reached the root-hold truth-lock barrier'
 
 # The winning and replaying RPC transactions hold the exact live Auth-session
 # row FOR SHARE. A conforming sign-out DELETE must wait until both registrations
