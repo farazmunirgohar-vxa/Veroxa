@@ -4237,14 +4237,15 @@ $function$;
 
 -- Assign the dedicated owner without leaving it schema-creation authority.
 -- Hosted Supabase `postgres` is intentionally not a superuser. PostgreSQL 16+
--- gives its automatic creator-admin edge SET FALSE, so add a separate,
--- temporary SET-capable grant for only these ownership changes. Keep the newer
--- option syntax inside dynamic SQL so PostgreSQL 15 can still parse this file.
+-- gives its automatic creator-admin edge INHERIT FALSE and SET FALSE, so add a
+-- separate temporary edge that can both transfer ownership and finish the
+-- owner-only ACL/COMMENT statements. Keep the newer option syntax inside
+-- dynamic SQL so PostgreSQL 15 can still parse this file.
 do $ownership_bridge$
 begin
   if pg_catalog.current_setting('server_version_num')::integer >= 160000 then
     execute
-      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with inherit false';
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with inherit true';
     execute
       'grant veroxa_durable_intake_rpc_owner_v1 to postgres with set true';
   else
@@ -4253,9 +4254,10 @@ begin
 end;
 $ownership_bridge$;
 
--- On PostgreSQL 16+, the two one-option GRANTs explicitly harden INHERIT false
--- and SET true on the same current-grantor edge; omitted ADMIN remains false.
--- Verify that exact temporary edge before any ownership change. PostgreSQL 15
+-- On PostgreSQL 16+, the two one-option GRANTs explicitly enable INHERIT and
+-- SET only on the same temporary current-grantor edge; omitted ADMIN remains
+-- false. Verify that exact bridge before any ownership change. The final
+-- REVOKE and audit below prove it cannot survive the migration. PostgreSQL 15
 -- has one bounded bridge row.
 do $ownership_bridge_audit$
 declare
@@ -4291,7 +4293,7 @@ begin
             and membership.grantor = migrator_role_oid
             and not membership.admin_option
             and (pg_catalog.to_jsonb(membership)->>'inherit_option')::boolean
-              is false
+              is true
             and (pg_catalog.to_jsonb(membership)->>'set_option')::boolean
               is true
         ) = 1
