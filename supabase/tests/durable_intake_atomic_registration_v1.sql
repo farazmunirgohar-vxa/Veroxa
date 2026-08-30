@@ -4008,6 +4008,94 @@ join veroxa_private.durable_intake_registration_admissions_v1 admission
   on admission.id = test_case.registration_admission_id
 where test_case.case_key = 'success-a';
 
+-- The inherited authority tables stamp updates with transaction-stable now().
+-- This pgTAP file is one rollback-only transaction, so suspend exactly the
+-- catalog-bound timestamp triggers while advancing these synthetic versions.
+do $t036_suspend_authority_timestamp_triggers$
+declare
+  matching_trigger_count integer;
+begin
+  select pg_catalog.count(*)::integer
+  into matching_trigger_count
+  from pg_catalog.pg_trigger trigger_record
+  join pg_catalog.pg_class relation
+    on relation.oid = trigger_record.tgrelid
+  join pg_catalog.pg_namespace relation_namespace
+    on relation_namespace.oid = relation.relnamespace
+  join pg_catalog.pg_proc trigger_function
+    on trigger_function.oid = trigger_record.tgfoid
+  join pg_catalog.pg_namespace function_namespace
+    on function_namespace.oid = trigger_function.pronamespace
+  join (
+    values
+      ('veroxa_restaurants', 'veroxa_restaurants_set_updated_at'),
+      ('veroxa_restaurant_members', 'veroxa_restaurant_members_set_updated_at'),
+      ('veroxa_user_profiles', 'veroxa_user_profiles_set_updated_at')
+  ) as expected_trigger(relation_name, trigger_name)
+    on expected_trigger.relation_name = relation.relname
+   and expected_trigger.trigger_name = trigger_record.tgname
+  where relation_namespace.nspname = 'public'
+    and not trigger_record.tgisinternal
+    and trigger_record.tgenabled = 'O'
+    and trigger_record.tgtype = 19
+    and function_namespace.nspname = 'veroxa_private'
+    and trigger_function.proname = 'set_updated_at'
+    and pg_catalog.pg_get_function_identity_arguments(trigger_function.oid) = ''
+    and trigger_function.prorettype = 'pg_catalog.trigger'::pg_catalog.regtype
+    and not trigger_function.prosecdef
+    and 'search_path=pg_catalog' = any (
+      coalesce(trigger_function.proconfig, '{}'::text[])
+    );
+
+  if matching_trigger_count <> 3 or exists (
+    select 1
+    from pg_catalog.pg_trigger other_trigger
+    where other_trigger.tgrelid in (
+        'public.veroxa_restaurants'::pg_catalog.regclass,
+        'public.veroxa_restaurant_members'::pg_catalog.regclass,
+        'public.veroxa_user_profiles'::pg_catalog.regclass
+      )
+      and not other_trigger.tgisinternal
+      and other_trigger.tgenabled <> 'O'
+  ) then
+    raise exception 't036_authority_timestamp_trigger_precondition_failed';
+  end if;
+
+  execute 'alter table public.veroxa_restaurants disable trigger veroxa_restaurants_set_updated_at';
+  execute 'alter table public.veroxa_restaurant_members disable trigger veroxa_restaurant_members_set_updated_at';
+  execute 'alter table public.veroxa_user_profiles disable trigger veroxa_user_profiles_set_updated_at';
+
+  if (
+    select pg_catalog.count(*)
+    from pg_catalog.pg_trigger trigger_record
+    where (trigger_record.tgrelid, trigger_record.tgname) in (
+        ('public.veroxa_restaurants'::pg_catalog.regclass, 'veroxa_restaurants_set_updated_at'),
+        ('public.veroxa_restaurant_members'::pg_catalog.regclass, 'veroxa_restaurant_members_set_updated_at'),
+        ('public.veroxa_user_profiles'::pg_catalog.regclass, 'veroxa_user_profiles_set_updated_at')
+      )
+      and not trigger_record.tgisinternal
+      and trigger_record.tgenabled = 'D'
+  ) <> 3 or exists (
+    select 1
+    from pg_catalog.pg_trigger other_trigger
+    where other_trigger.tgrelid in (
+        'public.veroxa_restaurants'::pg_catalog.regclass,
+        'public.veroxa_restaurant_members'::pg_catalog.regclass,
+        'public.veroxa_user_profiles'::pg_catalog.regclass
+      )
+      and not other_trigger.tgisinternal
+      and other_trigger.tgname not in (
+        'veroxa_restaurants_set_updated_at',
+        'veroxa_restaurant_members_set_updated_at',
+        'veroxa_user_profiles_set_updated_at'
+      )
+      and other_trigger.tgenabled <> 'O'
+  ) then
+    raise exception 't036_authority_timestamp_trigger_suspension_failed';
+  end if;
+end
+$t036_suspend_authority_timestamp_triggers$;
+
 update public.veroxa_restaurants restaurant
 set updated_at = restaurant.updated_at + interval '1 second'
 where restaurant.id =
@@ -4024,6 +4112,38 @@ update public.veroxa_user_profiles profile
 set updated_at = profile.updated_at + interval '1 second'
 where profile.user_id =
   '16000000-0000-4000-8000-000000000361'::uuid;
+
+do $t036_restore_authority_timestamp_triggers$
+begin
+  execute 'alter table public.veroxa_restaurants enable trigger veroxa_restaurants_set_updated_at';
+  execute 'alter table public.veroxa_restaurant_members enable trigger veroxa_restaurant_members_set_updated_at';
+  execute 'alter table public.veroxa_user_profiles enable trigger veroxa_user_profiles_set_updated_at';
+
+  if (
+    select pg_catalog.count(*)
+    from pg_catalog.pg_trigger trigger_record
+    where (trigger_record.tgrelid, trigger_record.tgname) in (
+        ('public.veroxa_restaurants'::pg_catalog.regclass, 'veroxa_restaurants_set_updated_at'),
+        ('public.veroxa_restaurant_members'::pg_catalog.regclass, 'veroxa_restaurant_members_set_updated_at'),
+        ('public.veroxa_user_profiles'::pg_catalog.regclass, 'veroxa_user_profiles_set_updated_at')
+      )
+      and not trigger_record.tgisinternal
+      and trigger_record.tgenabled = 'O'
+  ) <> 3 or exists (
+    select 1
+    from pg_catalog.pg_trigger other_trigger
+    where other_trigger.tgrelid in (
+        'public.veroxa_restaurants'::pg_catalog.regclass,
+        'public.veroxa_restaurant_members'::pg_catalog.regclass,
+        'public.veroxa_user_profiles'::pg_catalog.regclass
+      )
+      and not other_trigger.tgisinternal
+      and other_trigger.tgenabled <> 'O'
+  ) then
+    raise exception 't036_authority_timestamp_trigger_restore_failed';
+  end if;
+end
+$t036_restore_authority_timestamp_triggers$;
 
 select pg_catalog.set_config(
   'request.jwt.claim.sub',
@@ -5314,12 +5434,114 @@ select ok(
 
 -- Advancing one locked authority version after admission makes the exact
 -- snapshot stale and must fail before any graph or session mutation.
+do $t036_suspend_membership_timestamp_trigger$
+declare
+  matching_trigger_count integer;
+begin
+  select pg_catalog.count(*)::integer
+  into matching_trigger_count
+  from pg_catalog.pg_trigger trigger_record
+  join pg_catalog.pg_proc trigger_function
+    on trigger_function.oid = trigger_record.tgfoid
+  join pg_catalog.pg_namespace function_namespace
+    on function_namespace.oid = trigger_function.pronamespace
+  where trigger_record.tgrelid =
+      'public.veroxa_restaurant_members'::pg_catalog.regclass
+    and trigger_record.tgname = 'veroxa_restaurant_members_set_updated_at'
+    and not trigger_record.tgisinternal
+    and trigger_record.tgenabled = 'O'
+    and trigger_record.tgtype = 19
+    and function_namespace.nspname = 'veroxa_private'
+    and trigger_function.proname = 'set_updated_at'
+    and pg_catalog.pg_get_function_identity_arguments(trigger_function.oid) = ''
+    and trigger_function.prorettype = 'pg_catalog.trigger'::pg_catalog.regtype
+    and not trigger_function.prosecdef
+    and 'search_path=pg_catalog' = any (
+      coalesce(trigger_function.proconfig, '{}'::text[])
+    );
+
+  if matching_trigger_count <> 1 or exists (
+    select 1
+    from pg_catalog.pg_trigger other_trigger
+    where other_trigger.tgrelid =
+        'public.veroxa_restaurant_members'::pg_catalog.regclass
+      and not other_trigger.tgisinternal
+      and other_trigger.tgenabled <> 'O'
+  ) then
+    raise exception 't036_membership_timestamp_trigger_precondition_failed';
+  end if;
+
+  execute 'alter table public.veroxa_restaurant_members disable trigger veroxa_restaurant_members_set_updated_at';
+
+  if not exists (
+       select 1
+       from pg_catalog.pg_trigger trigger_record
+       where trigger_record.tgrelid =
+           'public.veroxa_restaurant_members'::pg_catalog.regclass
+         and trigger_record.tgname =
+           'veroxa_restaurant_members_set_updated_at'
+         and not trigger_record.tgisinternal
+         and trigger_record.tgenabled = 'D'
+     ) or exists (
+       select 1
+       from pg_catalog.pg_trigger other_trigger
+       where other_trigger.tgrelid =
+           'public.veroxa_restaurant_members'::pg_catalog.regclass
+         and not other_trigger.tgisinternal
+         and other_trigger.tgname <>
+           'veroxa_restaurant_members_set_updated_at'
+         and other_trigger.tgenabled <> 'O'
+     ) then
+    raise exception 't036_membership_timestamp_trigger_suspension_failed';
+  end if;
+end
+$t036_suspend_membership_timestamp_trigger$;
+
 update public.veroxa_restaurant_members membership
 set updated_at = membership.updated_at + interval '1 second'
 where membership.restaurant_id =
     '26000000-0000-4000-8000-000000000363'::uuid
   and membership.user_id =
     '16000000-0000-4000-8000-000000000363'::uuid;
+
+do $t036_restore_membership_timestamp_trigger$
+begin
+  execute 'alter table public.veroxa_restaurant_members enable trigger veroxa_restaurant_members_set_updated_at';
+
+  if not exists (
+       select 1
+       from pg_catalog.pg_trigger trigger_record
+       join pg_catalog.pg_proc trigger_function
+         on trigger_function.oid = trigger_record.tgfoid
+       join pg_catalog.pg_namespace function_namespace
+         on function_namespace.oid = trigger_function.pronamespace
+       where trigger_record.tgrelid =
+           'public.veroxa_restaurant_members'::pg_catalog.regclass
+         and trigger_record.tgname =
+           'veroxa_restaurant_members_set_updated_at'
+         and not trigger_record.tgisinternal
+         and trigger_record.tgenabled = 'O'
+         and trigger_record.tgtype = 19
+         and function_namespace.nspname = 'veroxa_private'
+         and trigger_function.proname = 'set_updated_at'
+         and pg_catalog.pg_get_function_identity_arguments(
+           trigger_function.oid
+         ) = ''
+         and trigger_function.prorettype =
+           'pg_catalog.trigger'::pg_catalog.regtype
+         and not trigger_function.prosecdef
+     ) or exists (
+       select 1
+       from pg_catalog.pg_trigger other_trigger
+       where other_trigger.tgrelid =
+           'public.veroxa_restaurant_members'::pg_catalog.regclass
+         and not other_trigger.tgisinternal
+         and other_trigger.tgenabled <> 'O'
+     ) then
+    raise exception 't036_membership_timestamp_trigger_restore_failed';
+  end if;
+end
+$t036_restore_membership_timestamp_trigger$;
 
 select pg_catalog.set_config(
   'request.jwt.claim.sub',
