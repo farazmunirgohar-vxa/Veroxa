@@ -2724,21 +2724,23 @@ session_zero_graph="$({
       --tuples-only \
       --no-align \
       --set=upload_session_id="${upload_session_id}" \
-      --command="
-        select
-          not exists (select 1 from auth.sessions where id = '${auth_session_id}'::uuid)
-          and (select pg_catalog.count(*) from veroxa_private.durable_intake_correlation_roots_v1) = 0
-          and (select pg_catalog.count(*) from veroxa_private.durable_intake_rights_instructions_v1) = 0
-          and (select pg_catalog.count(*) from veroxa_private.durable_intake_association_instructions_v1) = 0
-          and (select pg_catalog.count(*) from veroxa_private.durable_intakes_v1) = 0
-          and (select pg_catalog.count(*) from veroxa_private.durable_intake_processing_jobs_v1) = 0
-          and (select pg_catalog.count(*) from veroxa_private.durable_intake_receipts_v1) = 0
-          and (select pg_catalog.count(*) from veroxa_private.durable_intake_audit_events_v1) = 0
-          and (select pg_catalog.count(*) from veroxa_private.durable_intake_upload_state_transitions_v1 where to_state = 'accepted') = 0
-          and (select state from veroxa_private.durable_intake_upload_sessions_v1 where id = :'upload_session_id'::uuid) = 'stored_pending_intake'
-          and (select state_version from veroxa_private.durable_intake_upload_sessions_v1 where id = :'upload_session_id'::uuid) = 2
-      "
-} 2>/dev/null)" || fail 'could not verify the Auth-session-first zero graph'
+      --set=auth_session_id="${auth_session_id}" <<'SQL'
+select
+  not exists (
+    select 1 from auth.sessions where id = :'auth_session_id'::uuid
+  )
+  and (select pg_catalog.count(*) from veroxa_private.durable_intake_correlation_roots_v1) = 0
+  and (select pg_catalog.count(*) from veroxa_private.durable_intake_rights_instructions_v1) = 0
+  and (select pg_catalog.count(*) from veroxa_private.durable_intake_association_instructions_v1) = 0
+  and (select pg_catalog.count(*) from veroxa_private.durable_intakes_v1) = 0
+  and (select pg_catalog.count(*) from veroxa_private.durable_intake_processing_jobs_v1) = 0
+  and (select pg_catalog.count(*) from veroxa_private.durable_intake_receipts_v1) = 0
+  and (select pg_catalog.count(*) from veroxa_private.durable_intake_audit_events_v1) = 0
+  and (select pg_catalog.count(*) from veroxa_private.durable_intake_upload_state_transitions_v1 where to_state = 'accepted') = 0
+  and (select state from veroxa_private.durable_intake_upload_sessions_v1 where id = :'upload_session_id'::uuid) = 'stored_pending_intake'
+  and (select state_version from veroxa_private.durable_intake_upload_sessions_v1 where id = :'upload_session_id'::uuid) = 2;
+SQL
+})" || fail 'could not verify the Auth-session-first zero graph'
 [[ "${session_zero_graph}" == 't' ]] ||
   fail 'revoked Auth session created or mutated an accepted graph'
 
@@ -2847,22 +2849,21 @@ authority_zero_graph="$({
       --set=ON_ERROR_STOP=1 \
       --tuples-only \
       --no-align \
-      --set=upload_session_id="${upload_session_id}" \
-      --command="
-        select
-          (select pg_catalog.count(*) from veroxa_private.durable_intake_correlation_roots_v1) = 0
-          and (select pg_catalog.count(*) from veroxa_private.durable_intake_rights_instructions_v1) = 0
-          and (select pg_catalog.count(*) from veroxa_private.durable_intake_association_instructions_v1) = 0
-          and (select pg_catalog.count(*) from veroxa_private.durable_intakes_v1) = 0
-          and (select pg_catalog.count(*) from veroxa_private.durable_intake_processing_jobs_v1) = 0
-          and (select pg_catalog.count(*) from veroxa_private.durable_intake_receipts_v1) = 0
-          and (select pg_catalog.count(*) from veroxa_private.durable_intake_audit_events_v1) = 0
-          and (select pg_catalog.count(*) from veroxa_private.durable_intake_digest_evidence_v1) = 0
-          and (select pg_catalog.count(*) from veroxa_private.durable_intake_upload_state_transitions_v1 where to_state = 'accepted') = 0
-          and (select state from veroxa_private.durable_intake_upload_sessions_v1 where id = :'upload_session_id'::uuid) = 'stored_pending_intake'
-          and (select state_version from veroxa_private.durable_intake_upload_sessions_v1 where id = :'upload_session_id'::uuid) = 2
-      "
-} 2>/dev/null)" || fail 'could not verify the authority-first zero graph'
+      --set=upload_session_id="${upload_session_id}" <<'SQL'
+select
+  (select pg_catalog.count(*) from veroxa_private.durable_intake_correlation_roots_v1) = 0
+  and (select pg_catalog.count(*) from veroxa_private.durable_intake_rights_instructions_v1) = 0
+  and (select pg_catalog.count(*) from veroxa_private.durable_intake_association_instructions_v1) = 0
+  and (select pg_catalog.count(*) from veroxa_private.durable_intakes_v1) = 0
+  and (select pg_catalog.count(*) from veroxa_private.durable_intake_processing_jobs_v1) = 0
+  and (select pg_catalog.count(*) from veroxa_private.durable_intake_receipts_v1) = 0
+  and (select pg_catalog.count(*) from veroxa_private.durable_intake_audit_events_v1) = 0
+  and (select pg_catalog.count(*) from veroxa_private.durable_intake_digest_evidence_v1) = 0
+  and (select pg_catalog.count(*) from veroxa_private.durable_intake_upload_state_transitions_v1 where to_state = 'accepted') = 0
+  and (select state from veroxa_private.durable_intake_upload_sessions_v1 where id = :'upload_session_id'::uuid) = 'stored_pending_intake'
+  and (select state_version from veroxa_private.durable_intake_upload_sessions_v1 where id = :'upload_session_id'::uuid) = 2;
+SQL
+})" || fail 'could not verify the authority-first zero graph'
 [[ "${authority_zero_graph}" == 't' ]] ||
   fail 'authority-first denial created or mutated an accepted graph'
 
@@ -3037,24 +3038,28 @@ truth_zero_graph="$({
       --set=upload_session_id="${upload_session_id}" \
       --set=association_truth_id="${association_truth_id}" \
       --set=association_truth_successor_id="${association_truth_successor_id}" \
-      --command="
-        select
-          (select pg_catalog.count(*) from veroxa_private.durable_intake_correlation_roots_v1) = 0
-          and (select pg_catalog.count(*) from veroxa_private.durable_intake_rights_instructions_v1) = 0
-          and (select pg_catalog.count(*) from veroxa_private.durable_intake_association_instructions_v1) = 0
-          and (select pg_catalog.count(*) from veroxa_private.durable_intakes_v1) = 0
-          and (select pg_catalog.count(*) from veroxa_private.durable_intake_processing_jobs_v1) = 0
-          and (select pg_catalog.count(*) from veroxa_private.durable_intake_receipts_v1) = 0
-          and (select pg_catalog.count(*) from veroxa_private.durable_intake_audit_events_v1) = 0
-          and (select pg_catalog.count(*) from veroxa_private.durable_intake_digest_evidence_v1) = 0
-          and (select pg_catalog.count(*) from veroxa_private.durable_intake_upload_state_transitions_v1 where to_state = 'accepted') = 0
-          and (select state from veroxa_private.durable_intake_upload_sessions_v1 where id = :'upload_session_id'::uuid) = 'stored_pending_intake'
-          and (select state_version from veroxa_private.durable_intake_upload_sessions_v1 where id = :'upload_session_id'::uuid) = 2
-          and (select not is_current and status = 'superseded' from public.veroxa_restaurant_truth_fields where id = :'association_truth_id'::uuid)
-          and (select is_current and status = 'owner_confirmed' and source = 'owner' and evidence_class = 'unknown' from public.veroxa_restaurant_truth_fields where id = :'association_truth_successor_id'::uuid)
-          and not exists (select 1 from public.veroxa_momo_evidence_authorities where restaurant_id = '${tenant_id}'::uuid)
-      "
-} 2>/dev/null)" || fail 'could not verify the truth-first zero graph'
+      --set=tenant_id="${tenant_id}" <<'SQL'
+select
+  (select pg_catalog.count(*) from veroxa_private.durable_intake_correlation_roots_v1) = 0
+  and (select pg_catalog.count(*) from veroxa_private.durable_intake_rights_instructions_v1) = 0
+  and (select pg_catalog.count(*) from veroxa_private.durable_intake_association_instructions_v1) = 0
+  and (select pg_catalog.count(*) from veroxa_private.durable_intakes_v1) = 0
+  and (select pg_catalog.count(*) from veroxa_private.durable_intake_processing_jobs_v1) = 0
+  and (select pg_catalog.count(*) from veroxa_private.durable_intake_receipts_v1) = 0
+  and (select pg_catalog.count(*) from veroxa_private.durable_intake_audit_events_v1) = 0
+  and (select pg_catalog.count(*) from veroxa_private.durable_intake_digest_evidence_v1) = 0
+  and (select pg_catalog.count(*) from veroxa_private.durable_intake_upload_state_transitions_v1 where to_state = 'accepted') = 0
+  and (select state from veroxa_private.durable_intake_upload_sessions_v1 where id = :'upload_session_id'::uuid) = 'stored_pending_intake'
+  and (select state_version from veroxa_private.durable_intake_upload_sessions_v1 where id = :'upload_session_id'::uuid) = 2
+  and (select not is_current and status = 'superseded' from public.veroxa_restaurant_truth_fields where id = :'association_truth_id'::uuid)
+  and (select is_current and status = 'owner_confirmed' and source = 'owner' and evidence_class = 'unknown' from public.veroxa_restaurant_truth_fields where id = :'association_truth_successor_id'::uuid)
+  and not exists (
+    select 1
+    from public.veroxa_momo_evidence_authorities
+    where restaurant_id = :'tenant_id'::uuid
+  );
+SQL
+})" || fail 'could not verify the truth-first zero graph'
 [[ "${truth_zero_graph}" == 't' ]] ||
   fail 'truth-first denial created an accepted graph or lost truth lineage'
 
