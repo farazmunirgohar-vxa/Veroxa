@@ -639,6 +639,77 @@ jobs:
           forward_hold_dir="$forward_hold_dir" \
             bash "$frozen_script"
           rm -f "$frozen_workflow" "$frozen_script"
+      - name: Emit rollback-only owner-bridge diagnostic after migration failure
+        if: failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t database_containers < <(
+            docker ps --filter 'name=supabase_db_' --format '{{.ID}}'
+          )
+          test "${#database_containers[@]}" -eq 1
+          docker exec -i "${database_containers[0]}" \
+            psql --username postgres --dbname postgres \
+              --no-psqlrc --set=ON_ERROR_STOP=1 \
+              --tuples-only --no-align <<'SQL'
+          begin;
+          select pg_catalog.jsonb_build_object(
+            'server_version_num',
+              pg_catalog.current_setting('server_version_num')::integer,
+            'current_is_postgres', current_user = 'postgres',
+            'session_is_postgres', session_user = 'postgres',
+            'createrole_self_grant',
+              pg_catalog.current_setting('createrole_self_grant', true)
+          );
+          create role veroxa_t036_bridge_diag_v1
+            nologin noinherit nosuperuser nocreatedb nocreaterole
+            noreplication nobypassrls;
+          do $diagnostic_bridge$
+          begin
+            if pg_catalog.current_setting('server_version_num')::integer
+                 >= 160000 then
+              execute
+                'grant veroxa_t036_bridge_diag_v1 to postgres with inherit true granted by postgres';
+              execute
+                'grant veroxa_t036_bridge_diag_v1 to postgres with set true granted by postgres';
+            else
+              execute 'grant veroxa_t036_bridge_diag_v1 to postgres';
+            end if;
+          end;
+          $diagnostic_bridge$;
+          with role_ids as (
+            select
+              pg_catalog.to_regrole('veroxa_t036_bridge_diag_v1')::oid
+                as owner_oid,
+              pg_catalog.to_regrole('postgres')::oid as migrator_oid
+          )
+          select pg_catalog.coalesce(
+            pg_catalog.jsonb_agg(
+              pg_catalog.jsonb_build_object(
+                'role_is_owner', membership.roleid = role_ids.owner_oid,
+                'member_is_migrator',
+                  membership.member = role_ids.migrator_oid,
+                'member_is_owner', membership.member = role_ids.owner_oid,
+                'grantor_is_bootstrap', membership.grantor = 10::oid,
+                'grantor_is_migrator',
+                  membership.grantor = role_ids.migrator_oid,
+                'admin', membership.admin_option,
+                'inherit',
+                  (pg_catalog.to_jsonb(membership)
+                    ->>'inherit_option')::boolean,
+                'set',
+                  (pg_catalog.to_jsonb(membership)
+                    ->>'set_option')::boolean
+              ) order by membership.oid
+            ),
+            '[]'::jsonb
+          )
+          from pg_catalog.pg_auth_members membership
+          cross join role_ids
+          where membership.roleid = role_ids.owner_oid
+             or membership.member = role_ids.owner_oid;
+          rollback;
+          SQL
       - name: Run database tests
         shell: bash
         env:
