@@ -806,8 +806,31 @@ complete = read_entries(sys.argv[1])
 filtered = read_entries(sys.argv[2])
 added = filtered - complete
 removed = complete - filtered
+
+
+def fail_delta(message: str) -> None:
+    diagnostics = sorted(
+        (label, entry, count)
+        for label, entries in (("added", added), ("removed", removed))
+        for entry, count in entries.items()
+    )
+    diagnostic_limit = 32
+    for label, entry, count in diagnostics[:diagnostic_limit]:
+        print(
+            f"cron TOC diagnostic: {label} count={count} entry={entry}",
+            file=sys.stderr,
+        )
+    if len(diagnostics) > diagnostic_limit:
+        print(
+            "cron TOC diagnostic: "
+            f"omitted_entries={len(diagnostics) - diagnostic_limit}",
+            file=sys.stderr,
+        )
+    raise SystemExit(message)
+
+
 if added or sum(removed.values()) != 4:
-    raise SystemExit("the cron archive selector changed an unexpected TOC entry")
+    fail_delta("the cron archive selector changed an unexpected TOC entry")
 
 expected_classes = {"TABLES", "FUNCTIONS", "SEQUENCES"}
 observed_classes: set[str] = set()
@@ -821,20 +844,20 @@ default_acl_pattern = re.compile(
 schema_acl_seen = False
 for entry, count in removed.items():
     if count != 1:
-        raise SystemExit("the cron archive selector delta is not exact")
+        fail_delta("the cron archive selector delta is not exact")
     if schema_acl_pattern.fullmatch(entry) is not None:
         if schema_acl_seen:
-            raise SystemExit("the cron schema ACL selector delta is duplicated")
+            fail_delta("the cron schema ACL selector delta is duplicated")
         schema_acl_seen = True
         continue
     match = default_acl_pattern.fullmatch(entry)
     if match is None:
-        raise SystemExit("the cron archive selector delta is not exact")
+        fail_delta("the cron archive selector delta is not exact")
     observed_classes.add(match.group(1))
 if not schema_acl_seen:
-    raise SystemExit("the cron schema ACL selector delta is missing")
+    fail_delta("the cron schema ACL selector delta is missing")
 if observed_classes != expected_classes:
-    raise SystemExit("the cron archive selector did not remove the exact ACL classes")
+    fail_delta("the cron archive selector did not remove the exact ACL classes")
 PY
 restore_identity="$({
   PGAPPNAME='veroxa-t036-concurrency-restore-identity' \
