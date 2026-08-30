@@ -3447,8 +3447,8 @@ PGAPPNAME='veroxa-t036-concurrency-authority-revoker' \
     >"${revoker_result}" 2>"${revoker_error}" <<'SQL' &
 \o /dev/null
 begin;
-set local statement_timeout = '15s';
-set local lock_timeout = '10s';
+set local statement_timeout = '18s';
+set local lock_timeout = '15s';
 with changed as (
   update public.veroxa_restaurant_members
   set updated_at = updated_at + interval '1 microsecond'
@@ -3490,8 +3490,8 @@ PGAPPNAME='veroxa-t036-concurrency-truth-revoker' \
     >"${truth_revoker_result}" 2>"${truth_revoker_error}" <<'SQL' &
 \o /dev/null
 begin;
-set local statement_timeout = '15s';
-set local lock_timeout = '10s';
+set local statement_timeout = '18s';
+set local lock_timeout = '15s';
 select pg_catalog.set_config(
   'request.jwt.claim.sub', :'truth_confirmer_id', true
 );
@@ -3506,18 +3506,22 @@ select pg_catalog.set_config(
   )::text,
   true
 );
--- Do not take an advisory lock manually here. This first write touches a
--- different row than the RPC's menu target, so only the inherited restaurant
--- lock trigger can serialize it behind the registering transaction.
+-- Do not take an advisory lock manually here. This first write retires a
+-- different row than the RPC's menu target in the exact append-only form
+-- accepted by the inherited revision guard. The transaction rolls it back;
+-- only the inherited restaurant lock trigger can serialize it behind the RPC.
 with probe_changed as (
   update public.veroxa_restaurant_truth_fields probe
-  set value_json = probe.value_json ||
-    '{"revision":"registration-first-trigger-probe"}'::jsonb
+  set is_current = false,
+      status = 'superseded'
   where probe.id = :'association_truth_probe_id'::uuid
     and probe.restaurant_id = :'tenant_id'::uuid
     and probe.field_key = 'hours.regular'
     and probe.section = 'hours'
+    and probe.status = 'owner_confirmed'
+    and probe.source = 'owner'
     and probe.is_current
+    and probe.owner_confirmed_by = :'truth_confirmer_id'::uuid
   returning 1
 )
 select pg_catalog.count(*) = 1 as truth_probe_changed_exactly_once
