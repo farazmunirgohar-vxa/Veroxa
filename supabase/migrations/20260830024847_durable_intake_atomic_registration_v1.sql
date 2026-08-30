@@ -31,9 +31,14 @@ begin
   -- and its PostgreSQL image can terminate the database connection when a
   -- role-membership GRANT targets CURRENT_USER. Failing closed here also
   -- prevents an unexpected session role from acquiring the NOLOGIN owner.
-  if current_user <> 'postgres' then
+  if current_user <> 'postgres'
+    or (
+      select role_record.oid
+      from pg_catalog.pg_roles role_record
+      where role_record.rolname = 'postgres'
+    ) is distinct from 10::oid then
     raise exception
-      'Task 36 requires the canonical postgres migration role';
+      'Task 36 requires the canonical demoted bootstrap postgres migration role';
   end if;
 
   select role_record.oid into owner_role_oid
