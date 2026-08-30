@@ -521,9 +521,9 @@ declare
 begin
   if pg_catalog.current_setting('server_version_num')::integer >= 160000 then
     execute
-      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with inherit true';
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with inherit true granted by postgres';
     execute
-      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with set true';
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with set true granted by postgres';
   else
     execute 'grant veroxa_durable_intake_rpc_owner_v1 to postgres';
   end if;
@@ -591,7 +591,64 @@ begin
 end;
 $test_restore_owner_bridge$;
 \i :restore_sql
-revoke veroxa_durable_intake_rpc_owner_v1 from postgres;
+do $test_restore_owner_bridge_cleanup$
+begin
+  if pg_catalog.current_setting('server_version_num')::integer >= 160000 then
+    execute
+      'revoke veroxa_durable_intake_rpc_owner_v1 from postgres granted by postgres';
+  else
+    execute 'revoke veroxa_durable_intake_rpc_owner_v1 from postgres';
+  end if;
+end;
+$test_restore_owner_bridge_cleanup$;
+do $test_restore_owner_bridge_final_audit$
+declare
+  owner_role_oid oid;
+  migrator_role_oid oid;
+  final_membership_is_safe boolean;
+begin
+  select role_record.oid into strict owner_role_oid
+  from pg_catalog.pg_roles role_record
+  where role_record.rolname = 'veroxa_durable_intake_rpc_owner_v1';
+
+  select role_record.oid into strict migrator_role_oid
+  from pg_catalog.pg_roles role_record
+  where role_record.rolname = 'postgres';
+
+  select case
+    when pg_catalog.current_setting('server_version_num')::integer >= 160000
+    then (
+      select pg_catalog.count(*) = 1
+        and pg_catalog.coalesce(
+          pg_catalog.bool_and(
+            membership.roleid = owner_role_oid
+            and membership.member = migrator_role_oid
+            and membership.grantor = 10::oid
+            and membership.admin_option
+            and (pg_catalog.to_jsonb(membership)->>'inherit_option')::boolean
+              is false
+            and (pg_catalog.to_jsonb(membership)->>'set_option')::boolean
+              is false
+          ),
+          false
+        )
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_role_oid
+         or membership.member = owner_role_oid
+    )
+    else not exists (
+      select 1
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_role_oid
+         or membership.member = owner_role_oid
+    )
+  end into strict final_membership_is_safe;
+
+  if not final_membership_is_safe then
+    raise exception 't036_concurrency_restore_owner_bridge_cleanup_failed';
+  end if;
+end;
+$test_restore_owner_bridge_final_audit$;
 commit;
 SQL
 
@@ -1844,9 +1901,9 @@ do $test_owner_role_bridge$
 begin
   if pg_catalog.current_setting('server_version_num')::integer >= 160000 then
     execute
-      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with inherit false';
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with inherit false granted by postgres';
     execute
-      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with set true';
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with set true granted by postgres';
   else
     execute 'grant veroxa_durable_intake_rpc_owner_v1 to postgres';
   end if;

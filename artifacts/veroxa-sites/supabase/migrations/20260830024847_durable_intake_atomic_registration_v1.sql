@@ -4238,27 +4238,29 @@ $function$;
 -- Assign the dedicated owner without leaving it schema-creation authority.
 -- Hosted Supabase `postgres` is intentionally not a superuser. PostgreSQL 16+
 -- gives its automatic creator-admin edge INHERIT FALSE and SET FALSE, so add a
--- separate temporary edge that can both transfer ownership and finish the
--- owner-only ACL/COMMENT statements. Keep the newer option syntax inside
--- dynamic SQL so PostgreSQL 15 can still parse this file.
+-- separate, explicitly postgres-granted temporary edge that can both transfer
+-- ownership and finish the owner-only ACL/COMMENT statements. Without
+-- GRANTED BY, PostgreSQL can select the bootstrap grantor and mutate its
+-- automatic edge instead of creating the bounded bridge. Keep the newer
+-- option syntax inside dynamic SQL so PostgreSQL 15 can still parse this file.
 do $ownership_bridge$
 begin
   if pg_catalog.current_setting('server_version_num')::integer >= 160000 then
     execute
-      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with inherit true';
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with inherit true granted by postgres';
     execute
-      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with set true';
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with set true granted by postgres';
   else
     execute 'grant veroxa_durable_intake_rpc_owner_v1 to postgres';
   end if;
 end;
 $ownership_bridge$;
 
--- On PostgreSQL 16+, the two one-option GRANTs explicitly enable INHERIT and
--- SET only on the same temporary current-grantor edge; omitted ADMIN remains
--- false. Verify that exact bridge before any ownership change. The final
--- REVOKE and audit below prove it cannot survive the migration. PostgreSQL 15
--- has one bounded bridge row.
+-- On PostgreSQL 16+, GRANTED BY pins both one-option GRANTs to the same
+-- temporary postgres-grantor edge, explicitly enabling INHERIT and SET while
+-- omitted ADMIN remains false. Verify that exact bridge before any ownership
+-- change. The grantor-qualified final REVOKE and audit below prove it cannot
+-- survive the migration. PostgreSQL 15 has one bounded bridge row.
 do $ownership_bridge_audit$
 declare
   owner_role_oid oid;
@@ -4431,8 +4433,19 @@ comment on function public.veroxa_register_durable_intake_v1(uuid, text) is
 -- ACL and COMMENT changes above are owner-only on hosted non-superuser
 -- PostgreSQL. Remove the temporary SET-role bridge only after they finish.
 -- PostgreSQL 16+ retains only its unavoidable, non-inheriting, SET-false
--- creator-admin catalog edge; PostgreSQL 15 must retain no membership.
-revoke veroxa_durable_intake_rpc_owner_v1 from postgres;
+-- creator-admin catalog edge; PostgreSQL 15 must retain no membership. Pin the
+-- PostgreSQL 16+ REVOKE to postgres so it cannot remove the bootstrap-grantor
+-- edge that PostgreSQL itself created.
+do $ownership_bridge_cleanup$
+begin
+  if pg_catalog.current_setting('server_version_num')::integer >= 160000 then
+    execute
+      'revoke veroxa_durable_intake_rpc_owner_v1 from postgres granted by postgres';
+  else
+    execute 'revoke veroxa_durable_intake_rpc_owner_v1 from postgres';
+  end if;
+end;
+$ownership_bridge_cleanup$;
 
 do $membership$
 declare
