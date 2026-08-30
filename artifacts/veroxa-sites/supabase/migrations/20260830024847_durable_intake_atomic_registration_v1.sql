@@ -4265,6 +4265,7 @@ do $ownership_bridge_audit$
 declare
   owner_role_oid oid;
   migrator_role_oid oid;
+  ownership_bridge_shape jsonb;
   ownership_bridge_is_safe boolean;
 begin
   select role_record.oid into strict owner_role_oid
@@ -4274,6 +4275,32 @@ begin
   select role_record.oid into strict migrator_role_oid
   from pg_catalog.pg_roles role_record
   where role_record.rolname = 'postgres';
+
+  -- Hosted verification intentionally emits only boolean catalog-shape facts:
+  -- no role names, OIDs, credentials, tenant data, or object identifiers. This
+  -- bounded diagnostic keeps the exact fail-closed audit below unchanged while
+  -- making a PostgreSQL-image semantic difference actionable.
+  select pg_catalog.coalesce(
+    pg_catalog.jsonb_agg(
+      pg_catalog.jsonb_build_object(
+        'role_is_owner', membership.roleid = owner_role_oid,
+        'member_is_migrator', membership.member = migrator_role_oid,
+        'member_is_owner', membership.member = owner_role_oid,
+        'grantor_is_bootstrap', membership.grantor = 10::oid,
+        'grantor_is_migrator', membership.grantor = migrator_role_oid,
+        'admin', membership.admin_option,
+        'inherit',
+          (pg_catalog.to_jsonb(membership)->>'inherit_option')::boolean,
+        'set', (pg_catalog.to_jsonb(membership)->>'set_option')::boolean
+      ) order by membership.oid
+    ),
+    '[]'::jsonb
+  ) into strict ownership_bridge_shape
+  from pg_catalog.pg_auth_members membership
+  where membership.roleid = owner_role_oid
+     or membership.member = owner_role_oid;
+
+  raise warning 'T036_SAFE_OWNER_BRIDGE_SHAPE %', ownership_bridge_shape;
 
   select case
     when pg_catalog.current_setting('server_version_num')::integer >= 160000
