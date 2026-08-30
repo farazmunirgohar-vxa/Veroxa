@@ -37,6 +37,90 @@ create extension if not exists pgtap with schema extensions;
 
 select plan(78);
 
+-- T036 is restaurant-general, while the inherited pre-intervention pilot
+-- trigger admits only Momo or one globally singleton internal-acceptance
+-- tenant. Synthetic multi-tenant truth fixtures therefore suspend exactly
+-- that legacy scope trigger inside this rollback-only transaction. Bind the
+-- exception fail-closed to its complete catalog identity and leave every
+-- actor, audit, revision, and advisory-lock trigger enabled.
+do $t036_suspend_legacy_truth_scope$
+declare
+  matching_trigger_count integer;
+begin
+  select pg_catalog.count(*)::integer
+  into matching_trigger_count
+  from pg_catalog.pg_trigger trigger_record
+  join pg_catalog.pg_proc trigger_function
+    on trigger_function.oid = trigger_record.tgfoid
+  join pg_catalog.pg_namespace function_namespace
+    on function_namespace.oid = trigger_function.pronamespace
+  join pg_catalog.pg_attribute restaurant_id_attribute
+    on restaurant_id_attribute.attrelid = trigger_record.tgrelid
+   and restaurant_id_attribute.attname = 'restaurant_id'
+   and not restaurant_id_attribute.attisdropped
+  where trigger_record.tgrelid =
+      'public.veroxa_restaurant_truth_fields'::pg_catalog.regclass
+    and trigger_record.tgname =
+      'veroxa_restaurant_truth_fields_momo_scope'
+    and not trigger_record.tgisinternal
+    and trigger_record.tgenabled = 'O'
+    and trigger_record.tgtype = 23
+    and trigger_record.tgattr::text =
+      restaurant_id_attribute.attnum::text
+    and function_namespace.nspname = 'veroxa_private'
+    and trigger_function.proname = 'enforce_momo_operational_row'
+    and trigger_function.prorettype = 'pg_catalog.trigger'::pg_catalog.regtype
+    and trigger_function.prosecdef
+    and 'search_path=""' = any (
+      coalesce(trigger_function.proconfig, '{}'::text[])
+    )
+    and pg_catalog.lower(
+      pg_catalog.pg_get_functiondef(trigger_function.oid)
+    ) like '%momo_house_san_antonio%'
+    and pg_catalog.lower(
+      pg_catalog.pg_get_functiondef(trigger_function.oid)
+    ) like '%internal_acceptance_scope_active_v1%'
+    and pg_catalog.lower(
+      pg_catalog.pg_get_functiondef(trigger_function.oid)
+    ) like '%momo_operational_scope_required%';
+
+  if matching_trigger_count <> 1 or exists (
+    select 1
+    from pg_catalog.pg_trigger other_trigger
+    where other_trigger.tgrelid =
+      'public.veroxa_restaurant_truth_fields'::pg_catalog.regclass
+      and not other_trigger.tgisinternal
+      and other_trigger.tgenabled <> 'O'
+  ) then
+    raise exception 't036_legacy_truth_scope_precondition_failed';
+  end if;
+
+  execute 'alter table public.veroxa_restaurant_truth_fields disable trigger veroxa_restaurant_truth_fields_momo_scope';
+
+  if not exists (
+       select 1
+       from pg_catalog.pg_trigger target_trigger
+       where target_trigger.tgrelid =
+         'public.veroxa_restaurant_truth_fields'::pg_catalog.regclass
+         and target_trigger.tgname =
+           'veroxa_restaurant_truth_fields_momo_scope'
+         and not target_trigger.tgisinternal
+         and target_trigger.tgenabled = 'D'
+     ) or exists (
+       select 1
+       from pg_catalog.pg_trigger other_trigger
+       where other_trigger.tgrelid =
+         'public.veroxa_restaurant_truth_fields'::pg_catalog.regclass
+         and not other_trigger.tgisinternal
+         and other_trigger.tgname <>
+           'veroxa_restaurant_truth_fields_momo_scope'
+         and other_trigger.tgenabled <> 'O'
+     ) then
+    raise exception 't036_legacy_truth_scope_suspension_failed';
+  end if;
+end
+$t036_suspend_legacy_truth_scope$;
+
 -- ---------------------------------------------------------------------------
 -- Static security and digest-boundary contract, checked before test-only grants
 -- ---------------------------------------------------------------------------
@@ -6345,6 +6429,52 @@ select ok(
   ),
   'registration creates pending receipts only, no digest evidence or action authority'
 );
+
+-- Restore the exact inherited pilot trigger before pgTAP finish. This check
+-- proves the test-only exception did not leak to any other truth-table trigger;
+-- the enclosing rollback independently restores all DDL if an earlier failure
+-- aborts this script before reaching here.
+do $t036_restore_legacy_truth_scope$
+begin
+  execute 'alter table public.veroxa_restaurant_truth_fields enable trigger veroxa_restaurant_truth_fields_momo_scope';
+
+  if not exists (
+       select 1
+       from pg_catalog.pg_trigger trigger_record
+       join pg_catalog.pg_proc trigger_function
+         on trigger_function.oid = trigger_record.tgfoid
+       join pg_catalog.pg_namespace function_namespace
+         on function_namespace.oid = trigger_function.pronamespace
+       join pg_catalog.pg_attribute restaurant_id_attribute
+         on restaurant_id_attribute.attrelid = trigger_record.tgrelid
+        and restaurant_id_attribute.attname = 'restaurant_id'
+        and not restaurant_id_attribute.attisdropped
+       where trigger_record.tgrelid =
+         'public.veroxa_restaurant_truth_fields'::pg_catalog.regclass
+         and trigger_record.tgname =
+           'veroxa_restaurant_truth_fields_momo_scope'
+         and not trigger_record.tgisinternal
+         and trigger_record.tgenabled = 'O'
+         and trigger_record.tgtype = 23
+         and trigger_record.tgattr::text =
+           restaurant_id_attribute.attnum::text
+         and function_namespace.nspname = 'veroxa_private'
+         and trigger_function.proname = 'enforce_momo_operational_row'
+         and trigger_function.prorettype =
+           'pg_catalog.trigger'::pg_catalog.regtype
+         and trigger_function.prosecdef
+     ) or exists (
+       select 1
+       from pg_catalog.pg_trigger other_trigger
+       where other_trigger.tgrelid =
+         'public.veroxa_restaurant_truth_fields'::pg_catalog.regclass
+         and not other_trigger.tgisinternal
+         and other_trigger.tgenabled <> 'O'
+     ) then
+    raise exception 't036_legacy_truth_scope_restore_failed';
+  end if;
+end
+$t036_restore_legacy_truth_scope$;
 
 select * from finish();
 rollback;
