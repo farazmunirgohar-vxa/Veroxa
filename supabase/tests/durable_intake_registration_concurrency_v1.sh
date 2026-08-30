@@ -2258,6 +2258,7 @@ psql \
   --set=ON_ERROR_STOP=1 \
   --set=actor_id="${actor_id}" \
   --set=auth_session_id="${auth_session_id}" \
+  --set=association_truth_id="${association_truth_id}" \
   --set=tenant_id="${tenant_id}" <<'SQL'
 grant execute on function extensions.gen_random_uuid()
 to veroxa_durable_intake_rpc_owner_v1;
@@ -2273,7 +2274,8 @@ to veroxa_durable_intake_rpc_owner_v1;
 
 -- PostgreSQL row-locking SELECT requires UPDATE privilege on at least one
 -- selected relation column. Grant only the inert concurrency-token column;
--- no UPDATE policy is installed, so the owner cannot mutate authority rows.
+-- the lock-only RLS policy below retains WITH CHECK false, so the owner still
+-- cannot mutate authority rows.
 grant update (updated_at) on table public.veroxa_restaurants
 to veroxa_durable_intake_rpc_owner_v1;
 grant update (updated_at) on table public.veroxa_user_profiles
@@ -2287,6 +2289,7 @@ do $authority_select_bridge$
 declare
   authority_relation record;
   authority_relation_count integer := 0;
+  authority_scope text;
 begin
   for authority_relation in
     select namespace.nspname, relation.relname, relation.relrowsecurity
@@ -2306,23 +2309,76 @@ begin
     if not authority_relation.relrowsecurity then
       raise exception 't036_concurrency_authority_rls_missing';
     end if;
+    authority_scope := case authority_relation.relname
+      when 'veroxa_restaurants' then
+        $scope$id = '26000000-0000-4000-8000-000000000371'::uuid$scope$
+      when 'veroxa_user_profiles' then
+        $scope$user_id = '16000000-0000-4000-8000-000000000371'::uuid$scope$
+      when 'veroxa_restaurant_members' then
+        $scope$restaurant_id = '26000000-0000-4000-8000-000000000371'::uuid
+          and user_id = '16000000-0000-4000-8000-000000000371'::uuid$scope$
+      when 'veroxa_restaurant_truth_fields' then
+        $scope$restaurant_id = '26000000-0000-4000-8000-000000000371'::uuid$scope$
+      else null
+    end;
+    if authority_scope is null then
+      raise exception 't036_concurrency_authority_scope_missing';
+    end if;
     if authority_relation.relrowsecurity then
       execute pg_catalog.format(
-        'create policy t036_concurrency_authority_select_v1 on %I.%I for select to veroxa_durable_intake_rpc_owner_v1 using (true)',
+        'create policy t036_concurrency_authority_select_v1 on %I.%I for select to veroxa_durable_intake_rpc_owner_v1 using (%s)',
         authority_relation.nspname,
-        authority_relation.relname
+        authority_relation.relname,
+        authority_scope
+      );
+      -- Row-locking SELECTs are filtered by the UPDATE policy as well as the
+      -- SELECT policy. Expose rows only for lock acquisition; WITH CHECK false
+      -- keeps every attempted authority mutation fail-closed.
+      execute pg_catalog.format(
+        'create policy t036_concurrency_authority_lock_v1 on %I.%I for update to veroxa_durable_intake_rpc_owner_v1 using (%s) with check (false)',
+        authority_relation.nspname,
+        authority_relation.relname,
+        authority_scope
       );
     end if;
   end loop;
   if authority_relation_count <> 4 then
     raise exception 't036_concurrency_authority_relation_count_mismatch';
   end if;
+  if (
+    select pg_catalog.count(*)
+    from pg_catalog.pg_policy policy
+    join pg_catalog.pg_class relation
+      on relation.oid = policy.polrelid
+    join pg_catalog.pg_namespace namespace
+      on namespace.oid = relation.relnamespace
+    join pg_catalog.pg_roles owner_role
+      on owner_role.rolname = 'veroxa_durable_intake_rpc_owner_v1'
+    where namespace.nspname = 'public'
+      and relation.relname = any (array[
+        'veroxa_restaurants',
+        'veroxa_user_profiles',
+        'veroxa_restaurant_members',
+        'veroxa_restaurant_truth_fields'
+      ])
+      and policy.polname = 't036_concurrency_authority_lock_v1'
+      and policy.polcmd = 'w'
+      and policy.polpermissive
+      and policy.polroles = array[owner_role.oid]::oid[]
+      and policy.polqual is not null
+      and pg_catalog.pg_get_expr(
+        policy.polwithcheck,
+        policy.polrelid
+      ) = 'false'
+  ) <> 4 then
+    raise exception 't036_concurrency_authority_lock_policy_mismatch';
+  end if;
 end;
 $authority_select_bridge$;
 
--- The column privilege exists only to satisfy FOR SHARE's privilege check.
--- With no UPDATE policy, even this dedicated owner must affect zero authority
--- rows. Any unexpected mutation raises inside the DO statement and rolls back.
+-- The column privilege and lock-only UPDATE policy exist solely to satisfy
+-- FOR SHARE's privilege and RLS visibility checks. Prove the exact rows can be
+-- locked while WITH CHECK false rejects every attempted authority mutation.
 begin;
 do $test_owner_role_bridge$
 begin
@@ -2343,10 +2399,13 @@ select pg_catalog.set_config(
   false
 );
 select pg_catalog.set_config('veroxa.t036_tenant_id', :'tenant_id', false);
+select pg_catalog.set_config(
+  'veroxa.t036_association_truth_id',
+  :'association_truth_id',
+  false
+);
 set role veroxa_durable_intake_rpc_owner_v1;
 do $owner_cannot_mutate_authority$
-declare
-  changed_count integer;
 begin
   begin
     update auth.sessions
@@ -2361,41 +2420,88 @@ begin
       null;
   end;
 
-  update public.veroxa_restaurants
-  set updated_at = updated_at
-  where id = pg_catalog.current_setting('veroxa.t036_tenant_id')::uuid;
-  get diagnostics changed_count = row_count;
-  if changed_count <> 0 then
-    raise exception 't036_concurrency_owner_restaurant_mutation_route';
-  end if;
-
-  update public.veroxa_restaurant_members
-  set updated_at = updated_at
-  where restaurant_id =
-      pg_catalog.current_setting('veroxa.t036_tenant_id')::uuid
-    and user_id = pg_catalog.current_setting('veroxa.t036_actor_id')::uuid;
-  get diagnostics changed_count = row_count;
-  if changed_count <> 0 then
-    raise exception 't036_concurrency_owner_membership_mutation_route';
-  end if;
-
-  update public.veroxa_user_profiles
-  set updated_at = updated_at
-  where user_id = pg_catalog.current_setting('veroxa.t036_actor_id')::uuid;
-  get diagnostics changed_count = row_count;
-  if changed_count <> 0 then
-    raise exception 't036_concurrency_owner_profile_mutation_route';
-  end if;
-
-  update public.veroxa_restaurant_truth_fields
-  set updated_at = updated_at
-  where restaurant_id = pg_catalog.current_setting(
+  perform 1
+  from public.veroxa_restaurants restaurant
+  where restaurant.id = pg_catalog.current_setting(
     'veroxa.t036_tenant_id'
-  )::uuid;
-  get diagnostics changed_count = row_count;
-  if changed_count <> 0 then
-    raise exception 't036_concurrency_owner_truth_mutation_route';
+  )::uuid
+  for share;
+  if not found then
+    raise exception 't036_concurrency_owner_restaurant_lock_route_missing';
   end if;
+
+  perform 1
+  from public.veroxa_restaurant_members membership
+  where membership.restaurant_id = pg_catalog.current_setting(
+      'veroxa.t036_tenant_id'
+    )::uuid
+    and membership.user_id = pg_catalog.current_setting(
+      'veroxa.t036_actor_id'
+    )::uuid
+  for share;
+  if not found then
+    raise exception 't036_concurrency_owner_membership_lock_route_missing';
+  end if;
+
+  perform 1
+  from public.veroxa_user_profiles profile
+  where profile.user_id = pg_catalog.current_setting(
+    'veroxa.t036_actor_id'
+  )::uuid
+  for share;
+  if not found then
+    raise exception 't036_concurrency_owner_profile_lock_route_missing';
+  end if;
+
+  perform 1
+  from public.veroxa_restaurant_truth_fields truth
+  where truth.id = pg_catalog.current_setting(
+      'veroxa.t036_association_truth_id'
+    )::uuid
+    and truth.restaurant_id = pg_catalog.current_setting(
+      'veroxa.t036_tenant_id'
+    )::uuid
+  for share;
+  if not found then
+    raise exception 't036_concurrency_owner_truth_lock_route_missing';
+  end if;
+
+  begin
+    update public.veroxa_restaurants
+    set updated_at = updated_at
+    where id = pg_catalog.current_setting('veroxa.t036_tenant_id')::uuid;
+    raise exception 't036_concurrency_owner_restaurant_mutation_route';
+  exception
+    when insufficient_privilege then
+      null;
+  end;
+
+  begin
+    update public.veroxa_restaurant_members
+    set updated_at = updated_at
+    where restaurant_id =
+        pg_catalog.current_setting('veroxa.t036_tenant_id')::uuid
+      and user_id = pg_catalog.current_setting('veroxa.t036_actor_id')::uuid;
+    raise exception 't036_concurrency_owner_membership_mutation_route';
+  exception
+    when insufficient_privilege then
+      null;
+  end;
+
+  begin
+    update public.veroxa_user_profiles
+    set updated_at = updated_at
+    where user_id = pg_catalog.current_setting('veroxa.t036_actor_id')::uuid;
+    raise exception 't036_concurrency_owner_profile_mutation_route';
+  exception
+    when insufficient_privilege then
+      null;
+  end;
+
+  -- The inherited owner-confirmed truth revision guard runs before RLS and can
+  -- reject a no-op UPDATE with 23514. The exact FOR SHARE probe above proves
+  -- lock visibility; the four-policy catalog audit proves this row's UPDATE
+  -- path still has a structurally constant-false WITH CHECK boundary.
 end;
 $owner_cannot_mutate_authority$;
 reset role;
@@ -3017,14 +3123,14 @@ select public.veroxa_register_durable_intake_v1(
 \endif
 SQL
 
-grep -Fxq 'truth_sqlstate=22023' "${truth_result}" || {
-  sed -n '1,80p' "${truth_result}" >&2
-  fail 'truth-first registration did not return sanitized SQLSTATE 22023'
-}
 grep -Eq '^ERROR: +durable_intake_registration_ineligible$' \
   "${truth_error}" || {
   sed -n '1,80p' "${truth_error}" >&2
   fail 'truth-first registration exposed a non-sanitized failure'
+}
+grep -Fxq 'truth_sqlstate=22023' "${truth_result}" || {
+  sed -n '1,80p' "${truth_result}" >&2
+  fail 'truth-first registration did not return sanitized SQLSTATE 22023'
 }
 
 truth_zero_graph="$({
