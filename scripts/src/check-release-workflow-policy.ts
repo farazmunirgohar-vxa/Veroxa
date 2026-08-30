@@ -177,7 +177,7 @@ const requiredWorkflows = {
       "denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed",
       "Verify pinned CLI and reviewed config",
       "Verify Edge functions",
-      "Apply the frozen v4 chain and seven reviewed follow-ups",
+      "Apply the frozen v4 chain and 7 reviewed follow-ups",
       "Run database tests",
       "Verify tests queued no outbound database request",
       "Lint database functions",

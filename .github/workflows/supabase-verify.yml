@@ -61,7 +61,7 @@ jobs:
           do
             deno check --node-modules-dir=auto "$edge_entrypoint"
           done
-      - name: Apply the frozen v4 chain and seven reviewed follow-ups
+      - name: Apply the frozen v4 chain and 7 reviewed follow-ups
         shell: bash
         run: |
           set -euo pipefail
