@@ -437,9 +437,10 @@ source_identity="$({
 # the extension there would fail before the T036 proof can run. Bind its exact
 # source identity before the dump; the clone pipeline excludes only this
 # platform extension and its dedicated cron schema boundary. The exact TOC
-# comparison below proves that the schema selector removes only its three
-# scoped default ACLs, while the final readback proves the source extension,
-# schema, and ACL inventory did not change during the disposable proof.
+# comparison below proves that the schema selector removes only the cron
+# schema ACL and its three scoped default ACLs, while the final readback proves
+# the source extension, schema, and ACL inventory did not change during the
+# disposable proof.
 source_pg_cron_identity_sql="
   select extension.extname, extension.extversion,
     extension_namespace.nspname, owner_role.rolname,
@@ -761,9 +762,10 @@ chmod 600 "${database_dump}"
 
 # Use the exact version-matched restore selector against one immutable archive.
 # Compare its complete TOC before and after excluding cron, and refuse the
-# restore unless the entire delta is exactly the three source-fingerprinted
-# platform default-ACL entries. This proves the schema selector cannot silently
-# discard an unrelated application relation, function, type, or other object.
+# restore unless the entire delta is exactly the source-fingerprinted cron
+# schema ACL plus its three platform default-ACL entries. This proves the
+# schema selector cannot silently discard an unrelated application relation,
+# function, type, ACL, or other object.
 docker exec -i \
   "${database_container_id}" \
   pg_restore --list \
@@ -804,20 +806,33 @@ complete = read_entries(sys.argv[1])
 filtered = read_entries(sys.argv[2])
 added = filtered - complete
 removed = complete - filtered
-if added or sum(removed.values()) != 3:
+if added or sum(removed.values()) != 4:
     raise SystemExit("the cron archive selector changed an unexpected TOC entry")
 
 expected_classes = {"TABLES", "FUNCTIONS", "SEQUENCES"}
 observed_classes: set[str] = set()
-pattern = re.compile(
+schema_acl_pattern = re.compile(
+    r"0 0 ACL - SCHEMA cron supabase_admin"
+)
+default_acl_pattern = re.compile(
     r"[0-9]+ [0-9]+ DEFAULT ACL cron "
     r"DEFAULT PRIVILEGES FOR (TABLES|FUNCTIONS|SEQUENCES) supabase_admin"
 )
+schema_acl_seen = False
 for entry, count in removed.items():
-    match = pattern.fullmatch(entry)
-    if count != 1 or match is None:
+    if count != 1:
+        raise SystemExit("the cron archive selector delta is not exact")
+    if schema_acl_pattern.fullmatch(entry) is not None:
+        if schema_acl_seen:
+            raise SystemExit("the cron schema ACL selector delta is duplicated")
+        schema_acl_seen = True
+        continue
+    match = default_acl_pattern.fullmatch(entry)
+    if match is None:
         raise SystemExit("the cron archive selector delta is not exact")
     observed_classes.add(match.group(1))
+if not schema_acl_seen:
+    raise SystemExit("the cron schema ACL selector delta is missing")
 if observed_classes != expected_classes:
     raise SystemExit("the cron archive selector did not remove the exact ACL classes")
 PY
