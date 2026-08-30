@@ -25,6 +25,17 @@ do $role$
 declare
   owner_role_oid oid;
 begin
+  -- Supabase migrations are required to execute after the CLI has stepped
+  -- down to its canonical `postgres` migrator. Bind the temporary ownership
+  -- bridge to that fixed role rather than CURRENT_USER: Supabase CLI 2.109.1
+  -- and its PostgreSQL image can terminate the database connection when a
+  -- role-membership GRANT targets CURRENT_USER. Failing closed here also
+  -- prevents an unexpected session role from acquiring the NOLOGIN owner.
+  if current_user <> 'postgres' then
+    raise exception
+      'Task 36 requires the canonical postgres migration role';
+  end if;
+
   select role_record.oid into owner_role_oid
   from pg_catalog.pg_roles role_record
   where role_record.rolname = 'veroxa_durable_intake_rpc_owner_v1';
@@ -4189,7 +4200,7 @@ $function$;
 -- Hosted Supabase `postgres` is intentionally not a superuser. Make its
 -- required SET-ROLE relationship explicit only for these ownership changes;
 -- the grant and every implicit creator membership are removed below.
-grant veroxa_durable_intake_rpc_owner_v1 to current_user;
+grant veroxa_durable_intake_rpc_owner_v1 to postgres;
 
 grant usage, create on schema public, veroxa_private
   to veroxa_durable_intake_rpc_owner_v1;
@@ -4299,7 +4310,7 @@ comment on function public.veroxa_register_durable_intake_v1(uuid, text) is
 -- ACL and COMMENT changes above are owner-only on hosted non-superuser
 -- PostgreSQL. Remove the temporary SET-role bridge only after they finish,
 -- then fail closed unless the new dedicated role has no members whatsoever.
-revoke veroxa_durable_intake_rpc_owner_v1 from current_user;
+revoke veroxa_durable_intake_rpc_owner_v1 from postgres;
 
 do $membership$
 declare
