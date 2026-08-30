@@ -89,7 +89,7 @@ select ok(
         when pg_catalog.current_setting('server_version_num')::integer >= 160000
         then (
           select pg_catalog.count(*) = 1
-            and pg_catalog.coalesce(
+            and coalesce(
               pg_catalog.bool_and(
                 role_membership.roleid = role_record.oid
                 and role_membership.member = (
@@ -233,7 +233,7 @@ select ok(
         select 1
         from inspected
         cross join lateral pg_catalog.aclexplode(
-          pg_catalog.coalesce(
+          coalesce(
             inspected.proacl,
             pg_catalog.acldefault('f', inspected.proowner)
           )
@@ -250,7 +250,7 @@ select ok(
     select 1
     from pg_catalog.pg_proc procedure
     cross join lateral pg_catalog.aclexplode(
-      pg_catalog.coalesce(
+      coalesce(
         procedure.proacl,
         pg_catalog.acldefault('f', procedure.proowner)
       )
@@ -1267,19 +1267,19 @@ begin
   from pg_temp.t036_auth_contexts stored_context
   where stored_context.actor_id = p_actor_id;
 
-  selected_session_id := pg_catalog.coalesce(
+  selected_session_id := coalesce(
     p_auth_session_id, auth_context.auth_session_id
   );
-  selected_aal := pg_catalog.coalesce(
+  selected_aal := coalesce(
     p_auth_session_aal, auth_context.auth_session_aal
   );
-  selected_amr := pg_catalog.coalesce(
+  selected_amr := coalesce(
     p_auth_session_amr, auth_context.auth_session_amr
   );
-  selected_issued_at := pg_catalog.coalesce(
+  selected_issued_at := coalesce(
     p_auth_session_issued_at, auth_context.auth_session_issued_at
   );
-  selected_expires_at := pg_catalog.coalesce(
+  selected_expires_at := coalesce(
     p_auth_session_expires_at, auth_context.auth_session_expires_at
   );
 
@@ -1289,10 +1289,10 @@ begin
     'session_id', selected_session_id,
     'aal', selected_aal,
     'iat', pg_catalog.floor(
-      pg_catalog.extract(epoch from selected_issued_at)
+      extract(epoch from selected_issued_at)
     )::bigint,
     'exp', pg_catalog.floor(
-      pg_catalog.extract(epoch from selected_expires_at)
+      extract(epoch from selected_expires_at)
     )::bigint,
     'amr', selected_amr
   );
@@ -1358,12 +1358,12 @@ exception when others then
     'ok', false,
     'sqlstate', sqlstate,
     'message', sqlerrm,
-    'detail', pg_catalog.coalesce(error_detail, ''),
-    'hint', pg_catalog.coalesce(error_hint, ''),
-    'context', pg_catalog.coalesce(error_context, ''),
-    'schema', pg_catalog.coalesce(error_schema, ''),
-    'table', pg_catalog.coalesce(error_table, ''),
-    'constraint', pg_catalog.coalesce(error_constraint, '')
+    'detail', coalesce(error_detail, ''),
+    'hint', coalesce(error_hint, ''),
+    'context', coalesce(error_context, ''),
+    'schema', coalesce(error_schema, ''),
+    'table', coalesce(error_table, ''),
+    'constraint', coalesce(error_constraint, '')
   );
 end
 $function$;
@@ -1878,7 +1878,7 @@ begin
         'disabled', 'emergency_stop', 'quota_exhausted'
       ) then 'blocked' else 'allowed' end,
       1, 't036-general-eligibility-policy-v1', fixture_now,
-      pg_catalog.least(
+      least(
         case when p_eligibility_mode = 'stale'
           then fixture_now + interval '5 seconds'
           else fixture_now + interval '4 minutes' end,
@@ -1931,7 +1931,7 @@ begin
         extensions.gen_random_uuid(), 1, false, true,
         'allowed', 'allowed', 'blocked', 1,
         't036-general-eligibility-policy-v1', fixture_now,
-        pg_catalog.least(
+        least(
           fixture_now + interval '4 minutes',
           registration_auth_session_expires_at - interval '1 second'
         ),

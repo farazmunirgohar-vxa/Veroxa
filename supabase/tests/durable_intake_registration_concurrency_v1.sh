@@ -132,7 +132,7 @@ source_identity_sql="
           when pg_catalog.current_setting('server_version_num')::integer >= 160000
           then (
             select pg_catalog.count(*) = 1
-              and pg_catalog.coalesce(
+              and coalesce(
                 pg_catalog.bool_and(
                   role_membership.roleid = owner_role.oid
                   and role_membership.member = (
@@ -566,7 +566,7 @@ begin
     )
     else (
       select pg_catalog.count(*) = 1
-        and pg_catalog.coalesce(
+        and coalesce(
           pg_catalog.bool_and(
             membership.roleid = owner_role_oid
             and membership.member = migrator_role_oid
@@ -619,7 +619,7 @@ begin
     when pg_catalog.current_setting('server_version_num')::integer >= 160000
     then (
       select pg_catalog.count(*) = 1
-        and pg_catalog.coalesce(
+        and coalesce(
           pg_catalog.bool_and(
             membership.roleid = owner_role_oid
             and membership.member = migrator_role_oid
@@ -950,12 +950,12 @@ insert into auth.users (
 
 select
   pg_catalog.floor(
-    pg_catalog.extract(
+    extract(
       epoch from (pg_catalog.clock_timestamp() - interval '1 minute')
     )
   )::bigint as auth_session_iat_epoch,
   pg_catalog.floor(
-    pg_catalog.extract(
+    extract(
       epoch from (pg_catalog.clock_timestamp() + interval '30 minutes')
     )
   )::bigint as auth_session_exp_epoch
@@ -1760,8 +1760,8 @@ IFS='|' read -r auth_session_iat_epoch auth_session_exp_epoch \
       --field-separator='|' \
       --command="
         select
-          pg_catalog.extract(epoch from auth_session_issued_at)::bigint,
-          pg_catalog.extract(epoch from auth_session_expires_at)::bigint,
+          extract(epoch from auth_session_issued_at)::bigint,
+          extract(epoch from auth_session_expires_at)::bigint,
           auth_session_method_sha256
         from veroxa_private.durable_intake_registration_admissions_v1
         where id = '${registration_admission_id}'::uuid
