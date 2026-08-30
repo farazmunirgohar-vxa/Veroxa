@@ -368,6 +368,7 @@ readonly session_database_url="${session_url_parts[0]}"
 
 run_directory="$(mktemp -d "${TMPDIR:-/tmp}/veroxa-t036-concurrency.XXXXXXXX")"
 readonly database_dump="${run_directory}/database.dump"
+readonly database_restore_sql="${run_directory}/database-restore.sql"
 readonly first_result="${run_directory}/first.json"
 readonly first_error="${run_directory}/first.err"
 readonly second_result="${run_directory}/second.json"
@@ -454,6 +455,7 @@ cleanup() {
 
   rm -f \
     "${database_dump}" \
+    "${database_restore_sql}" \
     "${first_result}" "${first_error}" \
     "${second_result}" "${second_error}" \
     "${conflict_result}" "${conflict_error}" \
@@ -495,9 +497,36 @@ PGAPPNAME='veroxa-t036-concurrency-dump' \
     --file="${database_dump}"
 PGAPPNAME='veroxa-t036-concurrency-restore' \
   pg_restore \
-    --dbname="${sandbox_database_url}" \
-    --exit-on-error \
+    --file="${database_restore_sql}" \
     "${database_dump}"
+
+# PostgreSQL 16+ deliberately leaves the dedicated owner non-assumable after
+# migration. Restore exact OWNER clauses in one transaction whose temporary
+# SET-capable membership is never visible outside this psql session and is
+# removed before commit. A failed restore disconnects and rolls everything back.
+PGAPPNAME='veroxa-t036-concurrency-restore-transaction' \
+  psql \
+    --dbname="${sandbox_database_url}" \
+    --no-psqlrc \
+    --set=ON_ERROR_STOP=1 \
+    --set=restore_sql="${database_restore_sql}" <<'SQL'
+begin;
+do $test_restore_owner_bridge$
+begin
+  if pg_catalog.current_setting('server_version_num')::integer >= 160000 then
+    execute
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with inherit false';
+    execute
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with set true';
+  else
+    execute 'grant veroxa_durable_intake_rpc_owner_v1 to postgres';
+  end if;
+end;
+$test_restore_owner_bridge$;
+\i :restore_sql
+revoke veroxa_durable_intake_rpc_owner_v1 from postgres;
+commit;
+SQL
 
 export PGAPPNAME='veroxa-t036-concurrency-sandbox'
 
@@ -1743,6 +1772,19 @@ $authority_select_bridge$;
 -- The column privilege exists only to satisfy FOR SHARE's privilege check.
 -- With no UPDATE policy, even this dedicated owner must affect zero authority
 -- rows. Any unexpected mutation raises inside the DO statement and rolls back.
+begin;
+do $test_owner_role_bridge$
+begin
+  if pg_catalog.current_setting('server_version_num')::integer >= 160000 then
+    execute
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with inherit false';
+    execute
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with set true';
+  else
+    execute 'grant veroxa_durable_intake_rpc_owner_v1 to postgres';
+  end if;
+end;
+$test_owner_role_bridge$;
 select pg_catalog.set_config('veroxa.t036_actor_id', :'actor_id', false);
 select pg_catalog.set_config(
   'veroxa.t036_auth_session_id',
@@ -1803,6 +1845,7 @@ begin
 end;
 $owner_cannot_mutate_authority$;
 reset role;
+rollback;
 
 do $test_owner_bridge$
 declare
