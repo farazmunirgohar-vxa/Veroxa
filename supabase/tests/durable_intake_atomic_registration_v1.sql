@@ -1376,13 +1376,6 @@ insert into public.veroxa_restaurants (
     'Houston', 'TX', 'America/Chicago', 'active'
   );
 
-insert into veroxa_private.operational_restaurant_scope (
-  scope_key, restaurant_id, enabled
-) values
-  ('t036_atomic_registration_a', '26000000-0000-4000-8000-000000000361', true),
-  ('t036_atomic_registration_b', '26000000-0000-4000-8000-000000000362', true),
-  ('t036_atomic_registration_rollback', '26000000-0000-4000-8000-000000000363', true);
-
 insert into veroxa_private.auth_identity_allowlist (
   email, role, display_name, restaurant_id, enabled
 ) values

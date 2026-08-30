@@ -861,14 +861,6 @@ insert into public.veroxa_restaurants (
   'active'
 );
 
-insert into veroxa_private.operational_restaurant_scope (
-  scope_key, restaurant_id, enabled
-) values (
-  't036_atomic_registration_concurrency',
-  :'tenant_id'::uuid,
-  true
-);
-
 insert into veroxa_private.auth_identity_allowlist (
   email, role, display_name, restaurant_id, enabled
 ) values
