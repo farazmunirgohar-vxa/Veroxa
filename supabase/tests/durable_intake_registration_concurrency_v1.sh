@@ -436,11 +436,52 @@ source_identity="$({
 # "postgres". A disposable clone has a different database name, so restoring
 # the extension there would fail before the T036 proof can run. Bind its exact
 # source identity before the dump; the archive excludes only this platform
-# extension, and the final readback below proves the source installation did
-# not change while the disposable proof ran.
+# extension and its dedicated cron schema boundary. The final readback below
+# proves the source extension, schema, and scoped default ACL inventory did not
+# change while the disposable proof ran.
 source_pg_cron_identity_sql="
   select extension.extname, extension.extversion,
-    extension_namespace.nspname, owner_role.rolname
+    extension_namespace.nspname, owner_role.rolname,
+    (
+      select pg_catalog.count(*)
+      from pg_catalog.pg_namespace cron_namespace
+      where cron_namespace.nspname = 'cron'
+    ),
+    (
+      select pg_catalog.count(*)
+      from pg_catalog.pg_depend dependency
+      join pg_catalog.pg_namespace cron_namespace
+        on cron_namespace.oid = dependency.objid
+      where dependency.classid =
+          'pg_catalog.pg_namespace'::pg_catalog.regclass
+        and dependency.objsubid = 0
+        and dependency.refclassid =
+          'pg_catalog.pg_extension'::pg_catalog.regclass
+        and dependency.refobjid = extension.oid
+        and dependency.deptype = 'e'
+        and cron_namespace.nspname = 'cron'
+    ),
+    (
+      select pg_catalog.count(*)
+      from pg_catalog.pg_default_acl default_acl
+      join pg_catalog.pg_namespace cron_namespace
+        on cron_namespace.oid = default_acl.defaclnamespace
+      where cron_namespace.nspname = 'cron'
+    ),
+    (
+      select pg_catalog.count(*) = 3
+        and pg_catalog.count(distinct default_acl.defaclobjtype) = 3
+        and pg_catalog.bool_and(
+          default_acl_owner.rolname = 'supabase_admin'
+          and default_acl.defaclobjtype in ('r', 'S', 'f')
+        )
+      from pg_catalog.pg_default_acl default_acl
+      join pg_catalog.pg_namespace cron_namespace
+        on cron_namespace.oid = default_acl.defaclnamespace
+      join pg_catalog.pg_roles default_acl_owner
+        on default_acl_owner.oid = default_acl.defaclrole
+      where cron_namespace.nspname = 'cron'
+    )
   from pg_catalog.pg_extension extension
   join pg_catalog.pg_namespace extension_namespace
     on extension_namespace.oid = extension.extnamespace
@@ -458,7 +499,7 @@ source_pg_cron_identity="$({
     --field-separator='|' \
     --command="${source_pg_cron_identity_sql}"
 } 2>/dev/null)" || fail 'the local source pg_cron identity is unavailable'
-[[ "${source_pg_cron_identity}" =~ ^pg_cron\|[^\|[:space:]]+\|pg_catalog\|[A-Za-z_][A-Za-z0-9_-]*$ ]] ||
+[[ "${source_pg_cron_identity}" =~ ^pg_cron\|[^\|[:space:]]+\|pg_catalog\|[A-Za-z_][A-Za-z0-9_-]*\|1\|1\|3\|t$ ]] ||
   fail 'the local source pg_cron identity is not exact'
 
 sandbox_database="veroxa_t036_${BASHPID}_$(date +%s%N)"
@@ -688,6 +729,7 @@ docker exec -i \
     --format=custom \
     --no-subscriptions \
     --exclude-extension=pg_cron \
+    --exclude-schema=cron \
     >"${database_dump}"
 chmod 600 "${database_dump}"
 [[ -s "${database_dump}" ]] || fail 'the version-matched database dump is empty'
