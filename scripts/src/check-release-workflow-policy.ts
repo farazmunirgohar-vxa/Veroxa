@@ -83,6 +83,20 @@ const releaseAttestationGeneratorSource = readFileSync(
   resolve(root, "scripts/src/generate-release-attestation.ts"),
   "utf8",
 );
+const durableIntakeErratumSource = readFileSync(
+  resolve(
+    root,
+    "artifacts/veroxa/docs/release/ERR_T026_DIGEST_BOUNDARY_001.md",
+  ),
+  "utf8",
+);
+const durableIntakeHistoricalContractSource = readFileSync(
+  resolve(
+    root,
+    "artifacts/veroxa/docs/release/MOMO_UPLOAD_READY_RELIABILITY_REPAIR.md",
+  ),
+  "utf8",
+);
 const dispatchInputs = {
   pull_request_number: {
     description: "Contracted pull request number",
@@ -110,11 +124,7 @@ const requiredWorkflows = {
       "pull-requests": "read",
     },
     topLevelKeys: ["name", "on", "permissions", "concurrency", "jobs"],
-    triggerKeys: [
-      "workflow_dispatch",
-      "pull_request",
-      "push",
-    ],
+    triggerKeys: ["workflow_dispatch", "pull_request", "push"],
     jobKeys: ["name", "runs-on", "timeout-minutes", "steps"],
     stepNames: [
       "Checkout",
@@ -628,12 +638,8 @@ const mergeAutomationPolicyFailures = (
     );
   }
   requireValue(
-    runnerSource.includes(
-      "parseTrustedPullRequestMergeAutomationGraphql(",
-    ) &&
-      coreSource.includes(
-        "repository.nameWithOwner !== expectedRepository",
-      ) &&
+    runnerSource.includes("parseTrustedPullRequestMergeAutomationGraphql(") &&
+      coreSource.includes("repository.nameWithOwner !== expectedRepository") &&
       coreSource.includes("pull.number !== expectedPullRequestNumber") &&
       coreSource.includes('!("autoMergeRequest" in pull)') &&
       coreSource.includes('!("mergeQueue" in pull)') &&
@@ -644,9 +650,7 @@ const mergeAutomationPolicyFailures = (
     runnerSource.includes("parseTrustedRepositoryAllowsAutoMerge(") &&
       coreSource.includes("value.full_name !== expectedRepository") &&
       coreSource.includes('value.default_branch !== "main"') &&
-      coreSource.includes(
-        'typeof value.allow_auto_merge !== "boolean"',
-      ) &&
+      coreSource.includes('typeof value.allow_auto_merge !== "boolean"') &&
       coreSource.includes("return value.allow_auto_merge"),
     "live repository allow_auto_merge readback drifted",
   );
@@ -657,9 +661,7 @@ const mergeAutomationPolicyFailures = (
     "REST pull-request auto_merge presence/readback drifted",
   );
   requireValue(
-    runnerSource.includes(
-      "/rules/branches/main?per_page=100&page=${page}",
-    ) &&
+    runnerSource.includes("/rules/branches/main?per_page=100&page=${page}") &&
       runnerSource.includes("firstRulePages") &&
       runnerSource.includes("secondRulePages") &&
       runnerSource.includes(
@@ -797,6 +799,71 @@ const repositoryAuthorityFailures = (
   return problems;
 };
 
+const durableIntakeErratumPolicyFailures = (
+  erratumSource: string,
+  historicalContractSource: string,
+): string[] => {
+  const problems: string[] = [];
+  const requireText = (needle: string, message: string): void => {
+    if (!erratumSource.includes(needle)) problems.push(message);
+  };
+  requireText(
+    "<!-- veroxa-source-erratum:ERR-T026-DIGEST-BOUNDARY-001 -->",
+    "durable-intake digest-boundary erratum marker is missing",
+  );
+  requireText(
+    "94a1e308ec70808b9c52e6586fc8b67ab1561bfa77a7e0aa32f5099b4f1900bc",
+    "durable-intake erratum is not bound to the exact v5 tracker",
+  );
+  requireText(
+    "214c129b8f11f4c2409e199a37b80f0dc7595b736efe24a9184776c94ff44ca3",
+    "durable-intake erratum authority digest drifted",
+  );
+  requireText(
+    "pending_async_verification",
+    "accepted receipt no longer records asynchronous digest verification pending",
+  );
+  requireText(
+    "a client-computed or browser-computed hash",
+    "client and browser digests are no longer explicitly non-authoritative",
+  );
+  requireText(
+    "first browser-independent verification stage",
+    "post-ack server digest boundary is missing",
+  );
+  requireText(
+    "The source repair does not require the still-incomplete T036 RPC",
+    "source repair circularly depends on the incomplete T036 implementation",
+  );
+  requireText(
+    "historical lines 3515 and 3540 are superseded",
+    "T032 pre-acceptance trusted-digest contradiction is not corrected",
+  );
+  requireText(
+    "Forward implementation obligations carried into T036 and later",
+    "ordered forward implementation obligations are not separated from source repair",
+  );
+  if (erratumSource.includes("pending_async_sha256")) {
+    problems.push(
+      "a second receipt-time digest-pending vocabulary was introduced",
+    );
+  }
+  if (
+    historicalContractSource.includes(
+      "veroxa-source-erratum:ERR-T026-DIGEST-BOUNDARY-001",
+    ) ||
+    historicalContractSource.includes(
+      "## ERR-T026-DIGEST-BOUNDARY-001 — receipt-time digest boundary",
+    ) ||
+    historicalContractSource.includes(
+      "## T036 v4 controlled erratum: receipt-time integrity binding",
+    )
+  ) {
+    problems.push("historical durable-intake contract was edited in place");
+  }
+  return problems;
+};
+
 must(
   same(workflowPaths, [
     ".github/workflows/ci.yml",
@@ -814,7 +881,7 @@ must(
     trustedControllerRunnerSource.includes(
       "actions/workflows/ci.yml/runs?per_page=100&page=${page}",
     ) &&
-    trustedControllerRunnerSource.includes("run.status !== \"completed\""),
+    trustedControllerRunnerSource.includes('run.status !== "completed"'),
   "predecessor CI continuity does not enumerate unfiltered history and classify terminal runs locally.",
 );
 must(
@@ -824,7 +891,7 @@ must(
     priorCheckpointResolverSource.includes(
       "actions/workflows/ci.yml/runs?per_page=100&page=${page}",
     ) &&
-    priorCheckpointResolverSource.includes("run.status !== \"completed\""),
+    priorCheckpointResolverSource.includes('run.status !== "completed"'),
   "prior-checkpoint CI continuity does not enumerate unfiltered history and classify terminal runs locally.",
 );
 must(
@@ -858,7 +925,9 @@ must(
     trustedControllerRunnerSource.indexOf(
       "title: `Release ledger: ${request.releaseId}`",
     ) <
-      trustedControllerRunnerSource.indexOf("await ensurePredecessorReservation("),
+      trustedControllerRunnerSource.indexOf(
+        "await ensurePredecessorReservation(",
+      ),
   "successor reservation can precede the canonical bot issue claim.",
 );
 must(
@@ -909,9 +978,10 @@ must(
   ) &&
     trustedControllerRunnerSource.indexOf(
       "await repairExactControllerLedgerLocks();",
-    ) < trustedControllerRunnerSource.indexOf(
-      'if (process.env.VEROXA_CONTROLLER_MODE === "repair_locks")',
-    ) &&
+    ) <
+      trustedControllerRunnerSource.indexOf(
+        'if (process.env.VEROXA_CONTROLLER_MODE === "repair_locks")',
+      ) &&
     trustedControllerRunnerSource.includes(
       "deriveTrustedReleaseInitializationIdentity",
     ) &&
@@ -954,9 +1024,7 @@ must(
   hostedLedgerCheckerSource.includes(
     "isCompletedNonSkippedWorkflowRun(runResponse.data)",
   ) &&
-    hostedLedgerCheckerSource.includes(
-      'executeStep?.status !== "completed"',
-    ),
+    hostedLedgerCheckerSource.includes('executeStep?.status !== "completed"'),
   "hosted successor verification does not require a terminal non-skipped genesis-origin run.",
 );
 for (const problem of mergeAutomationPolicyFailures(
@@ -986,6 +1054,39 @@ for (const problem of controllerFailures(
 for (const problem of repositoryAuthorityFailures(parsed)) {
   failures.push(`${problem}.`);
 }
+for (const problem of durableIntakeErratumPolicyFailures(
+  durableIntakeErratumSource,
+  durableIntakeHistoricalContractSource,
+)) {
+  failures.push(`${problem}.`);
+}
+must(
+  durableIntakeErratumPolicyFailures(
+    durableIntakeErratumSource.replace(
+      "pending_async_verification",
+      "verified_before_acceptance",
+    ),
+    durableIntakeHistoricalContractSource,
+  ).length > 0,
+  "durable-intake erratum policy accepted a pre-ack digest state.",
+);
+must(
+  durableIntakeErratumPolicyFailures(
+    durableIntakeErratumSource,
+    `${durableIntakeHistoricalContractSource}\n## T036 v4 controlled erratum: receipt-time integrity binding`,
+  ).length > 0,
+  "durable-intake erratum policy accepted an in-place historical edit.",
+);
+must(
+  durableIntakeErratumPolicyFailures(
+    durableIntakeErratumSource.replace(
+      "The source repair does not require the still-incomplete T036 RPC",
+      "The source repair requires the still-incomplete T036 RPC",
+    ),
+    durableIntakeHistoricalContractSource,
+  ).length > 0,
+  "durable-intake erratum policy accepted a circular T036 prerequisite.",
+);
 must(
   hostedAttestationGeneratorSource.includes(
     'const liveCheckoutCommit = git("rev-parse", "HEAD")',
@@ -1146,16 +1247,22 @@ expectReject("CI missing private pull-request read authority", (fixture) => {
   delete objectAt(fixture[path]!.permissions)["pull-requests"];
   return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
 });
-expectReject("Veroxa Verify missing private Actions read authority", (fixture) => {
-  const path = ".github/workflows/veroxa-verify.yml";
-  delete objectAt(fixture[path]!.permissions).actions;
-  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
-});
-expectReject("Veroxa Verify missing private pull-request read authority", (fixture) => {
-  const path = ".github/workflows/veroxa-verify.yml";
-  delete objectAt(fixture[path]!.permissions)["pull-requests"];
-  return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
-});
+expectReject(
+  "Veroxa Verify missing private Actions read authority",
+  (fixture) => {
+    const path = ".github/workflows/veroxa-verify.yml";
+    delete objectAt(fixture[path]!.permissions).actions;
+    return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+  },
+);
+expectReject(
+  "Veroxa Verify missing private pull-request read authority",
+  (fixture) => {
+    const path = ".github/workflows/veroxa-verify.yml";
+    delete objectAt(fixture[path]!.permissions)["pull-requests"];
+    return requiredWorkflowFailures(path, fixture[path]!, "").length > 0;
+  },
+);
 expectReject("an extra verification job", (fixture) => {
   const path = ".github/workflows/veroxa-verify.yml";
   objectAt(fixture[path]!.jobs).bypass = structuredClone(
