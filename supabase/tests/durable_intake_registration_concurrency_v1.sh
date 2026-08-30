@@ -502,8 +502,10 @@ PGAPPNAME='veroxa-t036-concurrency-restore' \
 
 # PostgreSQL 16+ deliberately leaves the dedicated owner non-assumable after
 # migration. Restore exact OWNER clauses in one transaction whose temporary
-# SET-capable membership is never visible outside this psql session and is
-# removed before commit. A failed restore disconnects and rolls everything back.
+# SET-capable, temporarily inherited membership is never visible outside this
+# psql session and is removed before commit. Inheritance is required only for
+# owner-only COMMENT/ACL statements after OWNER replay. A failed restore
+# disconnects and rolls everything back.
 PGAPPNAME='veroxa-t036-concurrency-restore-transaction' \
   psql \
     --dbname="${sandbox_database_url}" \
@@ -512,14 +514,79 @@ PGAPPNAME='veroxa-t036-concurrency-restore-transaction' \
     --set=restore_sql="${database_restore_sql}" <<'SQL'
 begin;
 do $test_restore_owner_bridge$
+declare
+  owner_role_oid oid;
+  migrator_role_oid oid;
+  restore_bridge_is_safe boolean;
 begin
   if pg_catalog.current_setting('server_version_num')::integer >= 160000 then
     execute
-      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with inherit false';
+      'grant veroxa_durable_intake_rpc_owner_v1 to postgres with inherit true';
     execute
       'grant veroxa_durable_intake_rpc_owner_v1 to postgres with set true';
   else
     execute 'grant veroxa_durable_intake_rpc_owner_v1 to postgres';
+  end if;
+
+  select role_record.oid into strict owner_role_oid
+  from pg_catalog.pg_roles role_record
+  where role_record.rolname = 'veroxa_durable_intake_rpc_owner_v1';
+
+  select role_record.oid into strict migrator_role_oid
+  from pg_catalog.pg_roles role_record
+  where role_record.rolname = 'postgres';
+
+  select case
+    when pg_catalog.current_setting('server_version_num')::integer >= 160000
+    then (
+      select pg_catalog.count(*) = 2
+        and pg_catalog.count(*) filter (
+          where membership.roleid = owner_role_oid
+            and membership.member = migrator_role_oid
+            and membership.grantor = 10::oid
+            and membership.admin_option
+            and (pg_catalog.to_jsonb(membership)->>'inherit_option')::boolean
+              is false
+            and (pg_catalog.to_jsonb(membership)->>'set_option')::boolean
+              is false
+        ) = 1
+        and pg_catalog.count(*) filter (
+          where membership.roleid = owner_role_oid
+            and membership.member = migrator_role_oid
+            and membership.grantor = migrator_role_oid
+            and not membership.admin_option
+            and (pg_catalog.to_jsonb(membership)->>'inherit_option')::boolean
+              is true
+            and (pg_catalog.to_jsonb(membership)->>'set_option')::boolean
+              is true
+        ) = 1
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_role_oid
+         or membership.member = owner_role_oid
+    )
+    else (
+      select pg_catalog.count(*) = 1
+        and pg_catalog.coalesce(
+          pg_catalog.bool_and(
+            membership.roleid = owner_role_oid
+            and membership.member = migrator_role_oid
+            and not membership.admin_option
+          ),
+          false
+        )
+        and (
+          select migrator_role.rolinherit
+          from pg_catalog.pg_roles migrator_role
+          where migrator_role.oid = migrator_role_oid
+        )
+      from pg_catalog.pg_auth_members membership
+      where membership.roleid = owner_role_oid
+         or membership.member = owner_role_oid
+    )
+  end into strict restore_bridge_is_safe;
+
+  if not restore_bridge_is_safe then
+    raise exception 't036_concurrency_unsafe_restore_owner_bridge';
   end if;
 end;
 $test_restore_owner_bridge$;
