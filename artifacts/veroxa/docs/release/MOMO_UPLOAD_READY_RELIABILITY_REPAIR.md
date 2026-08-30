@@ -2021,6 +2021,103 @@ provider operation, production read or write, Momo recovery, deletion, merge,
 deployment, publication, or schedule. No association instruction, candidate,
 tracker state, or Ready package grants any such authority.
 
+## ERR-T026-DIGEST-BOUNDARY-001 — receipt-time digest boundary
+
+This append-only controlled successor resolves the isolated contradiction between
+the locked Tasks 20-23 acknowledgment boundary and the original Task 26 receipt
+wording. It is normative for Task 26 and every later schema, RPC, route, worker,
+recovery, verification, duplicate, and audit task. Where the original Task 26
+text requires a server-computed full-byte SHA-256 inside the atomic registration
+transaction, this erratum supersedes that requirement.
+
+### Receipt-time integrity state
+
+The atomic accepted receipt binds the exact Task 21 immutable logical object
+generation and the exact Task 22 authoritative Storage-complete point
+observation, including observed byte length, MIME class, provider or catalog
+identity, generation or version evidence, required opaque comparison tokens,
+and server observation time. It also binds the explicit integrity state
+`pending_async_verification`.
+
+The registration transaction must not download the object, stream its full
+bytes, compute a full-byte digest, trust a browser or client digest, reinterpret
+an entity tag or provider checksum as a digest, or wait for byte inspection.
+Therefore `pending_async_verification` is the only valid integrity state at
+receipt commit. This preserves Task 20's bounded durable acknowledgment without
+weakening the exact immutable-object binding required by Tasks 21 and 22.
+
+### Append-only verification evidence
+
+The first browser-independent verification stage claims the exact accepted
+receipt and pinned logical object generation, rechecks current tenant, rights,
+association, quarantine, policy, and object-binding eligibility, then
+downloads or streams that exact private generation and computes SHA-256 over
+all bytes. A successful result appends one immutable digest-evidence record
+binding the receipt, intake, original, Task 22 observation, generation, byte
+length, algorithm and implementation versions, computed digest, server time,
+and stage correlation. It never edits or regenerates the ingestion receipt.
+
+A changed or missing generation, length mismatch, read ambiguity, digest
+mismatch, decode or integrity failure, or unsupported object becomes a fenced
+processing exception or Needs Attention outcome with append-only evidence. It
+does not fabricate a digest, accept replacement bytes, revoke the historical
+durable-intake receipt, delete the original, return the Client to Saving your
+upload, grant Ready, or authorize an external action. Exact-byte duplicate
+classification and every downstream operation that needs canonical byte
+identity wait for the appended digest evidence.
+
+### Materially dependent contract revalidation
+
+This erratum revalidates the locked dependent contracts without changing their
+task outcomes, task order, or applied migration sources:
+
+- **T026** keeps one immutable accepted receipt, with authoritative full-byte
+  digest evidence explicitly pending instead of falsely present at commit.
+- **T027** keeps the atomic initial outbox handoff; its first verification work
+  claims the pinned generation and appends digest evidence.
+- **T028** keeps one correlation root and append-only audit lineage; receipt
+  acceptance and later digest verification are separate event kinds.
+- **T029** keeps tenant-isolated exact-byte duplicate policy, but exact-byte
+  comparison waits for authoritative appended digest evidence.
+- **T030** keeps stable retry identities: receipt replay never creates another
+  digest stage, and verification replay converges on one evidence record.
+- **T031** keeps conservative cleanup: a pending digest is not absence,
+  corruption, or deletion authority.
+- **T032** keeps server-owned recovery: the pinned generation is reclaimed for
+  verification without asking the restaurant to repeat an accepted upload.
+- **T033** keeps default-deny authorization and isolation at both the accepted
+  receipt transaction and the later private-byte verification stage.
+- **T034** remains a valid forward-only base schema because its receipt stores a
+  canonical receipt hash, not a claimed original-byte digest. T036 may add only
+  forward schema hardening for the explicit pending state and later evidence.
+- **T035** remains a valid upload-state model because `accepted` records the
+  durable boundary and does not claim asynchronous integrity work passed.
+
+The canonical and generated T034 and T035 migration pairs remain byte-identical
+and unchanged. This revalidation neither rewrites applied migration history nor
+turns T036 into PASS.
+
+### Replay, schema, and proof consequence
+
+Registration replay and concurrency compare the immutable object binding, Task
+22 observation identity, version and tokens, observed length, and
+`pending_async_verification` state; they do not compare a receipt-time byte
+digest. Task 34 schema and Task 36 registration RPC must represent this pending
+state and make any non-pending receipt-time state fail closed. The verification
+schema and worker append digest evidence under their own semantic idempotency
+key and fenced lease.
+
+The verification matrix must prove that acknowledgment performs no full-object
+egress or hashing, a lost acknowledgment replays the same receipt, the first
+verification stage hashes only the pinned generation, digest replay converges,
+and mismatch or replacement cannot rewrite receipt history or advance work that
+requires verified bytes.
+
+This erratum changes only the source contract. It performs no database,
+Supabase, Storage, production, Momo, customer-data, provider, deletion, merge,
+deployment, publication, scheduling, credential, external-account, or spending
+action.
+
 ## Task 26 locked ingestion receipt contract
 
 This section fixes the immutable ingestion receipt created by the Task 23 atomic
@@ -2052,7 +2149,10 @@ The immutable receipt key and canonical payload bind:
   idempotency identity;
 - the Task 21 object binding and logical generation;
 - the Task 22 authoritative Storage-complete observation identity, observed
-  version, byte length, MIME class, and server-computed full-byte SHA-256;
+  version, byte length, MIME class, opaque comparison tokens, and receipt-time
+  integrity state `pending_async_verification`; authoritative full-byte
+  SHA-256 evidence is appended by the first browser-independent verification
+  stage under ERR-T026-DIGEST-BOUNDARY-001;
 - the durable intake, immutable original, and canonical media identities;
 - the exact Task 24 rights-instruction identity, version, state, policy version,
   and canonical hash current at commit;
@@ -2082,8 +2182,10 @@ or possession of an opaque identifier.
 
 A successful receipt has one immutable semantic outcome: `accepted`. It means:
 
-1. the server independently confirmed the exact stored object generation and
-   bytes;
+1. the server independently confirmed the exact stored object generation
+   described by the Task 22 observation; authoritative full-byte digest
+   evidence remains `pending_async_verification` until the append-only stage
+   defined by ERR-T026-DIGEST-BOUNDARY-001;
 2. authorization, tenant, restaurant, quota, idempotency, rights, association,
    and integrity checks passed at the registration commit;
 3. the original and all required intake lineage are durably recoverable;
@@ -2118,7 +2220,8 @@ provider call, package, or external action.
 Concurrent first-use requests serialize on the exact tenant-scoped registration
 identity. One transaction wins. Every loser returns that winner only after
 rechecking that tenant, restaurant, session, object binding and generation,
-Storage observation, byte hash and length, actor authority, rights envelope,
+Storage observation identity, version and opaque tokens, receipt-time
+integrity state and observed length, actor authority, rights envelope,
 association envelope, schema, policy, and canonical request hash are identical.
 Any changed or foreign binding is a durable conflict and fails closed without
 revealing which protected field differed.
@@ -2207,8 +2310,10 @@ Task 26 is satisfied only when the source contract fixes all three invariants:
 
 1. every accepted intake atomically receives one immutable, tenant-scoped
    ingestion receipt bound to the exact session, object generation, Storage
-   observation and bytes, intake/original identity, current rights and
-   association versions, initial processing handoff, correlation root, actor
+   observation, observed length, and receipt-time integrity state
+   `pending_async_verification`, plus the intake/original identity, current
+   rights and association versions, initial processing handoff, correlation
+   root, actor
    authority, schema/policy versions, accepted-at time, and canonical hash;
 2. exact replay, concurrency, timeout, browser abort, and lost acknowledgment
    converge on the same receipt without duplicate intake, media, instruction,
