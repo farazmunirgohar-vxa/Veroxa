@@ -435,10 +435,11 @@ source_identity="$({
 # pg_cron is intentionally installed only in the Supabase CLI database named
 # "postgres". A disposable clone has a different database name, so restoring
 # the extension there would fail before the T036 proof can run. Bind its exact
-# source identity before the dump; the archive excludes only this platform
-# extension and its dedicated cron schema boundary. The final readback below
-# proves the source extension, schema, and scoped default ACL inventory did not
-# change while the disposable proof ran.
+# source identity before the dump; the clone pipeline excludes only this
+# platform extension and its dedicated cron schema boundary. The exact TOC
+# comparison below proves that the schema selector removes only its three
+# scoped default ACLs, while the final readback proves the source extension,
+# schema, and ACL inventory did not change during the disposable proof.
 source_pg_cron_identity_sql="
   select extension.extname, extension.extversion,
     extension_namespace.nspname, owner_role.rolname,
@@ -481,6 +482,29 @@ source_pg_cron_identity_sql="
       join pg_catalog.pg_roles default_acl_owner
         on default_acl_owner.oid = default_acl.defaclrole
       where cron_namespace.nspname = 'cron'
+    ),
+    (
+      select cron_namespace_owner.rolname || ':' ||
+        coalesce(cron_namespace.nspacl::text, '<null>')
+      from pg_catalog.pg_namespace cron_namespace
+      join pg_catalog.pg_roles cron_namespace_owner
+        on cron_namespace_owner.oid = cron_namespace.nspowner
+      where cron_namespace.nspname = 'cron'
+    ),
+    (
+      select pg_catalog.string_agg(
+        default_acl_owner.rolname || ':' ||
+          default_acl.defaclobjtype || ':' ||
+          coalesce(default_acl.defaclacl::text, '<null>'),
+        ';' order by default_acl_owner.rolname,
+          default_acl.defaclobjtype, default_acl.defaclacl::text
+      )
+      from pg_catalog.pg_default_acl default_acl
+      join pg_catalog.pg_namespace cron_namespace
+        on cron_namespace.oid = default_acl.defaclnamespace
+      join pg_catalog.pg_roles default_acl_owner
+        on default_acl_owner.oid = default_acl.defaclrole
+      where cron_namespace.nspname = 'cron'
     )
   from pg_catalog.pg_extension extension
   join pg_catalog.pg_namespace extension_namespace
@@ -499,7 +523,7 @@ source_pg_cron_identity="$({
     --field-separator='|' \
     --command="${source_pg_cron_identity_sql}"
 } 2>/dev/null)" || fail 'the local source pg_cron identity is unavailable'
-[[ "${source_pg_cron_identity}" =~ ^pg_cron\|[^\|[:space:]]+\|pg_catalog\|[A-Za-z_][A-Za-z0-9_-]*\|1\|1\|3\|t$ ]] ||
+[[ "${source_pg_cron_identity}" =~ ^pg_cron\|[^\|[:space:]]+\|pg_catalog\|[A-Za-z_][A-Za-z0-9_-]*\|1\|1\|3\|t\|[^\|[:space:]]+\|[^\|[:space:]]+$ ]] ||
   fail 'the local source pg_cron identity is not exact'
 
 sandbox_database="veroxa_t036_${BASHPID}_$(date +%s%N)"
@@ -593,6 +617,8 @@ readonly session_database_url="${session_url_parts[0]}"
 
 run_directory="$(mktemp -d "${TMPDIR:-/tmp}/veroxa-t036-concurrency.XXXXXXXX")"
 readonly database_dump="${run_directory}/database.dump"
+readonly database_toc="${run_directory}/database.toc"
+readonly database_cron_filtered_toc="${run_directory}/database-cron-filtered.toc"
 readonly first_result="${run_directory}/first.json"
 readonly first_error="${run_directory}/first.err"
 readonly second_result="${run_directory}/second.json"
@@ -678,7 +704,7 @@ cleanup() {
   fi
 
   rm -f \
-    "${database_dump}" \
+    "${database_dump}" "${database_toc}" "${database_cron_filtered_toc}" \
     "${first_result}" "${first_error}" \
     "${second_result}" "${second_error}" \
     "${conflict_result}" "${conflict_error}" \
@@ -729,10 +755,72 @@ docker exec -i \
     --format=custom \
     --no-subscriptions \
     --exclude-extension=pg_cron \
-    --exclude-schema=cron \
     >"${database_dump}"
 chmod 600 "${database_dump}"
 [[ -s "${database_dump}" ]] || fail 'the version-matched database dump is empty'
+
+# Use the exact version-matched restore selector against one immutable archive.
+# Compare its complete TOC before and after excluding cron, and refuse the
+# restore unless the entire delta is exactly the three source-fingerprinted
+# platform default-ACL entries. This proves the schema selector cannot silently
+# discard an unrelated application relation, function, type, or other object.
+docker exec -i \
+  "${database_container_id}" \
+  pg_restore --list \
+  <"${database_dump}" \
+  >"${database_toc}"
+docker exec -i \
+  "${database_container_id}" \
+  pg_restore --list --exclude-schema=cron \
+  <"${database_dump}" \
+  >"${database_cron_filtered_toc}"
+chmod 600 "${database_toc}" "${database_cron_filtered_toc}"
+[[ -s "${database_toc}" && -s "${database_cron_filtered_toc}" ]] ||
+  fail 'the version-matched archive TOC readback is empty'
+
+python3 - "${database_toc}" "${database_cron_filtered_toc}" <<'PY'
+from collections import Counter
+from pathlib import Path
+import re
+import sys
+
+
+def read_entries(path: str) -> Counter[str]:
+    entries: Counter[str] = Counter()
+    for raw_line in Path(path).read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith(";"):
+            continue
+        dump_id, separator, entry = line.partition(";")
+        if separator != ";" or not dump_id.isdigit() or not entry.startswith(" "):
+            raise SystemExit("the version-matched archive TOC is malformed")
+        entries[entry.strip()] += 1
+    if not entries:
+        raise SystemExit("the version-matched archive TOC has no entries")
+    return entries
+
+
+complete = read_entries(sys.argv[1])
+filtered = read_entries(sys.argv[2])
+added = filtered - complete
+removed = complete - filtered
+if added or sum(removed.values()) != 3:
+    raise SystemExit("the cron archive selector changed an unexpected TOC entry")
+
+expected_classes = {"TABLES", "FUNCTIONS", "SEQUENCES"}
+observed_classes: set[str] = set()
+pattern = re.compile(
+    r"[0-9]+ [0-9]+ DEFAULT ACL cron "
+    r"DEFAULT PRIVILEGES FOR (TABLES|FUNCTIONS|SEQUENCES) supabase_admin"
+)
+for entry, count in removed.items():
+    match = pattern.fullmatch(entry)
+    if count != 1 or match is None:
+        raise SystemExit("the cron archive selector delta is not exact")
+    observed_classes.add(match.group(1))
+if observed_classes != expected_classes:
+    raise SystemExit("the cron archive selector did not remove the exact ACL classes")
+PY
 restore_identity="$({
   PGAPPNAME='veroxa-t036-concurrency-restore-identity' \
     psql \
@@ -762,6 +850,7 @@ docker exec -i \
     --username=supabase_admin \
     --dbname="${sandbox_database}" \
     --no-password \
+    --exclude-schema=cron \
     --exit-on-error \
     --single-transaction \
     <"${database_dump}"
@@ -1350,6 +1439,19 @@ select
 from truth_snapshot
 \gset
 
+-- The parent intent and child upload session share these values in an exact
+-- composite foreign key. Capture one clock instant once, then reuse the exact
+-- timestamptz literals in both rows; evaluating volatile clocks in separate
+-- statements can otherwise introduce a microsecond identity drift.
+with upload_deadline_clock as materialized (
+  select pg_catalog.clock_timestamp() as base_at
+)
+select
+  base_at + interval '20 minutes' as upload_transfer_expires_at,
+  base_at + interval '30 minutes' as upload_client_retry_expires_at
+from upload_deadline_clock
+\gset
+
 insert into veroxa_private.durable_intake_upload_intents_v1 (
   id, tenant_id, restaurant_id, actor_id, client_intent_key,
   request_sha256, contract_version, schema_version, policy_version,
@@ -1364,8 +1466,8 @@ insert into veroxa_private.durable_intake_upload_intents_v1 (
   7,
   8,
   't036-upload-intent-policy-v7',
-  pg_catalog.clock_timestamp() + interval '20 minutes',
-  pg_catalog.clock_timestamp() + interval '30 minutes',
+  :'upload_transfer_expires_at'::timestamptz,
+  :'upload_client_retry_expires_at'::timestamptz,
   false
 );
 
@@ -1387,8 +1489,8 @@ insert into veroxa_private.durable_intake_upload_sessions_v1 (
   2,
   :'stored_transition_id'::uuid,
   :'storage_observation_id'::uuid,
-  pg_catalog.statement_timestamp() + interval '20 minutes',
-  pg_catalog.statement_timestamp() + interval '30 minutes',
+  :'upload_transfer_expires_at'::timestamptz,
+  :'upload_client_retry_expires_at'::timestamptz,
   pg_catalog.statement_timestamp(),
   1,
   1,
@@ -1400,6 +1502,26 @@ insert into veroxa_private.durable_intake_upload_sessions_v1 (
   false,
   false
 );
+
+select pg_catalog.count(*) = 1 as upload_deadline_pair_exact
+from veroxa_private.durable_intake_upload_intents_v1 intent
+join veroxa_private.durable_intake_upload_sessions_v1 session
+  on session.upload_intent_id = intent.id
+ and session.tenant_id = intent.tenant_id
+ and session.restaurant_id = intent.restaurant_id
+ and session.transfer_expires_at = intent.transfer_expires_at
+ and session.client_retry_expires_at = intent.client_retry_expires_at
+where intent.id = :'upload_intent_id'::uuid
+  and session.id = :'upload_session_id'::uuid
+  and intent.transfer_expires_at = :'upload_transfer_expires_at'::timestamptz
+  and intent.client_retry_expires_at =
+    :'upload_client_retry_expires_at'::timestamptz
+\gset
+\if :upload_deadline_pair_exact
+\else
+\echo 'T036 fixture deadline identity readback failed'
+\quit 3
+\endif
 
 insert into veroxa_private.durable_intake_object_bindings_v1 (
   id, tenant_id, restaurant_id, upload_intent_id, upload_session_id,
