@@ -8,7 +8,7 @@ This is the GitHub-synchronized ChatGPT Sites application for Veroxa. GitHub rem
 - Momo's House San Antonio is the only operational client and restaurant workspace.
 - Supabase Auth verifies signed sessions; server route guards and database RLS independently enforce Team/Momo membership.
 - Public Auth user creation is disabled. Team and future Momo identities must be created through a supported Supabase Admin path. Approved active identities may use password sign-in or a secure email link; a fresh email-link session is the no-account-enumeration recovery path for replacing a forgotten password.
-- The portal accepts password creation/replacement only from a session signed in within the last 24 hours and requires 12–72 ASCII characters with uppercase, lowercase, number, supported symbol, and no spaces. This recent-session rule is a bypassable UI guard until hosted secure password change is enabled and verified. The browser checks new passwords against HIBP Pwned Passwords with a padded five-character SHA-1 prefix before Supabase Auth receives the password; this is also defense in depth, not a substitute for native Auth-boundary leaked-password enforcement, which remains unavailable on the current Supabase Free plan.
+- The portal accepts password creation/replacement only from a session signed in within the last 24 hours and requires 12–72 ASCII characters with uppercase, lowercase, number, supported symbol, and no spaces. This recent-session rule is a bypassable UI guard until hosted secure password change is enabled and verified. The browser checks new passwords against HIBP Pwned Passwords with a padded five-character SHA-1 prefix before Supabase Auth receives the password; this is also defense in depth, not a substitute for native Auth-boundary leaked-password enforcement, which this README does not assert is enabled. `AGENTS.md` records the connected Supabase project as Pro.
 - `/team/audits` is the standalone Restaurant Audit Center for non-client restaurants.
 - Public audit intake is validated, consented, idempotent, HMAC-gated, rate-limited, and stored separately from operational client tables.
 - Audit records never create client accounts, onboarding, media/content workflows, publishing access, or operational workspaces automatically.
@@ -29,7 +29,7 @@ Momo readiness has three deliberately separate states:
 2. **Preconnection verified:** the protected Supabase gate requires recent release evidence plus durable, private rehearsals. A pass means only that Team Faraz may request narrowly scoped owner access. It never enables a provider or public write.
 3. **Live activation:** real-owner authority, confirmed business facts and rights, exact action approval, owner-controlled manager access, provider credentials, delivery/read-back checks, and any separately approved cost are still required. The activation result remains false until a later release explicitly changes that boundary.
 
-The temporary iCloud Client identity is classified as a development proxy, not Momo owner evidence. Momo-facing routes receive plain requests, drafts, decisions, schedules, and approved reports only; AI, automation, provider, queue, retry, readiness, and technical evidence remain Team-only. Team can run the complete no-cost disconnected rehearsal from one protected action without contacting Meta, Google, an AI provider, or Momo's owner.
+The classification of the iCloud Client identity is governed by the Identity and authority section of the repository `AGENTS.md`, which supersedes the earlier development-proxy wording that used to appear here. Momo-facing routes receive plain requests, drafts, decisions, schedules, and approved reports only; AI, automation, provider, queue, retry, readiness, and technical evidence remain Team-only. Team can run the complete no-cost disconnected rehearsal from one protected action without contacting Meta, Google, an AI provider, or Momo's owner.
 
 ## Runtime foundation
 
@@ -60,7 +60,6 @@ Scripts that need writable project-scoped home, npm, XDG, and temporary paths us
 - `vite.config.ts` simulates declared bindings for local development
 - `db/index.ts` reads the D1 binding from the Cloudflare Worker environment
 - `db/schema.ts` starts intentionally empty
-- `examples/d1/` contains an optional D1 example surface
 - `drizzle.config.ts` supports local migration generation when needed
 
 ## Workspace Auth Headers
@@ -126,7 +125,7 @@ actions tied to the current ChatGPT user. Leave public content anonymous.
 - `npm run install:ci`: perform the one bounded lockfile install
 - `npm run dev`: start the Vite/Vinext development server
 - `npm run build`: build and validate the deployable Sites artifact
-- `npm run start`: start the built Vinext application
+- `npm run start`: serve the built Worker locally in the Workers runtime (`wrangler dev --local`) on `127.0.0.1`. Run `npm run build` first; pass a port with `npm run start -- --port 8788`. The Worker entry reads Cloudflare bindings, so the Node `vinext start` server cannot serve it
 - `npm test`: build, validate, and verify the rendered development-preview metadata
 - `npm run validate:artifact`: recheck an existing artifact's manifest and ESM `default.fetch` export
 - `npm run db:generate`: generate Drizzle migrations after schema changes
